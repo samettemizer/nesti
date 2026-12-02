@@ -19,6 +19,7 @@ Windows: run in Git Bash with Docker Desktop's WSL 2 Linux engine.
 Checkout paths accept C:/..., C:\..., or /c/...; containers use the
 equivalent /run/desktop/mnt/host/c/... path, saved in .env.
 The Windows launcher preserves Docker arguments in new shell sessions.
+install.sh also adds ~/.local/bin to the Windows user Path for the launcher.
 
 Examples (non-interactive):
   GITLAB_TOKEN=... GITLAB_PROJECT_PATH=group/project ./install.sh --yes
@@ -38,6 +39,8 @@ done
 cd "$(dirname "$(readlink -f "$0")")"
 ENV_FILE=.env
 CONSUMERS="claude chatgpt-plus antigravity copilot"
+# winget package installed when Python 3 is missing on Windows; bump the version here.
+WINGET_PYTHON_ID=Python.Python.3.13
 INTERACTIVE=0
 if [ "$YES" -eq 0 ] && [ -t 0 ]; then INTERACTIVE=1; fi
 
@@ -55,15 +58,45 @@ esac
 
 # --- 1. Prerequisites --------------------------------------------------------
 STEP="prerequisites"
-for bin in docker git curl; do
+command -v docker >/dev/null 2>&1 || die "Docker is required. Install Docker (Windows: Docker Desktop with the WSL 2 engine) and re-run ./install.sh."
+for bin in git curl; do
     command -v "$bin" >/dev/null 2>&1 || die "'$bin' is required but not installed."
 done
 # Host Python: active venv, then ./.venv, then PATH, then the
 use_python() { [ -n "$1" ] && "$@" -c 'import sys; sys.exit(sys.version_info < (3, 6))' </dev/null >/dev/null 2>&1 && PYTHON=("$@"); }
-use_python "${VIRTUAL_ENV:+$VIRTUAL_ENV/Scripts/python.exe}" || use_python "${VIRTUAL_ENV:+$VIRTUAL_ENV/bin/python}" \
-    || use_python "$PWD/.venv/Scripts/python.exe" || use_python "$PWD/.venv/bin/python" \
-    || use_python python3 || use_python python || use_python py -3 \
-    || die "no working Python 3 found (tried \$VIRTUAL_ENV, .venv, python3, python, py -3). Install Python 3 or create .venv; on Windows, turn off the Store 'App execution aliases' for python.exe/python3.exe."
+find_python() {
+    use_python "${VIRTUAL_ENV:+$VIRTUAL_ENV/Scripts/python.exe}" || use_python "${VIRTUAL_ENV:+$VIRTUAL_ENV/bin/python}" \
+        || use_python "$PWD/.venv/Scripts/python.exe" || use_python "$PWD/.venv/bin/python" \
+        || use_python python3 || use_python python || use_python py -3
+}
+python_missing() { die "no working Python 3 found (tried \$VIRTUAL_ENV, .venv, python3, python, py -3)$1. Install Python 3 (Windows: https://www.python.org/downloads/) or create .venv; on Windows, turn off the Store 'App execution aliases' for python.exe/python3.exe."; }
+# Installs Python 3 with winget (Windows) or the system package manager (Linux, as root or via sudo).
+install_python() {
+    local tool="" candidate sudo="" version=${WINGET_PYTHON_ID#Python.Python.}
+    if [ "$WINDOWS" -eq 1 ]; then
+        command -v winget >/dev/null 2>&1 && tool=winget
+    else
+        for candidate in apt-get dnf yum zypper pacman apk; do
+            if command -v "$candidate" >/dev/null 2>&1; then tool=$candidate; break; fi
+        done
+        [ "$(id -u)" -eq 0 ] || sudo=sudo
+    fi
+    [ -n "$tool" ] || python_missing " and no supported installer (winget, apt-get, dnf, yum, zypper, pacman, apk) was found"
+    [ -z "$sudo" ] || command -v sudo >/dev/null 2>&1 || python_missing "; installing it with $tool needs root or sudo"
+    echo "Python 3 not found; installing it with $tool..."
+    case $tool in
+        winget) winget install -e --id "$WINGET_PYTHON_ID" --scope user --silent --accept-package-agreements --accept-source-agreements ;;
+        apt-get) $sudo apt-get update && $sudo apt-get install -y python3 python3-venv ;;
+        dnf|yum) $sudo "$tool" install -y python3 ;;
+        zypper) $sudo zypper --non-interactive install python3 ;;
+        pacman) $sudo pacman -S --needed --noconfirm python ;;
+        apk) $sudo apk add python3 ;;
+    esac || python_missing "; installing it with $tool failed"
+    # This shell's PATH predates a winget install, so also try its per-user folder.
+    find_python || { [ "$tool" = winget ] && use_python "$(cygpath -u "$LOCALAPPDATA")/Programs/Python/Python${version//./}/python.exe"; } \
+        || python_missing "; $tool installed it, but it is not usable yet (open a new shell and re-run ./install.sh)"
+}
+find_python || install_python
 docker info >/dev/null 2>&1 || die "'docker info' failed: start Docker or add your user to the docker group."
 if command -v docker-compose >/dev/null 2>&1; then
     COMPOSE=(docker-compose)
@@ -517,6 +550,46 @@ install_menu() {
         || { echo "  .venv Python is older than 3.9 or unavailable" >&2; return 1; }
     "$venv_py" -m pip install --disable-pip-version-check -q -r requirements-host.txt
 }
+# Windows: append DIR to the persistent User Path (HKCU\Environment value NAME, default Path)
+# unless already listed. Keeps the value's kind and %VAR% references (setx would truncate it
+# at 1024 chars), then broadcasts WM_SETTINGCHANGE. Prints added|present; non-zero on failure.
+windows_user_path_add() {
+    local dir ps out
+    dir=$(cygpath -w -- "$1") || return 1
+    ps=$(cat <<'PS'
+$ErrorActionPreference = 'Stop'
+$dir = $env:NESTI_PATH_DIR.TrimEnd('\')
+$name = $env:NESTI_PATH_NAME
+$state = 'present'
+$key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
+try {
+    $old = [string]$key.GetValue($name, '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+    $kind = [Microsoft.Win32.RegistryValueKind]::ExpandString
+    if ($key.GetValueNames() -contains $name) { $kind = $key.GetValueKind($name) }
+    $found = $false
+    foreach ($entry in $old -split ';') {
+        $entry = [Environment]::ExpandEnvironmentVariables($entry.Trim().Trim('"'))
+        $entry = ($entry -replace '^/([A-Za-z])/', '$1:/').Replace('/', '\').TrimEnd('\')
+        if ($entry -ieq $dir) { $found = $true }
+    }
+    if (-not $found) {
+        if ($old -eq '' -or $old.EndsWith(';')) { $new = $old + $dir } else { $new = $old + ';' + $dir }
+        $key.SetValue($name, $new, $kind)
+        $state = 'added'
+    }
+} finally { $key.Close() }
+if ($state -eq 'added') {
+    $sig = '[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint msg, UIntPtr wParam, string lParam, uint flags, uint timeout, out UIntPtr result);'
+    Add-Type -Namespace NestiInstall -Name Win32 -MemberDefinition $sig
+    $result = [UIntPtr]::Zero
+    [void][NestiInstall.Win32]::SendMessageTimeout([IntPtr]0xffff, 0x1A, [UIntPtr]::Zero, 'Environment', 2, 5000, [ref]$result)
+}
+$state
+PS
+)
+    out=$(NESTI_PATH_DIR="$dir" NESTI_PATH_NAME="${2:-Path}" powershell.exe -NoProfile -NonInteractive -Command "$ps") || return 1
+    printf '%s\n' "${out%$'\r'}"
+}
 if ! install_menu; then
     echo "Warning: the interactive 'nesti' menu is not installed; every 'nesti <command>' still works. Re-run ./install.sh to retry." >&2
 fi
@@ -537,10 +610,23 @@ if [ "$WINDOWS" -eq 1 ] || [ "$(readlink -f "$LAUNCHER" 2>/dev/null || true)" !=
         echo "Installed $LAUNCHER."
     fi
 fi
-case ":$PATH:" in
-    *":$HOME/.local/bin:"*) ;;
-    *) echo "Warning: $HOME/.local/bin is not on PATH; add it to use 'nesti'." >&2 ;;
-esac
+if [ "$WINDOWS" -eq 1 ]; then
+    # Put the launcher dir on the User Path for new terminals and on this process's PATH.
+    if [ -e "$LAUNCHER" ]; then
+        win_bin=$(cygpath -w -- "$HOME/.local/bin")
+        if path_state=$(windows_user_path_add "$HOME/.local/bin"); then
+            case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) PATH="$HOME/.local/bin:$PATH" ;; esac
+            [ "$path_state" != added ] || echo "Added $win_bin to your Windows user Path; open a new terminal to use 'nesti'."
+        else
+            echo "Warning: could not add $win_bin to your Windows user Path; add it under Settings > System > About > Advanced system settings > Environment Variables, then open a new terminal to use 'nesti'." >&2
+        fi
+    fi
+else
+    case ":$PATH:" in
+        *":$HOME/.local/bin:"*) ;;
+        *) echo "Warning: $HOME/.local/bin is not on PATH; add it to use 'nesti'." >&2 ;;
+    esac
+fi
 
 # --- 10. Preflight -------------------------------------------------------------
 STEP="preflight"
