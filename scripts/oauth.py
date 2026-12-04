@@ -1055,7 +1055,7 @@ def _openrouter_usage() -> str:
     except (requests.RequestException, ValueError) as exc:
         status = exc.response.status_code if isinstance(exc, requests.HTTPError) and exc.response is not None else None
         cause = f"HTTP {status}" if status is not None else type(exc).__name__
-        return f"[openrouter]: Usage unavailable ({cause}); check container connectivity and OPENROUTER_API_KEY."
+        return f"[OpenRouter]: Usage unavailable ({cause}); check container connectivity and OPENROUTER_API_KEY."
     cap = "no key cap" if "limit" in data and data["limit"] is None else _quota_number(data.get("limit"))
     lines = [
         "[OpenRouter]: API-key usage (USD)",

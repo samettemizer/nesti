@@ -4,7 +4,7 @@
 <rect width="1689" height="931" fill="#191c20"/>
 <g font-family="DejaVu Sans Mono, Liberation Mono, monospace" font-size="36" fill="#e5e5e5" xml:space="preserve">
 <text x="13" y="52" fill="#ffdc00" font-size="40" font-weight="bold">Usage and quota</text>
-<text x="13" y="121">[openrouter]: API-key usage</text>
+<text x="13" y="121">[OpenRouter]: API-key usage</text>
 <text x="58" y="173">All-time: 318.720915</text>
 <text x="58" y="225">Daily: 0.84  Weekly: 12.563482  Monthly: 48.720915</text>
 <text x="58" y="277">Remaining: 181.279085  Key cap: 500</text>
