@@ -171,7 +171,7 @@ class ProviderCLITest(unittest.TestCase):
         code, out, _ = self.cli("/usage")
         self.assertEqual(code, 0)
         self.assertIn("Consumer usage unavailable", out)
-        self.assertIn("[openrouter]", out)
+        self.assertIn("[OpenRouter]", out)
         self.store.get_all_tokens.assert_not_called()
         self.http.reset_mock()
         with patch.dict(os.environ, {"OPENROUTER_API_KEY": ""}):
@@ -186,7 +186,7 @@ class ProviderCLITest(unittest.TestCase):
             out = self.cli("/usage")[1]
         fetch.assert_called_once_with(self.store, "claude", {"access_token": "consumer-secret"})
         self.assertIn("[claude]: 10 / 100 remaining", out)
-        self.assertIn("[openrouter]", out)
+        self.assertIn("[OpenRouter]", out)
         self.http.side_effect = oauth.requests.Timeout("private")
         with patch.object(oauth, "fetch_usage", return_value={"remaining": None, "limit": None}):
             self.assertIn("[claude]: usage unknown", self.cli("/usage")[1])
