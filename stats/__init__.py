@@ -80,7 +80,7 @@ def _tokens(usage: dict) -> list[int]:
         cached = n("cachedContentTokenCount")
         return [max(n("promptTokenCount") - cached, 0), cached, 0,
                 n("candidatesTokenCount") + n("thoughtsTokenCount")]
-    if "prompt_tokens" in usage:  # OpenAI chat (OpenRouter, DeepSeek, Ollama, Copilot): prompt includes cached
+    if "prompt_tokens" in usage:  # OpenAI chat (OpenRouter, DeepSeek, Ollama): prompt includes cached
         cached = n("cached_tokens", usage.get("prompt_tokens_details")) or n("prompt_cache_hit_tokens")
         return [max(n("prompt_tokens") - cached, 0), cached, 0, n("completion_tokens")]
     if "input_tokens_details" in usage:  # Responses API (ChatGPT): input includes cached

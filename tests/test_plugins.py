@@ -1155,16 +1155,14 @@ for env_bytes in (None, b"OTHER=1\n", b"OPENROUTER_MODEL=\n", b"\xff\xfe\x00bad"
     lists, _ = browse(env_bytes, ["filter", "/", "back"])
     check(not any("[SELECTED]" in str(c["title"]) for c in lists[1]),
           "a missing, empty or unreadable .env marks nothing and never crashes")
-providers = json.loads(provider_output) + [
-    {"name": "copilot", "kind": "consumer", "authenticated": False, "coming_soon": True},
-]
+providers = json.loads(provider_output)
 ui = MenuUI()
 with mock.patch.object(nm, "_metadata", return_value=providers), \
         mock.patch.object(nm, "_ask", side_effect=[providers[0], providers[2], None]), \
         mock.patch.object(nm, "_models_menu") as models, mock.patch.object(nm, "_run") as action:
     nm._provider_menu(ui)
     titles = [c["title"] for c in ui.prompts[0][2]["choices"]]
-    check("openrouter (Authenticated)" in titles and "copilot (coming soon)" in titles
+    check("openrouter (Authenticated)" in titles
           and models.call_args == mock.call(ui, "openrouter") and not action.called,
           "provider picker opens model browser but defers consumer changes")
 for outcome in (OSError("no docker"), subprocess.TimeoutExpired("docker", 10)):

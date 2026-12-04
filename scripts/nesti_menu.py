@@ -138,8 +138,6 @@ def _provider_menu(q) -> None:
         choices = []
         for provider in providers:
             title = provider["name"] + (" (Authenticated)" if provider.get("authenticated") is True else "")
-            if provider.get("coming_soon"):
-                title += " (coming soon)"
             choices.append(q.Choice(title, value=provider))
         choices.append(q.Choice("Back", value="back"))
         selected = _ask(q.select("Choose a provider", choices=choices))

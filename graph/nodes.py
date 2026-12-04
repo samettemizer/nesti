@@ -1722,8 +1722,8 @@ def node_on_layer_failure(state: IssueState) -> dict:
         for name, usage in quota["result"].items():
             remaining = usage.get("remaining")
             limit = usage.get("limit")
-            # A provider with no quota-introspection API (see
-            # scripts.oauth.CopilotProvider) reports remaining=None honestly
+            # A provider with no quota-introspection API reports
+            # remaining=None honestly
             # rather than a guessed number — that must read as "unknown",
             # never as "critically low".
             if remaining is None:

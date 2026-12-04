@@ -19,7 +19,6 @@ transport. Browsing never changes the selected model or enables billing.
 
 Provider status as of 2026-09-20 (see RISK_NOTICES below for citations):
 
-    copilot      Coming soon: consumer inference integration is deferred.
     gpt-plus     Live. OpenAI has made no equivalent ToS statement (and an
                  OpenAI engineer has publicly endorsed third-party harness
                  use of Codex/ChatGPT subscriptions). Implemented via the
@@ -96,8 +95,8 @@ class ConsumerProvider(Protocol):
     def fresh_credentials(self, token_data: Dict[str, Any]) -> Dict[str, Any]:
         """Return *token_data* with credentials that are usable right now.
 
-        Renews whatever this provider needs (an OAuth access token, a Copilot
-        session token) and returns the updated dict; returns the input
+        Renews whatever this provider needs (an OAuth access token) and
+        returns the updated dict; returns the input
         unchanged when nothing had to be renewed. Callers persist the result
         when it differs so the renewed credential outlives the process.
         """
@@ -598,135 +597,6 @@ class AntigravityProvider:
         return _window_usage(windows, "fetchAvailableModels")
 
 
-class CopilotProvider:
-    """
-    GitHub Copilot via a Fine-grained Personal Access Token.
-
-    GitHub documents this explicitly as the supported non-interactive
-    authentication method (CI/CD, containers, headless servers):
-    https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/authenticate-copilot-cli
-
-    There is no "authorize" redirect: the user creates the PAT themselves
-    (scoped to their own account, revocable any time) and pastes it in,
-    exactly like the manual-code-paste flow used for the other providers.
-    """
-
-    name = "copilot"
-    # get_usage() authenticates with the PAT; fresh_credentials() renews the
-    # unrelated chat session token, which the PAT-only session cannot obtain.
-    usage_needs_fresh_credentials = False
-    _PAT_CREATE_URL = "https://github.com/settings/personal-access-tokens/new"
-    _API_BASE = "https://api.github.com"
-    _API_VERSION = "2026-03-10"
-    # Copilot's chat surface is not api.github.com: the PAT is exchanged for a
-    # short-lived session token (≈30 min) at _SESSION_TOKEN_URL, and the
-    # response names the chat host to use. Editor identification headers are
-    # mandatory on both hops — the endpoints reject unidentified clients — so
-    # they are public: llm_client.py's Copilot tier sends the same values on
-    # the chat request, and the two must not drift apart.
-    _SESSION_TOKEN_URL = "https://api.github.com/copilot_internal/v2/token"
-    DEFAULT_CHAT_API = "https://api.githubcopilot.com"
-    EDITOR_VERSION = "vscode/1.99.0"
-    EDITOR_PLUGIN_VERSION = "copilot-chat/0.26.0"
-    USER_AGENT = "GitHubCopilotChat/0.26.0"
-
-    def get_auth_url(self) -> str:
-        return (
-            f"{self._PAT_CREATE_URL}\n"
-            "  (Resource owner: your personal account -> Permissions -> "
-            "Account -> \"Copilot Requests\": Read-only or Read-write)"
-        )
-
-    def _headers(self, token: str) -> Dict[str, str]:
-        return {
-            "Authorization": f"Bearer {token}",
-            "Accept": "application/vnd.github+json",
-            "X-GitHub-Api-Version": self._API_VERSION,
-        }
-
-    def exchange_token(self, code: str) -> Dict[str, Any]:
-        token = code.strip()
-        resp = requests.get(f"{self._API_BASE}/user", headers=self._headers(token), timeout=10)
-        if not resp.ok:
-            raise RuntimeError(
-                f"GitHub rejected this token ({resp.status_code}): {resp.text[:200]}"
-            )
-        user = resp.json()
-        return {
-            "access_token": token,
-            "username": user.get("login"),
-            "provider": self.name,
-        }
-
-    def _editor_headers(self, token: str) -> Dict[str, str]:
-        return {
-            "Authorization": f"token {token}",
-            "Accept": "application/json",
-            "Editor-Version": self.EDITOR_VERSION,
-            "Editor-Plugin-Version": self.EDITOR_PLUGIN_VERSION,
-            "User-Agent": self.USER_AGENT,
-        }
-
-    def fresh_credentials(self, token_data: Dict[str, Any]) -> Dict[str, Any]:
-        """Exchange the PAT for a Copilot session token when the cached one ages out.
-
-        The PAT itself never expires; the session token does, so it is cached
-        alongside it under `session_token` / `session_expires_at` and only
-        re-fetched when it is inside the refresh skew.
-        """
-        expires_at = int(token_data.get("session_expires_at") or 0)
-        if token_data.get("session_token") and expires_at - int(time.time()) > _TOKEN_REFRESH_SKEW:
-            return token_data
-
-        pat = token_data.get("access_token")
-        if not pat:
-            raise RuntimeError("Stored Copilot token is missing access_token — log in again.")
-        resp = requests.get(self._SESSION_TOKEN_URL, headers=self._editor_headers(pat), timeout=15)
-        if not resp.ok:
-            raise RuntimeError(
-                f"Copilot session-token exchange failed ({resp.status_code}): {resp.text[:200]}"
-            )
-        payload = resp.json()
-        session_token = payload.get("token")
-        if not session_token:
-            raise RuntimeError("Copilot session-token response carried no 'token' field.")
-        updated = dict(token_data)
-        updated["session_token"] = session_token
-        updated["session_expires_at"] = int(payload.get("expires_at") or int(time.time()) + 1500)
-        updated["chat_api_base"] = (
-            (payload.get("endpoints") or {}).get("api") or self.DEFAULT_CHAT_API
-        ).rstrip("/")
-        return updated
-
-    def get_usage(self, token_data: Dict[str, Any]) -> Dict[str, Any]:
-        username = token_data.get("username")
-        token = token_data.get("access_token")
-        if not username or not token:
-            raise RuntimeError("Stored Copilot token is missing username/access_token.")
-        resp = requests.get(
-            f"{self._API_BASE}/users/{username}/settings/billing/premium_request/usage",
-            headers=self._headers(token),
-            timeout=10,
-        )
-        if not resp.ok:
-            raise RuntimeError(
-                f"GitHub billing usage request failed ({resp.status_code}): {resp.text[:200]}"
-            )
-        items = resp.json().get("usageItems", [])
-        used = sum(item.get("netQuantity", item.get("grossQuantity", 0)) for item in items)
-        return {
-            "used": used,
-            "remaining": None,
-            "limit": None,
-            "reset_time": None,
-            "note": (
-                "GitHub does not publish a hard remaining-quota figure for "
-                "individual Copilot plans over the REST API; 'used' is this "
-                "month's billed premium-request count."
-            ),
-        }
-
-
 class ChatGPTProvider:
     """
     ChatGPT subscription, Plus or Pro (Codex), via the same public OAuth
@@ -924,7 +794,6 @@ class ChatGPTProvider:
 PROVIDERS: Dict[str, ConsumerProvider] = {
     "claude": ClaudeProvider(),
     "antigravity": AntigravityProvider(),
-    "copilot": CopilotProvider(),
     "chatgpt": ChatGPTProvider(),
 }
 
@@ -1151,12 +1020,11 @@ def _cmd_provider_models(provider_name: str, search: str = "", json_output: bool
 
 def _provider_metadata(store: TokenStore) -> list[dict]:
     return [
-        {"name": name, "kind": "consumer", "authenticated": bool(store.get_token(name)),
-         "coming_soon": name == "copilot"}
+        {"name": name, "kind": "consumer", "authenticated": bool(store.get_token(name))}
         for name in PROVIDERS
     ] + [
         {"name": name, "kind": "platform", "authenticated": bool(
-            os.environ.get(f"{name.upper()}_API_KEY", "").strip()), "coming_soon": False}
+            os.environ.get(f"{name.upper()}_API_KEY", "").strip())}
         for name in MODEL_ENV_VARS
     ]
 
@@ -1419,8 +1287,6 @@ def main() -> None:
             for provider in providers:
                 name = provider["name"]
                 status = " (Authenticated)" if provider["authenticated"] else ""
-                if provider["coming_soon"]:
-                    status += " (coming soon)"
                 if name in RISK_NOTICES:
                     status += " [accepted-risk provider — 'login' prints why]"
                 print(f"  - {name}{status}")

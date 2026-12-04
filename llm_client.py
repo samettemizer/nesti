@@ -4,7 +4,7 @@ llm_client.py – provider cascade for planning and code generation.
 Provider roles
 ──────────────
   Consumer   │   → subscriptions authenticated with `nesti /provider login`
-  (first)    │     (Claude Pro/Max, ChatGPT, Antigravity, Copilot).
+  (first)    │     (Claude Pro/Max, ChatGPT, Antigravity).
              │     Flat-rate capacity that is already paid for, so it is
              │     spent before anything that bills per token or per call.
   Local      │   → Ollama (Hermes-3 planner / Qwen3 coder), when enabled.
@@ -994,102 +994,6 @@ class AntigravityConsumerClient(_ConsumerLLMBase):
         return text
 
 
-class CopilotConsumerClient(_ConsumerLLMBase):
-    """
-    GitHub Copilot subscription (`nesti /provider login copilot`).
-
-    The stored credential is not the chat credential: CopilotProvider.
-    fresh_credentials exchanges it for a short-lived session token and reports
-    the chat host to use. The chat surface itself is OpenAI-shaped but rejects
-    clients that do not identify as an editor integration, hence the
-    Copilot-* / Editor-* headers.
-
-    A Personal Access Token cannot drive this tier. Verified against the live
-    hosts on 2026-09-20 with a valid "Copilot Requests" PAT: both
-    api.githubcopilot.com/chat/completions and /responses answer 400
-    "Personal Access Tokens are not supported for this endpoint",
-    api.github.com/copilot_internal/v2/token answers 404, and GitHub Models
-    (models.github.ai) answers 410 — it is being retired. Only an OAuth token
-    issued to an editor integration works, so a PAT-only session (what
-    `nesti /provider login copilot` stores today, and what the quota check
-    needs) makes this tier unavailable instead of failing every single
-    attempt with the same 400.
-    """
-
-    name = "GitHub Copilot (consumer)"
-    provider_key = "copilot"
-    _INTEGRATION_ID = "vscode-chat"
-    _OAUTH_TOKEN_PREFIXES = ("gho_", "ghu_")
-    _pat_warning_logged = False
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.model: str = os.environ.get("NESTI_COPILOT_MODEL", "gpt-4.1")
-
-    @property
-    def available(self) -> bool:
-        try:
-            token_data = _token_store().get_token(self.provider_key)
-        except Exception:  # pylint: disable=broad-except
-            return False
-        if not token_data:
-            return False
-        if str(token_data.get("access_token", "")).startswith(self._OAUTH_TOKEN_PREFIXES):
-            return True
-        if not CopilotConsumerClient._pat_warning_logged:
-            CopilotConsumerClient._pat_warning_logged = True
-            logger.warning(
-                "Copilot session is a Personal Access Token – GitHub rejects PATs on "
-                "every Copilot inference host, so this tier stays out of the cascade "
-                "(quota reporting via 'nesti /usage' is unaffected)."
-            )
-        return False
-
-    def _call(
-        self,
-        system_prompt: str,
-        user_prompt: str,
-        messages: list[dict] | None = None,
-    ) -> str:
-        creds = self._credentials()
-        provider = PROVIDERS[self.provider_key]
-        msg_list = self._history(user_prompt, messages)
-        if not any(m.get("role") == "system" for m in msg_list):
-            msg_list = [{"role": "system", "content": system_prompt}] + msg_list
-
-        base = (creds.get("chat_api_base") or provider.DEFAULT_CHAT_API).rstrip("/")
-        resp = _post_json(
-            self.name, f"{base}/chat/completions",
-            headers={
-                "Content-Type": "application/json",
-                "Authorization": f"Bearer {creds['session_token']}",
-                "Copilot-Integration-Id": self._INTEGRATION_ID,
-                "Editor-Version": provider.EDITOR_VERSION,
-                "Editor-Plugin-Version": provider.EDITOR_PLUGIN_VERSION,
-                "User-Agent": provider.USER_AGENT,
-                "Openai-Intent": "conversation-panel",
-            },
-            json={
-                "model": self.model,
-                "messages": msg_list,
-                "max_tokens": _DEFAULT_MAX_TOKENS,
-                "temperature": 0.7,
-                "stream": False,
-            },
-            timeout=self.timeout,
-        )
-        if not resp.ok:
-            raise RuntimeError(
-                f"{self.name} request failed ({resp.status_code}): {resp.text[:300]}"
-            )
-        data = resp.json() or {}
-        _log_usage(self.name, data.get("usage"))
-        choices = data.get("choices") or []
-        if not choices:
-            raise RuntimeError(f"{self.name} returned no choices.")
-        return choices[0]["message"]["content"]
-
-
 # Consumption order of the consumer tier. Overridable because which
 # subscription should burn first is an operator decision (quota safety, see
 # node_on_layer_failure), not a property of the code.
@@ -1097,9 +1001,8 @@ _CONSUMER_CLIENTS: dict[str, type[_ConsumerLLMBase]] = {
     "claude": ClaudeConsumerClient,
     "chatgpt": ChatGPTConsumerClient,
     "antigravity": AntigravityConsumerClient,
-    "copilot": CopilotConsumerClient,
 }
-_DEFAULT_CONSUMER_PRIORITY = "claude,chatgpt,antigravity,copilot"
+_DEFAULT_CONSUMER_PRIORITY = "claude,chatgpt,antigravity"
 
 
 def build_consumer_clients() -> list[_ConsumerLLMBase]:

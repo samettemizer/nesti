@@ -50,12 +50,10 @@ class ProviderBoundaryTests(unittest.TestCase):
         with patch.dict(os.environ, env):
             clients = [llm.QwenLLMClient(), llm.OpenRouterLLMClient(),
                        llm.DeepSeekLLMClient(), llm.ClaudeConsumerClient(),
-                       llm.ChatGPTConsumerClient(), llm.AntigravityConsumerClient(),
-                       llm.CopilotConsumerClient()]
+                       llm.ChatGPTConsumerClient(), llm.AntigravityConsumerClient()]
         credentials = {
-            "access_token": "secret-token", "session_token": "secret-session",
+            "access_token": "secret-token",
             "account_id": "secret-account", "project_id": "secret-project",
-            "chat_api_base": "https://copilot.invalid",
         }
         for client in clients:
             with self.subTest(provider=client.name):
