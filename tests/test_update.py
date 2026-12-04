@@ -318,9 +318,11 @@ apply_root = BASE / "apply"
 apply_root.mkdir()
 code, out, err, runner, _ = run_main(apply_root, ["apply", "v0.5.3", "v0.6.0"])
 compose = ["docker", "compose"]
+rename_token = ["docker", "exec", "nesti-orchestrator", "python", "-c", nu.RENAME_TOKEN]
 check(code == 0 and runner.argvs() == [["docker", "info"], compose + ["version"], compose + ["build"], compose + ["up", "-d"],
-                                       ["docker", "exec", "nesti-orchestrator", "nesti", "/provider"]],
-      "install.sh order: build, up -d, readiness; no .venv, no pip")
+                                       ["docker", "exec", "nesti-orchestrator", "nesti", "/provider"], rename_token],
+      "install.sh order: build, up -d, readiness, then the chatgpt login move; no .venv, no pip")
+check(not (apply_root / ".env").exists() and "Renamed" not in out, "no .env: nothing created, nothing reported")
 check(runner.calls[2]["env"]["COMPOSE_PARALLEL_LIMIT"] == "1" and runner.calls[3]["env"]["COMPOSE_PARALLEL_LIMIT"] == "1",
       "COMPOSE_PARALLEL_LIMIT=1 like install.sh")
 check(out.splitlines()[-1] == "Nesti is now v0.6.0 (was v0.5.3).", "final line names the new version")
@@ -344,6 +346,63 @@ code, out, err, runner, _ = run_main(apply_root, ["apply", "v0.5.3", "v0.6.0"],
 readiness = [a for a in runner.argvs() if a[:2] == ["docker", "exec"]]
 check(code == 1 and len(readiness) == 60 and compose + ["logs", "--tail", "50", "nesti-orchestrator"] in runner.argvs()
       and "within 120 s" in err, "readiness timeout: 60 attempts, logs shown, exit 1")
+
+
+class EnvAtBuild(FakeRunner):
+    """Also records .env as `build` sees it."""
+
+    def __call__(self, argv, cwd, env=None):
+        if argv[-1:] == ["build"]:
+            self.env_at_build = (Path(cwd) / ".env").read_bytes()
+        return super().__call__(argv, cwd, env)
+
+
+migrate_root = BASE / "migrate"
+migrate_root.mkdir()
+env_file = migrate_root / ".env"
+env_file.write_bytes(b"# chatgpt-plus\r\nNESTI_CONSUMER_PRIORITY=claude, chatgpt-plus ,copilot\r\nOTHER=chatgpt-plus\r\n")
+env_file.chmod(0o600)
+migrated = b"# chatgpt-plus\r\nNESTI_CONSUMER_PRIORITY=claude, chatgpt ,copilot\r\nOTHER=chatgpt-plus\r\n"
+code, out, err, runner, _ = run_main(migrate_root, ["apply", "v0.5.3", "v0.6.0"], runner=EnvAtBuild())
+check(code == 0 and env_file.read_bytes() == migrated and runner.env_at_build == migrated
+      and env_file.stat().st_mode & 0o777 == 0o600 and "Renamed chatgpt-plus to chatgpt" in out,
+      "priority item renamed before build; other lines, spacing, CRLF and file mode unchanged")
+code, out, err, runner, _ = run_main(migrate_root, ["apply", "v0.5.3", "v0.6.0"])
+check(code == 0 and env_file.read_bytes() == migrated and "Renamed" not in out and runner.argvs()[-1] == rename_token,
+      "second apply: .env unchanged; the Redis move (RENAMENX, a no-op once moved) runs again")
+for before, after, label in (
+        (b"NESTI_CONSUMER_PRIORITY=chatgpt-plus,claude,chatgpt\n", b"NESTI_CONSUMER_PRIORITY=claude,chatgpt\n",
+         "chatgpt already listed: old item dropped, no duplicate"),
+        (b'X=1\nNESTI_CONSUMER_PRIORITY="claude,ChatGPT-Plus"', b'X=1\nNESTI_CONSUMER_PRIORITY="claude,chatgpt"',
+         "quoted value without a final newline: quotes kept"),
+        (b"NESTI_CONSUMER_PRIORITY=claude,chatgpt-plusx\nMY_NESTI_CONSUMER_PRIORITY=chatgpt-plus\n", None,
+         "exact list item and key only: no change"),
+        (b"NESTI_CONSUMER_PRIORITY=claude,copilot\n", None, "no chatgpt-plus: no change")):
+    env_file.write_bytes(before)
+    changed = nu.migrate_env(str(migrate_root))
+    check(changed == (after is not None) and env_file.read_bytes() == (after or before), label)
+env_file.unlink()
+check(nu.migrate_env(str(migrate_root)) is False and not env_file.exists(), "missing .env: no-op, not created")
+
+check(rename_token in runner.argvs() and runner.argvs().index(rename_token) > runner.argvs().index(
+    ["docker", "exec", "nesti-orchestrator", "nesti", "/provider"]), "Redis login move runs after the orchestrator answers")
+fake_redis = mock.MagicMock()
+client = fake_redis.from_url.return_value
+for present in (False, True):
+    client.reset_mock()
+    client.exists.return_value = present
+    with mock.patch.dict(sys.modules, {"redis": fake_redis}), mock.patch.dict(os.environ, {"REDIS_URL": "redis://ext:6379/2"}):
+        exec(nu.RENAME_TOKEN, {})
+    calls = [c[0] for c in client.method_calls]
+    check(fake_redis.from_url.call_args[0] == ("redis://ext:6379/2",)
+          and calls == ["exists"] + (["renamenx"] if present else [])
+          and (not present or client.renamenx.call_args[0] == ("ai-dev:oauth:tokens:chatgpt-plus", "ai-dev:oauth:tokens:chatgpt")),
+          "Redis move on REDIS_URL: %s" % ("RENAMENX old -> new, never overwriting" if present else "no old key, nothing touched"))
+code, out, err, runner, _ = run_main(migrate_root, ["apply", "v0.5.3", "v0.6.0"],
+                                     runner=FakeRunner({("docker", "exec", "nesti-orchestrator", "python"): 1}))
+check(code == 0 and "output of docker exec nesti-orchestrator python" in err
+      and "Warning: moving the stored chatgpt-plus login to chatgpt failed" in err
+      and out.splitlines()[-1] == "Nesti is now v0.6.0 (was v0.5.3).", "Redis move failure: warning only, update succeeds")
 
 # ---------------------------------------------------------------------------
 print("\n[9] Notice cache and suppression")

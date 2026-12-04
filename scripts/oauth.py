@@ -727,12 +727,12 @@ class CopilotProvider:
         }
 
 
-class ChatGPTPlusProvider:
+class ChatGPTProvider:
     """
-    ChatGPT Plus/Pro (Codex) via the same public OAuth client the official
-    Codex CLI uses (client_id is a public application identifier, not a
-    secret — every Codex CLI install shares it, the same way every VS Code
-    install shares one GitHub OAuth client_id).
+    ChatGPT subscription, Plus or Pro (Codex), via the same public OAuth
+    client the official Codex CLI uses (client_id is a public application
+    identifier, not a secret — every Codex CLI install shares it, the same
+    way every VS Code install shares one GitHub OAuth client_id).
 
     Authorize:      https://auth.openai.com/oauth/authorize
     Token exchange: https://auth.openai.com/oauth/token
@@ -746,7 +746,7 @@ class ChatGPTPlusProvider:
     URL back into the prompt and this class extracts ?code= from it.
     """
 
-    name = "chatgpt-plus"
+    name = "chatgpt"
     usage_needs_fresh_credentials = True
     # this is a public information. (not about nesti or nesti's developers)
     _CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann"
@@ -879,7 +879,7 @@ class ChatGPTPlusProvider:
         if not account_id:
             raise RuntimeError(
                 "stored session carries no account_id — run "
-                "'nesti /provider login chatgpt-plus' again."
+                "'nesti /provider login chatgpt' again."
             )
         resp = requests.get(
             self._USAGE_URL,
@@ -925,7 +925,7 @@ PROVIDERS: Dict[str, ConsumerProvider] = {
     "claude": ClaudeProvider(),
     "antigravity": AntigravityProvider(),
     "copilot": CopilotProvider(),
-    "chatgpt-plus": ChatGPTPlusProvider(),
+    "chatgpt": ChatGPTProvider(),
 }
 
 

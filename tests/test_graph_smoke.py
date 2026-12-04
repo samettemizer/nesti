@@ -1758,7 +1758,7 @@ def _chatgpt_usage(rate_limit):
     real_get = _oauth.requests.get
     _oauth.requests.get = lambda *a, **k: _UsageResponse({"plan_type": "plus", "rate_limit": rate_limit})
     try:
-        return _oauth.PROVIDERS["chatgpt-plus"].get_usage({"access_token": "t", "account_id": "a"})
+        return _oauth.PROVIDERS["chatgpt"].get_usage({"access_token": "t", "account_id": "a"})
     finally:
         _oauth.requests.get = real_get
 

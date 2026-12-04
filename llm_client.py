@@ -4,7 +4,7 @@ llm_client.py – provider cascade for planning and code generation.
 Provider roles
 ──────────────
   Consumer   │   → subscriptions authenticated with `nesti /provider login`
-  (first)    │     (Claude Pro/Max, ChatGPT Plus, Antigravity, Copilot).
+  (first)    │     (Claude Pro/Max, ChatGPT, Antigravity, Copilot).
              │     Flat-rate capacity that is already paid for, so it is
              │     spent before anything that bills per token or per call.
   Local      │   → Ollama (Hermes-3 planner / Qwen3 coder), when enabled.
@@ -771,7 +771,7 @@ class ClaudeConsumerClient(_ConsumerLLMBase):
 
 class ChatGPTConsumerClient(_ConsumerLLMBase):
     """
-    ChatGPT Plus/Pro subscription (`nesti /provider login chatgpt-plus`).
+    ChatGPT subscription, Plus or Pro (`nesti /provider login chatgpt`).
 
     Talks to the Codex backend the official Codex CLI uses
     (`{chatgpt}/backend-api/codex/responses`, Responses API shape). Three
@@ -785,8 +785,8 @@ class ChatGPTConsumerClient(_ConsumerLLMBase):
     requests and runs reuse the cached prompt prefix.
     """
 
-    name = "ChatGPT Plus (consumer)"
-    provider_key = "chatgpt-plus"
+    name = "ChatGPT (consumer)"
+    provider_key = "chatgpt"
     _API_URL = "https://chatgpt.com/backend-api/codex/responses"
     _ORIGINATOR = "codex_cli_rs"
 
@@ -807,7 +807,7 @@ class ChatGPTConsumerClient(_ConsumerLLMBase):
         if not account_id:
             raise RuntimeError(
                 f"{self.name}: stored session carries no account_id — run "
-                "'nesti /provider login chatgpt-plus' again (it is read from "
+                "'nesti /provider login chatgpt' again (it is read from "
                 "the id_token at login)."
             )
 
@@ -1095,11 +1095,11 @@ class CopilotConsumerClient(_ConsumerLLMBase):
 # node_on_layer_failure), not a property of the code.
 _CONSUMER_CLIENTS: dict[str, type[_ConsumerLLMBase]] = {
     "claude": ClaudeConsumerClient,
-    "chatgpt-plus": ChatGPTConsumerClient,
+    "chatgpt": ChatGPTConsumerClient,
     "antigravity": AntigravityConsumerClient,
     "copilot": CopilotConsumerClient,
 }
-_DEFAULT_CONSUMER_PRIORITY = "claude,chatgpt-plus,antigravity,copilot"
+_DEFAULT_CONSUMER_PRIORITY = "claude,chatgpt,antigravity,copilot"
 
 
 def build_consumer_clients() -> list[_ConsumerLLMBase]:

@@ -38,7 +38,7 @@ done
 
 cd "$(dirname "$(readlink -f "$0")")"
 ENV_FILE=.env
-CONSUMERS="claude chatgpt-plus antigravity copilot"
+CONSUMERS="claude chatgpt antigravity copilot"
 # winget package installed when Python 3 is missing on Windows; bump the version here.
 WINGET_PYTHON_ID=Python.Python.3.13
 INTERACTIVE=0

@@ -243,10 +243,12 @@ nesti update           # fast-forward to the latest release, rebuild, restart, r
 ```
 `nesti update` refuses, changing nothing, when tracked files have
 uncommitted changes, HEAD is detached, or your branch has commits that are not
-in the release. `.env`, `.private/`, `state/` (apart from its update-check
-cache), `logs/` and untracked files are never touched. On a terminal, `nesti`
-shows a notice when a newer release is out (checked at most once a day, in the
-background); set `NESTI_NO_UPDATE_CHECK=1` to turn it off.
+in the release. `.private/`, `state/` (apart from its update-check cache),
+`logs/` and untracked files are never touched; `.env` only by a one-time
+migration: the ChatGPT subscription is now called `chatgpt`, so `nesti update`
+renames `chatgpt-plus` in `NESTI_CONSUMER_PRIORITY` and moves its stored login.
+On a terminal, `nesti` shows a notice when a newer release is out (checked at
+most once a day, in the background); set `NESTI_NO_UPDATE_CHECK=1` to turn it off.
 ---
 
 ## MCP Server
@@ -298,7 +300,7 @@ subscription bills, and an unpriced model is not proof of zero cost.*
 
 ## Consumer Subscriptions & Quota
 
-Supported providers: `openrouter`, `claude`, `antigravity`, `chatgpt-plus`
+Supported providers: `openrouter`, `claude`, `antigravity`, `chatgpt`
 
 On test failures, Nesti checks quota and sends low-capacity Telegram warnings
 when configured.

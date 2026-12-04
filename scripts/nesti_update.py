@@ -41,6 +41,13 @@ ORCHESTRATOR = "nesti-orchestrator"
 VERSION_RE = re.compile(r"v(\d+)\.(\d+)\.(\d+)")
 UNKNOWN_VERSION = ("cannot determine the installed version: no vX.Y.Z release tag is an ancestor of HEAD "
                    "(run 'git fetch --tags' in %s, or reinstall Nesti with 'git clone')")
+# One-time move of the ChatGPT subscription from its old provider name chatgpt-plus to chatgpt.
+LEGACY_CHATGPT, CHATGPT = b"chatgpt-plus", b"chatgpt"
+PRIORITY_RE = re.compile(br"(NESTI_CONSUMER_PRIORITY=)(.*?)(\r?\n?)")
+RENAME_TOKEN = ("import os, redis\n"
+                "r = redis.from_url(os.environ.get('REDIS_URL', 'redis://nesti-redis:6379/0'))\n"
+                "if r.exists('ai-dev:oauth:tokens:chatgpt-plus'):\n"
+                "    r.renamenx('ai-dev:oauth:tokens:chatgpt-plus', 'ai-dev:oauth:tokens:chatgpt')\n")
 EPILOG = """exit status:
   0  up to date (--check), or updated / already current
   1  error or refusal (network, unknown installed version, local changes, Docker)
@@ -333,9 +340,58 @@ def update(root: str) -> int:
                             installed or "unknown", latest], cwd=root)
 
 
+def migrate_env(root: str) -> bool:
+    """Rename chatgpt-plus to chatgpt in .env's NESTI_CONSUMER_PRIORITY (dropped when chatgpt is listed).
+
+    Only that list item changes; every other byte stays. True when .env was rewritten.
+    """
+    path = os.path.join(root, ".env")
+    try:
+        with open(path, "rb") as handle:
+            lines = handle.read().splitlines(True)
+    except FileNotFoundError:
+        return False
+    changed = False
+    for index, line in enumerate(lines):
+        match = PRIORITY_RE.fullmatch(line)
+        if not match:
+            continue
+        value = match.group(2)
+        quoted = len(value) > 1 and value[:1] == value[-1:] and value[:1] in (b'"', b"'")
+        inner = value[1:-1] if quoted else value
+        items = inner.split(b",")
+        names = [item.strip().lower() for item in items]
+        if LEGACY_CHATGPT not in names:
+            continue
+        kept = []
+        for item, name in zip(items, names):
+            if name == LEGACY_CHATGPT:
+                if CHATGPT in names:
+                    continue
+                item = item.replace(item.strip(), CHATGPT)
+            kept.append(item)
+        inner = b",".join(kept)
+        lines[index] = match.group(1) + (value[:1] + inner + value[-1:] if quoted else inner) + match.group(3)
+        changed = True
+    if changed:
+        with open(path, "wb") as handle:  # in place: keeps the file's mode and owner
+            handle.write(b"".join(lines))
+    return changed
+
+
+def migrate_redis(root: str) -> None:
+    """Move a stored chatgpt-plus login to chatgpt in the orchestrator's Redis; never overwrites, only warns."""
+    code, output = _run(["docker", "exec", ORCHESTRATOR, "python", "-c", RENAME_TOKEN], root)
+    if code:
+        print("%s\nWarning: moving the stored chatgpt-plus login to chatgpt failed; log in again with "
+              "'nesti /provider login chatgpt'." % _tail(output), file=sys.stderr)
+
+
 def apply(root: str, old: str, new: str) -> int:
     """Rebuild and restart the containers, wait for the orchestrator, refresh .venv (install.sh steps 6, 7, 9)."""
     compose = compose_command(root)
+    if migrate_env(root):
+        _say("Renamed chatgpt-plus to chatgpt in NESTI_CONSUMER_PRIORITY (.env).")
     retry = "The code is already at %s; after fixing the cause run: %s build && %s up -d" % (
         new, " ".join(compose), " ".join(compose))
     steps = (("Rebuilding containers (this can take a few minutes) ...", compose + ["build"]),
@@ -355,6 +411,7 @@ def apply(root: str, old: str, new: str) -> int:
         print(_run(compose + ["logs", "--tail", "50", ORCHESTRATOR], root)[1], file=sys.stderr)
         raise UpdateError("%s did not answer 'nesti /provider' within %d s.\n%s"
                           % (ORCHESTRATOR, READY_ATTEMPTS * READY_INTERVAL, retry))
+    migrate_redis(root)
     if os.path.isdir(os.path.join(root, ".venv")):
         venv_python = os.path.join(root, ".venv", "Scripts", "python.exe")
         if not os.path.isfile(venv_python):
