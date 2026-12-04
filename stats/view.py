@@ -4,6 +4,7 @@
 request and priced at OpenRouter's public per-token rates.
 """
 
+import base64
 import functools
 import json
 import logging
@@ -18,6 +19,7 @@ import stats
 logger = logging.getLogger(__name__)
 
 _TEMPLATE = Path(__file__).with_name("page.html")
+_FAVICON = Path(__file__).resolve().parent.parent / "assets" / "nesti.ico"
 PORT = 8790
 URL = f"http://127.0.0.1:{PORT}/"
 # nesti-stats on the compose network (from the orchestrator), localhost for a direct host run
@@ -74,7 +76,9 @@ def prices(models: set[str]) -> dict[str, list[float]]:
 def _shell() -> str:
     import plotly.offline
 
-    return _TEMPLATE.read_text(encoding="utf-8").replace("/*PLOTLY*/", plotly.offline.get_plotlyjs())
+    favicon = "data:image/x-icon;base64," + base64.b64encode(_FAVICON.read_bytes()).decode("ascii")
+    return (_TEMPLATE.read_text(encoding="utf-8").replace("/*FAVICON*/", favicon)
+            .replace("/*PLOTLY*/", plotly.offline.get_plotlyjs()))
 
 
 def render() -> str:

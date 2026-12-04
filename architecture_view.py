@@ -3,6 +3,7 @@
 (plotly.js embedded, no CDN, no server) or prints the record as JSON.
 """
 
+import base64
 import json
 import logging
 import os
@@ -17,6 +18,8 @@ from project_layout import LayoutError, ensure_layout, project_root
 
 logger = logging.getLogger(__name__)
 
+_FAVICON = Path(__file__).resolve().with_name("assets") / "nesti.ico"
+
 _ROLE_COLORS = {
     "backend": "#e4572e", "frontend": "#41b883", "domain": "#7e57c2", "http": "#29b6f6",
     "data": "#ffa726", "routes": "#ef5350", "tests": "#9ccc65", "other": "#b0bec5",
@@ -24,6 +27,7 @@ _ROLE_COLORS = {
 
 _PAGE = Template("""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>$title — Nesti architecture</title>
+<link rel="icon" type="image/x-icon" href="data:image/x-icon;base64,$favicon">
 <style>
 body{font-family:system-ui,sans-serif;margin:0;background:#f5f6f8;color:#222}
 header{background:#263238;color:#fff;padding:16px 24px}header h1{margin:0 0 4px;font-size:22px}
@@ -121,6 +125,7 @@ def render_page(record: dict, out: Path) -> Path:
         domains = ('<section class="card"><h2>Domains</h2><table><tr><th>name</th><th>files</th>'
                    f"<th>layers</th></tr>{rows}</table></section>")
     page = _PAGE.substitute(
+        favicon=base64.b64encode(_FAVICON.read_bytes()).decode("ascii"),
         title=escape(root.name),
         mode=escape(str(record.get("mode", ""))),
         resolved_by=escape(str(record.get("resolved_by", ""))),
