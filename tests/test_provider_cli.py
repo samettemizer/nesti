@@ -68,7 +68,7 @@ class ProviderCLITest(unittest.TestCase):
         self.assertNotIn("disabled", out)
         rows = json.loads(self.cli("/provider", "--json")[1])
         self.assertEqual(rows[-1], {"name": "openrouter", "kind": "platform", "authenticated": True})
-        self.assertEqual([row["name"] for row in rows[:-1]], ["claude", "antigravity", "chatgpt"])
+        self.assertEqual([row["name"] for row in rows[:-1]], ["claude", "chatgpt", "antigravity"])
         self.assertTrue(all(row["kind"] == "consumer" for row in rows[:-1]))
         self.assertNotIn("test-secret", json.dumps(rows))
         self.store.get_model.assert_not_called()

@@ -802,8 +802,8 @@ class ChatGPTProvider:
 
 PROVIDERS: Dict[str, ConsumerProvider] = {
     "claude": ClaudeProvider(),
-    "antigravity": AntigravityProvider(),
     "chatgpt": ChatGPTProvider(),
+    "antigravity": AntigravityProvider(),
 }
 
 
