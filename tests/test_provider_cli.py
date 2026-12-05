@@ -49,6 +49,16 @@ class ProviderCLITest(unittest.TestCase):
                 code = exc.code
         return code, out.getvalue(), err.getvalue()
 
+    def test_antigravity_login_without_client_fails_cleanly(self):
+        with patch.object(oauth.AntigravityProvider, "_CLIENT_ID", ""), \
+                patch.object(oauth.AntigravityProvider, "_CLIENT_SECRET", ""):
+            code, out, err = self.cli("/provider", "login", "antigravity")
+        self.assertEqual(code, 1)
+        self.assertIn("Login failed: ANTIGRAVITY_CLIENT_ID", out)
+        self.assertIn("opencode-antigravity-auth", out)
+        self.assertNotIn("Please open the following URL", out)
+        self.assertNotIn("Traceback", out + err)
+
     def test_provider_labels_and_json(self):
         code, out, _ = self.cli("/provider")
         self.assertEqual(code, 0)

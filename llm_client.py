@@ -37,7 +37,7 @@ import requests
 
 from prompt_builder import CACHE_BREAK
 from scripts.oauth import (
-    OPENROUTER_API_BASE, PROVIDERS, TokenStore, configured_model,
+    ANTIGRAVITY_USER_AGENT, OPENROUTER_API_BASE, PROVIDERS, TokenStore, configured_model,
 )
 import stats
 from telegram_notifier import notify as telegram_notify
@@ -973,6 +973,7 @@ class AntigravityConsumerClient(_ConsumerLLMBase):
             headers={
                 "Content-Type": "application/json",
                 "Authorization": f"Bearer {creds['access_token']}",
+            "User-Agent": ANTIGRAVITY_USER_AGENT,
             },
             json=payload,
             timeout=self.timeout,

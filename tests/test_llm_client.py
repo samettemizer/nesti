@@ -108,6 +108,7 @@ class ProviderBoundaryTests(unittest.TestCase):
                     self.assertEqual(sent["input"][0]["content"][0]["text"], _MESSAGES[0]["content"])
                 elif isinstance(client, llm.AntigravityConsumerClient):
                     self.assertEqual(sent["request"]["contents"][0]["parts"][0]["text"], _MESSAGES[0]["content"])
+                    self.assertEqual(captured[0].headers["User-Agent"], "antigravity")
                 else:
                     self.assertEqual([msg for msg in sent["messages"] if msg["role"] != "system"], _MESSAGES)
                 if isinstance(client, llm.ClaudeConsumerClient):

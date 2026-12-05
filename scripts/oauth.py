@@ -63,6 +63,10 @@ _OAUTH_PREFIX = "ai-dev:oauth:tokens:"
 _MODEL_PREFIX = "nesti:provider:model:"
 MODEL_ENV_VARS = {"openrouter": "OPENROUTER_MODEL"}
 OPENROUTER_API_BASE = "https://openrouter.ai/api/v1"
+# Cloud Code serves only callers that identify as Antigravity: without
+# this User-Agent fetchAvailableModels answers 403 PERMISSION_DENIED and
+# loadCodeAssist omits cloudaicompanionProject.
+ANTIGRAVITY_USER_AGENT = "antigravity"
 
 # Refresh an OAuth credential this many seconds before it actually expires, so
 # a long-running inference call never starts on a token that dies mid-flight.
@@ -332,10 +336,6 @@ class AntigravityProvider:
     _USERINFO_URL = "https://www.googleapis.com/oauth2/v1/userinfo?alt=json"
     _CLOUD_CODE_BASE = "https://cloudcode-pa.googleapis.com"
     _DEFAULT_PROJECT_ID = "rising-fact-p41fc"
-    # Cloud Code serves only callers that identify as Antigravity: without
-    # this User-Agent fetchAvailableModels answers 403 PERMISSION_DENIED and
-    # loadCodeAssist omits cloudaicompanionProject.
-    _USER_AGENT = "antigravity"
     # Quota families shown by /usage, in display order: (label, model-id
     # prefix, required substring). A model counts toward the first match.
     _USAGE_FAMILIES = (
@@ -378,7 +378,10 @@ class AntigravityProvider:
         if not self._CLIENT_ID or not self._CLIENT_SECRET:
             raise RuntimeError(
                 "ANTIGRAVITY_CLIENT_ID / ANTIGRAVITY_CLIENT_SECRET are not set. "
-                "See .env.example for where to obtain and set them."
+                "They are the Antigravity IDE's public installed-app OAuth client, "
+                "published in community bridges such as "
+                "https://github.com/NoeFabris/opencode-antigravity-auth/blob/main/src/constants.ts "
+                "(ANTIGRAVITY_CLIENT_ID / ANTIGRAVITY_CLIENT_SECRET); set them in .env."
             )
 
     def get_auth_url(self) -> str:
@@ -512,7 +515,7 @@ class AntigravityProvider:
         return {
             "Authorization": f"Bearer {access_token}",
             "Content-Type": "application/json",
-            "User-Agent": self._USER_AGENT,
+            "User-Agent": ANTIGRAVITY_USER_AGENT,
         }
 
     def _refresh_tokens(self, refresh_token: str) -> Dict[str, Any]:
@@ -1116,9 +1119,15 @@ def _cmd_provider_login(store: "TokenStore", provider_name: str) -> None:
     if provider_name in RISK_NOTICES:
         print(f"\n[NOTICE] {RISK_NOTICES[provider_name]}")
 
+    try:
+        auth_url = provider.get_auth_url()
+    except Exception as exc:  # pylint: disable=broad-except
+        print(f"Login failed: {exc}")
+        sys.exit(1)
+
     print(f"\nInitiating login for {provider_name}...")
     print("Please open the following URL in your browser:\n")
-    print(f"  {provider.get_auth_url()}\n")
+    print(f"  {auth_url}\n")
 
     if hasattr(provider, "wait_for_callback"):
         print(
