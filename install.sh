@@ -210,6 +210,9 @@ valid_project() { [[ "$1" =~ ^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)+$ ]]; }
 valid_repository() { [[ "$1" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || { echo "  must be owner/repo" >&2; return 1; }; }
 valid_forge() { [ "$1" = gitlab ] || [ "$1" = github ] || { echo "  choose gitlab or github" >&2; return 1; }; }
 valid_nonempty() { [ -n "$1" ]; }
+# 1/api → api, 2/spa → spa (NESTI_APP_MODE); prints nothing for any other answer.
+app_mode_value() { case $1 in 1|api) printf api ;; 2|spa) printf spa ;; esac; }
+valid_app_mode() { [ -n "$(app_mode_value "$1")" ] || { echo "  choose 1 or 2" >&2; return 1; }; }
 # Convert saved Docker Desktop paths back to local paths when re-running setup.
 local_project_path() {
     if [ "$WINDOWS" -eq 1 ]; then
@@ -306,6 +309,16 @@ fi
 export NESTI_PROJECT_PATH
 ask NESTI_CONSUMER_PRIORITY "Consumer subscriptions priority" valid_consumers
 NESTI_CONSUMER_PRIORITY=$REPLY_VALUE
+if [ "$INTERACTIVE" -eq 1 ]; then
+    cat <<'EOF'
+What will you use Nesti for?
+  1) Laravel API only (backend)
+  2) Laravel API (backend) + PrimeVue SPA (frontend)
+Nesti does not build Laravel apps that render their own frontend (Blade, Inertia, Livewire).
+EOF
+fi
+ask NESTI_APP_MODE "Choose 1 or 2" valid_app_mode
+NESTI_APP_MODE=$(app_mode_value "$REPLY_VALUE")
 
 env_set NESTI_FORGE "$NESTI_FORGE"
 if [ "$NESTI_FORGE" = github ]; then
@@ -329,6 +342,7 @@ else
 fi
 env_set NESTI_PROJECT_PATH "$NESTI_PROJECT_PATH"
 env_set NESTI_CONSUMER_PRIORITY "$NESTI_CONSUMER_PRIORITY"
+env_set NESTI_APP_MODE "$NESTI_APP_MODE"
 
 for api in OPENROUTER ANTHROPIC DEEPSEEK; do
     enabled=$(default_for "${api}_API_ENABLED")

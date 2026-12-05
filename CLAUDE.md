@@ -17,7 +17,7 @@ name. User-facing overview: `README.md`.
 ## Module Map
 
 ```
-main.py, task_engine.py      entry point (--loop / single run) → graph.invoke()
+main.py, task_engine.py      entry point (--loop / single run) → graph.invoke(); main validates NESTI_APP_MODE
 graph/state.py               IssueState, the data contract between nodes
 graph/tools.py               tool_* functions returning {"success": bool, ...}
 graph/nodes.py               nodes; each returns a partial IssueState
@@ -53,7 +53,9 @@ reranker.py                  opt-in CPU rerank of retrieved docs (NESTI_RERANKER
 layer_output.py              condenses sandbox output to its meaningful tail
 code_skeleton.py             tree-sitter PHP skeleton of the unnamed example Feature test for the coding prompt (NESTI_TREE_SITTER_ENABLED)
 telegram_notifier.py         fire-and-forget alerts
-project_layout.py            NESTI_PROJECT_PATH backend/SPA layout → state/layout.json; clone_layout for the pipeline
+project_layout.py            NESTI_PROJECT_PATH backend/SPA layout → state/layout.json; clone_layout for the pipeline;
+                             website refusal (Vite framework plugin, Inertia/Livewire, Blade pages) → UnsupportedProjectError;
+                             app_mode(): NESTI_APP_MODE api|spa
 project_boost.py             `nesti /boost`: Laravel Boost infer-conventions → <project>/.omp rules + skills
 architecture_view.py         `nesti /arch`: offline Plotly page state/architecture.html
 stats/                       usage events (LLM attempts + tool runs) → Redis nesti:stats:events; view.py: page render + `nesti /stats` (prints the URL);
@@ -222,9 +224,18 @@ test_live_laravel.py         opt-in real-container proof (Docker + network)
 31. **Nesti works only on a separated SPA and an API-only Laravel backend.** A
     Laravel app that serves its own frontend — a backend `vite.config.*` using
     `@vitejs/plugin-vue`, `@vitejs/plugin-react` or `@sveltejs/vite-plugin-svelte`,
-    or a backend `composer.json` requiring `inertiajs/inertia-laravel` or
-    `livewire/livewire` — is refused by `project_layout` (`LayoutError`; polling
-    stays disabled at startup), and the greenfield scaffold never produces one.
+    a backend `composer.json` requiring `inertiajs/inertia-laravel` or
+    `livewire/livewire`, or Blade pages rendered by its routes (`Route::view(`,
+    or a returned `view(` / `View::make(` / `response()->view(` in a non-API
+    route file or under `app/**/Http/Controllers/`; the skeleton's own `welcome`
+    view and views used elsewhere — mail, notifications, PDFs — do not count) —
+    is refused by `project_layout` (`UnsupportedProjectError`, a `LayoutError`),
+    and the greenfield scaffold never produces one. Polling stays on: each
+    claimed issue gets one note (`project_layout.UNSUPPORTED_NOTE`, read back)
+    and `nesti::pause` (verified) in `node_setup`, which logs one `UNSUPPORTED:`
+    line and goes to cleanup before the branch, bootstrap and any LLM call;
+    reconcile never lifts that pause. An LLM-resolved refused layout is still
+    saved so every clone is refused the same way.
     Never reintroduce integrated-layout paths: Blade/in-DOM prompt rules, Vue
     test wiring in the Laravel root, PHP in the E2E image.
 32. **Application facts shape prompts only.** Before planning a
@@ -286,6 +297,20 @@ test_live_laravel.py         opt-in real-container proof (Docker + network)
     exactly one `SCAFFOLD:` line per greenfield run. A backend requiring
     `stemizer/laravel-domain-repositories` gets its convention in the plan and
     code prompts — prompts only, never a gate.
+39. **The SPA follows the install-time `NESTI_APP_MODE`, never the issue
+    text.** `install.sh` asks it (`api` | `spa`; empty = `spa`; any other value
+    stops `main.py` at startup with a configuration error). `node_bootstrap`
+    decides with exactly one `STARTER:` line whose basis names the mode: `spa`
+    keeps an existing Vue SPA, adds the Sakai starter kit to an absent
+    `spa_dir_for` folder (greenfield and backend-only issues included) and never
+    touches a conventional folder that is not a Vue SPA (the run is
+    backend-only); `api` adds no starter kit and drops an existing SPA from the
+    run's layout (no SPA prompts, top-up, Vitest or Playwright). Without a
+    usable frontend, an issue asking for a user interface gets
+    `frontend_note` in the MR/PR body and the closing note, and a frontend-only
+    issue (`classify_issue` scope `frontend`) gets one note + `nesti::pause`
+    (one `FRONTEND:` line) and goes to cleanup before bootstrap and any LLM
+    call. A planner's `SCOPE: frontend` without an SPA becomes `backend`.
 
 ---
 
@@ -313,6 +338,8 @@ test_live_laravel.py         opt-in real-container proof (Docker + network)
 | `graph/tools.py` | `gitlab_issues_client.py`, `github_issues_client.py` | `lock/close/reopen/pause/resume_issue()` → `bool`, verified by independent GET; `post_note()` (via `issue_domain`) → note id, read back by GET, raises on failure |
 | `graph/tools.py` | `issue_domain.py` | `answer(..., question=DOMAIN_QUESTION)` → `list[str]` (`[]` = no answer; a single-choice question needs exactly one option); `ask(..., question)` posts the question + pauses, raises `RuntimeError` when the pause is unverified; `reconcile()` → `{resumed, asked, waiting, errors}` over every `QUESTIONS` marker |
 | `graph/nodes.py` | `graph/tools.py` | `tool_issue_scaffold_answer(issue_id)` → `{"success", "result": "default" \| "domain" \| ""}` (`""` = no answer); `tool_issue_ask_scaffold(issue_id)` → `{"success", "result": {issue_id, options}}`, pause verified; `tool_laravel_bootstrap(repo_path, spa_path="", domain_focused=False)` → `{"success", "result": {created, mode, reason, output}}` |
+| `graph/nodes.py` | `graph/tools.py` | `tool_issue_pause_with_note(issue_id, note)` → `{"success", "result": {issue_id, status: "paused"}}`: `post_note` read back, then `pause_issue` verified; for refusals that are not questions (unsupported project, frontend-only issue without a usable SPA) |
+| `main.py`, `graph/nodes.py` | `project_layout.py` | `app_mode()` → `"api"` \| `"spa"` (`"spa"` when unset/empty), raises `ValueError` otherwise; `clone_layout()` / `ensure_layout()` raise `UnsupportedProjectError(reason, layout)` for a Laravel app that renders its own frontend, other `LayoutError`s unchanged |
 | `task_engine.py` | `graph/tools.py` | `tool_issue_reconcile_questions()` (domain and scaffold questions) before `tool_issue_list_pending()`; failure logged, never aborts the poll |
 | `graph/tools.py` | `skill_catalog.py` | `select_skills()` never raises, returns `list[Skill]` |
 | `mcp_server/tools/*.py` | `graph/tools.py` | pass-through `{"success": bool, ...}` — no reshaping |

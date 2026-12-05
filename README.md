@@ -86,11 +86,23 @@ Human closures, opt-outs and manual pauses are not reversed.
 
 ## Laravel 13 + PrimeVue 5 Role
 
-Nesti works on projects whose frontend is a separate SPA and whose Laravel backend serves only an API. We do not recommend it for existing websites whose frontend lives inside the Laravel application (Blade pages, Inertia, Livewire, or Vue/React under resources/): Nesti refuses such a project at startup and never scaffolds one.
+Nesti works on projects whose frontend is a separate SPA and whose Laravel backend serves only an API. It does not develop websites whose frontend lives inside the Laravel application: a Vite build with the Vue, React or Svelte plugin, Inertia, Livewire, or Blade pages returned by the web routes or controllers (the skeleton's `welcome` page and views used for mail, notifications or PDFs do not count). Nesti never scaffolds such a project. For one, it keeps polling, but each issue it picks up gets this comment and is paused:
+
+> Nesti does not develop this project: its Laravel application renders its own frontend (&lt;reason&gt;). Nesti works only on an API-only Laravel backend, optionally with a separate PrimeVue SPA.
 
 Database work uses new reversible Schema-builder migrations and Faker-backed
 factories/seeders. Existing migrations are never edited, renamed or deleted;
 raw DDL, destructive reset commands and table truncation are forbidden.
+
+### App mode: API only or API + SPA
+
+`install.sh` asks what Nesti is for and stores the answer as `NESTI_APP_MODE`
+(empty = `spa`):
+
+| Mode | Frontend |
+|------|----------|
+| `api` — Laravel API only | Nesti never adds or changes an SPA; an SPA already in the repository is ignored (no SPA tests). An issue that also asks for a user interface gets only its backend part, and the MR/PR and the closing comment say so. An issue that asks only for frontend work is commented on and paused. |
+| `spa` — Laravel API + PrimeVue SPA (default) | An existing Vue SPA is used as it is. Without one, Nesti adds the Sakai PrimeVue starter kit (`frontend/`, or `.frontend/` beside a root Laravel app) on the next issue, whatever it asks for. If that folder exists but is not a Vue SPA (React, for example), Nesti leaves it alone and works on the backend only, with the same comments as `api` mode. |
 
 ### Bootstrap node
 
@@ -98,7 +110,7 @@ Before planning, Nesti checks the target repository:
 
 | Repository state | Mode | Behaviour |
 |------------------|------|-----------|
-| No `artisan`, no `composer.json` | **scaffold** | Asks first (see below), then scaffolds the chosen API-only Laravel skeleton in `webservice/`: Sanctum, Scramble and spatie/laravel-permission with seeded roles and users, `GET /` answering JSON and no Blade/CSS/JS under `resources/`; a starter SPA when the issue asks for UI |
+| No `artisan`, no `composer.json` | **scaffold** | Asks first (see below), then scaffolds the chosen API-only Laravel skeleton in `webservice/`: Sanctum, Scramble and spatie/laravel-permission with seeded roles and users, `GET /` answering JSON and no Blade/CSS/JS under `resources/`; the starter SPA in `spa` mode |
 | `artisan` present | **top-up** | Backend: only a missing `tests/Feature/OpenApiDocumentationTest.php`. SPA: only the missing `vitest.config.js`, `vitest.setup.js`, `playwright.config.js` + missing `package.json` keys; an unmodified earlier Nesti `vitest.config.js` is upgraded in place |
 | `composer.json` without `artisan` | **refused** | Returns `success=False` — scaffolding over a foreign PHP app would destroy it |
 
@@ -225,10 +237,12 @@ afterwards. Dependencies and image versions live in
 
 The setup wizard checks the prerequisites (docker, git, curl, Python 3, Docker
 Compose), asks for the forge (`NESTI_FORGE`: `gitlab`, the default, or
-`github`), writes `.env` from prompts, verifies forge access, creates the
-opt-in labels if missing, clones the project checkout when absent, builds and starts the
-containers, waits for readiness, offers consumer provider logins, installs the
-`nesti` launcher to `~/.local/bin` and optionally runs the preflight:
+`github`), writes `.env` from prompts, asks what Nesti is for (`1` = Laravel
+API only, `2` = Laravel API + PrimeVue SPA → `NESTI_APP_MODE`), verifies forge
+access, creates the opt-in labels if missing, clones the project checkout when
+absent, builds and starts the containers, waits for readiness, offers consumer
+provider logins, installs the `nesti` launcher to `~/.local/bin` and optionally
+runs the preflight:
 ```bash
 ./install.sh            # interactive
 ```

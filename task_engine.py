@@ -160,6 +160,7 @@ class TaskEngine:
             "is_laravel":        False,
             "bootstrapped":      False,
             "bootstrap_files":   [],
+            "frontend_note":     "",
             "has_api_routes":    False,
             "run_openapi":       False,
             "test_output":    "",

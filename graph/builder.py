@@ -14,14 +14,17 @@ Topology
            └──────────────────────────────────────────────────────────────────────────────┘
 
 ``setup`` claims the issue first; a refused claim goes straight to ``cleanup``
-so nothing is cloned and no LLM is called.  ``detect_domain`` picks the owning
-domain of a domain-split backend, or asks on the issue and pauses (→ ``cleanup``);
-an empty repository is asked which API skeleton to scaffold the same way.
+so nothing is cloned and no LLM is called, and a clone whose Laravel app renders
+its own frontend gets a refusal note and a pause (→ ``cleanup``).
+``detect_domain`` picks the owning domain of a domain-split backend, or asks on
+the issue and pauses (→ ``cleanup``); an empty repository is asked which API
+skeleton to scaffold the same way.
 
 ``bootstrap`` guarantees the clone is a Laravel application before any skill or
 prompt work happens: a greenfield repository is scaffolded, an existing Laravel
 app is topped up, and a foreign PHP project raises rather than being
-overwritten.
+overwritten.  The SPA follows ``NESTI_APP_MODE``; a frontend-only issue the
+installation cannot serve is noted and paused (→ ``cleanup``).
 
 ``code`` reaches ``detect_stack`` only after accepted file operations.
 Unapplied responses route directly to generation feedback or exhaustion;
@@ -36,9 +39,9 @@ escalation node ``on_layer_failure``, which loops back to ``code``.
 ``openapi_test`` sits between the PHP and frontend layers and runs only when
 the attempt touched the API surface of a Laravel repo that has one.
 
-``cleanup`` is reached from ``commit``, ``failure`` and a refused
-``setup``/``detect_domain``, so the tempdir workspace is always removed
-regardless of outcome.
+``cleanup`` is reached from ``commit``, ``failure`` and a refused or paused
+``setup``/``detect_domain``/``bootstrap``, so the tempdir workspace is always
+removed regardless of outcome.
 """
 
 from langgraph.graph import StateGraph, END
@@ -55,6 +58,7 @@ from graph.nodes import (
 from graph.edges import (
     route_after_setup,
     route_after_domain,
+    route_after_bootstrap,
     route_after_plan,
     route_after_code,
     route_after_detect_stack,
@@ -89,7 +93,6 @@ def build_graph():
     g.set_entry_point("setup")
 
     # ── Linear edges ──────────────────────────────────────────────────────
-    g.add_edge("bootstrap",        "load_skills")
     g.add_edge("load_skills",      "plan")
     g.add_edge("on_layer_failure", "code")     # loop back after any red gate
     g.add_edge("commit",           "cleanup")
@@ -106,6 +109,11 @@ def build_graph():
         "detect_domain",
         route_after_domain,
         {"bootstrap": "bootstrap", "cleanup": "cleanup"},
+    )
+    g.add_conditional_edges(
+        "bootstrap",
+        route_after_bootstrap,
+        {"load_skills": "load_skills", "cleanup": "cleanup"},
     )
     g.add_conditional_edges(
         "plan",

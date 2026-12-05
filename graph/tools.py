@@ -396,6 +396,24 @@ def tool_issue_ask_scaffold(issue_id: int) -> dict:
         return _err(exc)
 
 
+def tool_issue_pause_with_note(issue_id: int, note: str) -> dict:
+    """
+    Post *note* on *issue_id* (read back) and pause it (verified).  Graph-internal.
+
+    For a refusal that is not a question: reconcile never lifts this pause.
+    result: {"issue_id": int, "status": "paused"}.
+    """
+    try:
+        client = forge.issue_client()
+        client.post_note(issue_id, note)
+        if not client.pause_issue(issue_id):
+            return _err(f"issue #{issue_id} was not paused after the note")
+        return _ok({"issue_id": issue_id, "status": "paused"})
+    except Exception as exc:  # pylint: disable=broad-except
+        logger.warning("tool_issue_pause_with_note(%s) failed: %s", issue_id, exc)
+        return _err(exc)
+
+
 def tool_issue_reconcile_questions() -> dict:
     """
     Resume answered domain and scaffold questions and re-ask unmatched replies.  Graph-internal.

@@ -79,7 +79,7 @@ from graph.tools import (
     tool_memory_remember_failure, tool_memory_recall_failures,
     tool_memory_forget_episodes,
     tool_issue_domain_answer, tool_issue_ask_domain, tool_app_facts, tool_plugin_skills, tool_plugin_pr_ready,
-    tool_issue_scaffold_answer, tool_issue_ask_scaffold,
+    tool_issue_scaffold_answer, tool_issue_ask_scaffold, tool_issue_pause_with_note,
     _STACK_SCAN_PRUNE, _composer_requires,
 )
 import forge
@@ -87,7 +87,10 @@ from forge import failed_run_marker
 from issue_domain import classify as classify_domain, detect as detect_domain, domain_catalog, file_targets, selection
 from issue_scope import ScopeDecision, classify_issue, declared_scope, widen
 from llm_client import LLMClient
-from project_layout import SCAFFOLD_BACKEND_DIR, LayoutError, clone_layout, spa_dir_for
+from project_layout import (
+    SCAFFOLD_BACKEND_DIR, UNSUPPORTED_NOTE, LayoutError, UnsupportedProjectError, app_mode, clone_layout,
+    spa_dir_for,
+)
 from conversation_store import ConversationStore
 from prompt_builder import (
     build_plan_prompt, build_code_prompt, drop_injected_chunks, format_catalog_for_prompt,
@@ -146,6 +149,21 @@ _CODE_CATALOG_LIMITS = {"backend": (0, 1), "frontend": (3, 0), "fullstack": (3, 
 
 # Qdrant payload filter per scope.  A fullstack scope searches both stacks.
 _SCOPE_DOC_STACK = {"backend": "php", "frontend": "vue"}
+
+# Why the frontend cannot be changed (node_bootstrap's "api" mode / non-Vue "folder"): the sentence the
+# MR body and the closing note carry for a UI request, and the pause note for a frontend-only issue.
+_FRONTEND_NOTES = {
+    "api": "The frontend is disabled for this Nesti installation (NESTI_APP_MODE=api); "
+           "only the backend part was implemented.",
+    "folder": "The frontend folder {spa_dir}/ is not a Vue SPA, so Nesti left it untouched; "
+              "only the backend part was implemented.",
+}
+_FRONTEND_ONLY_NOTES = {
+    "api": "This issue asks only for frontend work, but the frontend is disabled for this Nesti "
+           "installation (NESTI_APP_MODE=api).",
+    "folder": "This issue asks only for frontend work, but the frontend folder {spa_dir}/ is not a "
+              "Vue SPA, so Nesti does not change it.",
+}
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -937,7 +955,7 @@ def _prompt_layout(state: IssueState) -> dict:
 def node_setup(state: IssueState) -> dict:
     """
     Lock the issue (status → in-progress), then create the tempdir workspace,
-    clone the repo and create the branch.
+    clone the repo, resolve its layout and create the branch.
     Put the coder chain back on its head tier: ``_llm`` lives for the whole
     loop process, and one issue's escalations must not start the next one.
 
@@ -945,6 +963,10 @@ def node_setup(state: IssueState) -> dict:
     being pending since it was listed (paused, taken by another worker), and
     then nothing is cloned and no LLM is called
     — ``failure_reason`` routes straight to cleanup.
+
+    A clone whose Laravel app renders its own frontend (rule 31) gets one
+    refusal note and a pause, logs one ``UNSUPPORTED:`` line and goes to
+    cleanup before the branch, bootstrap and any LLM call.
     """
     logger.debug("→ node_setup")
     issue_id = state["issue_id"]
@@ -967,16 +989,24 @@ def node_setup(state: IssueState) -> dict:
         shutil.rmtree(workspace, ignore_errors=True)
         raise RuntimeError(f"Repository clone failed: {cloned['error']}")
 
+    try:
+        layout = clone_layout(Path(repo_path))
+    except UnsupportedProjectError as exc:
+        shutil.rmtree(workspace, ignore_errors=True)
+        refused = tool_issue_pause_with_note(issue_id, UNSUPPORTED_NOTE.format(reason=exc.reason))
+        if not refused["success"]:
+            raise RuntimeError(f"Unsupported project note failed: {refused['error']}") from exc
+        logger.warning(f"UNSUPPORTED: paused · {forge.term('forge')} issue #%s · %s", issue_id, exc.reason)
+        logger.debug("← node_setup (unsupported project)")
+        return {"failure_reason": f"Paused: the project is unsupported ({exc.reason})"}
+    except LayoutError as exc:
+        shutil.rmtree(workspace, ignore_errors=True)
+        raise RuntimeError(f"Project layout: {exc}") from exc
+
     branched = tool_gitlab_create_branch(repo_path, issue_id, subject)
     if not branched["success"]:
         shutil.rmtree(workspace, ignore_errors=True)
         raise RuntimeError(f"Branch creation failed: {branched['error']}")
-
-    try:
-        layout = clone_layout(Path(repo_path))
-    except LayoutError as exc:
-        shutil.rmtree(workspace, ignore_errors=True)
-        raise RuntimeError(f"Project layout: {exc}") from exc
 
     branch_name = branched["result"]["branch_name"]
     logger.debug("← node_setup (workspace=%s, branch=%s)", workspace, branch_name)
@@ -1088,17 +1118,28 @@ def node_detect_domain(state: IssueState) -> dict:
 
 def node_bootstrap(state: IssueState) -> dict:
     """
-    Guarantee the clone holds a Laravel 13 + Scramble API, plus a SPA when the issue needs one.
+    Guarantee the clone holds a Laravel 13 + Scramble API, plus the SPA ``NESTI_APP_MODE`` allows.
 
     A greenfield repository gets the API skeleton its issue chose (``scaffold``,
     answered in node_detect_domain) scaffolded in ``webservice/`` inside the PHP
     sandbox; an existing Laravel app is topped up with what it lacks.
-    A layout without a frontend gets the Sakai starter kit (``frontend/``, or
-    ``.frontend/`` beside a root app) when the issue asks for a user interface;
-    exactly one ``STARTER:`` line records that decision.  Whatever bootstrap
-    and starter changed is committed locally before coding; only a scaffold's
-    or starter kit's files are returned to gate the test layers — top-up
-    wiring of an existing app never decides a layer.
+
+    The frontend follows the install-time mode, never the issue text; exactly
+    one ``STARTER:`` line records the decision:
+      - ``spa``: an existing Vue SPA is kept; without one, the Sakai starter kit
+        fills the absent conventional folder (``frontend/``, or ``.frontend/``
+        beside a root app); a conventional folder that is not a Vue SPA is never
+        touched and the run is backend-only.
+      - ``api``: no starter kit, and an existing SPA is ignored for the run.
+    When the frontend is unavailable (``api``, or that non-Vue folder) and the
+    issue asks for a user interface, ``frontend_note`` tells the MR and the
+    closing note that only the backend part was implemented; a frontend-only
+    issue instead gets one note and a pause (one ``FRONTEND:`` line) and goes
+    to cleanup before any sandbox or LLM work.
+
+    Whatever bootstrap and starter changed is committed locally before coding;
+    only a scaffold's or starter kit's files are returned to gate the test
+    layers — top-up wiring of an existing app never decides a layer.
 
     A non-Laravel PHP project, or a starter kit that cannot apply, is a
     configuration error no model can fix by rewriting its code, so this node
@@ -1107,9 +1148,42 @@ def node_bootstrap(state: IssueState) -> dict:
     leaking a tempdir.
     """
     logger.debug("→ node_bootstrap")
+    issue_id = state["issue_id"]
     repo = state["repo_path"]
-    layout = state.get("layout") or {}
-    if layout.get("backend") is None and layout.get("frontend") is None:
+    layout = dict(state.get("layout") or {})
+    greenfield = layout.get("backend") is None and layout.get("frontend") is None
+    spa_dir = spa_dir_for(SCAFFOLD_BACKEND_DIR if greenfield else layout["backend"])
+    decision = classify_issue(state.get("subject", ""), state["issue"].get("description", "") or "")
+    unavailable = ""  # why the frontend cannot be changed: "api" mode or a non-Vue "folder"
+    if app_mode() == "api":
+        ignored, layout["frontend"], unavailable = layout.get("frontend"), None, "api"
+        verdict, basis = "skipped", "api mode" + (f", existing SPA {ignored}/ ignored" if ignored else "")
+    elif layout.get("frontend"):
+        verdict, basis = "skipped", f"spa mode, existing SPA {layout['frontend']}/"
+    elif os.path.lexists(os.path.join(repo, spa_dir)):
+        verdict, basis, unavailable = "skipped", f"spa mode, {spa_dir}/ is not a Vue SPA", "folder"
+    else:
+        verdict, basis = "add", "spa mode, no SPA folder"
+    asks_ui = decision.scope != "backend" and decision.basis != "no signals"
+    if unavailable and asks_ui:
+        basis += f"; issue asks for a user interface ({decision.evidence()})"
+
+    def log_starter() -> None:
+        logger.info(f"STARTER: %s · {forge.term('forge')} issue #%s · %s", verdict, issue_id, basis)
+
+    if unavailable and decision.scope == "frontend":
+        log_starter()
+        paused = tool_issue_pause_with_note(issue_id, _FRONTEND_ONLY_NOTES[unavailable].format(spa_dir=spa_dir))
+        if not paused["success"]:
+            shutil.rmtree(state.get("workspace") or "", ignore_errors=True)
+            raise RuntimeError(f"Frontend-only note failed: {paused['error']}")
+        logger.warning(f"FRONTEND: paused · {forge.term('forge')} issue #%s · frontend-only issue; %s",
+                       issue_id, basis.split(";")[0])
+        logger.debug("← node_bootstrap (frontend-only issue paused)")
+        return {"layout": layout, "failure_reason": "Paused: the issue asks only for frontend work, "
+                                                    "which this installation cannot change"}
+
+    if greenfield:
         result = tool_laravel_bootstrap(os.path.join(repo, SCAFFOLD_BACKEND_DIR),
                                         domain_focused=state.get("scaffold") == "domain")
         layout = {"backend": SCAFFOLD_BACKEND_DIR, "frontend": None}
@@ -1135,28 +1209,22 @@ def node_bootstrap(state: IssueState) -> dict:
         )
 
     reasons, gates = [detail["reason"]], detail["created"]
-    if layout["frontend"]:
-        verdict, basis = "skipped", f"existing SPA {layout['frontend']}/"
-    else:
-        decision = classify_issue(state.get("subject", ""), state["issue"].get("description", "") or "")
-        if decision.scope != "backend" and decision.basis != "no signals":
-            spa_dir = spa_dir_for(layout["backend"])
-            starter = tool_starter_kit(repo, layout["backend"], spa_dir)
-            if not starter["success"]:
-                shutil.rmtree(state.get("workspace") or "", ignore_errors=True)
-                raise RuntimeError(f"Starter kit failed: {starter['error']}")
-            layout, gates = {**layout, "frontend": spa_dir}, True
-            reasons.append(starter["result"]["reason"])
-            verdict = f"added {spa_dir}/ (roles: {starter['result']['variant']})"
-            basis = f"issue asks for a user interface ({decision.evidence()})"
-        else:
-            verdict, basis = "skipped", f"no frontend request ({decision.evidence()})"
-    logger.info(f"STARTER: %s · {forge.term('forge')} issue #%s · %s", verdict, state["issue_id"], basis)
+    if verdict == "add":
+        starter = tool_starter_kit(repo, layout["backend"], spa_dir)
+        if not starter["success"]:
+            shutil.rmtree(state.get("workspace") or "", ignore_errors=True)
+            raise RuntimeError(f"Starter kit failed: {starter['error']}")
+        layout, gates = {**layout, "frontend": spa_dir}, True
+        reasons.append(starter["result"]["reason"])
+        verdict = f"added {spa_dir}/ (roles: {starter['result']['variant']})"
+    log_starter()
 
     files = _commit_bootstrap(repo, "Nesti bootstrap\n\n" + "\n".join(reasons))
     logger.debug("← node_bootstrap (created=%s)", detail["created"])
     return {"is_laravel": True, "bootstrapped": detail["created"], "layout": layout,
-            "bootstrap_files": files if gates else []}
+            "bootstrap_files": files if gates else [],
+            "frontend_note": _FRONTEND_NOTES[unavailable].format(spa_dir=spa_dir)
+            if unavailable and asks_ui else ""}
 
 
 def node_load_skills(state: IssueState) -> dict:
@@ -1336,6 +1404,8 @@ def node_plan(state: IssueState) -> dict:
     logger.debug("Plan:\n%s", plan)
     declared = declared_scope(plan)
     scope = declared or decision.scope
+    if scope == "frontend" and not state["layout"].get("frontend"):
+        scope = "backend"  # a planner's frontend declaration without an SPA to change: backend part only
     _log_scope(issue_id, scope, decision, declared or "no declaration")
     messages = _store.append(issue_id, "assistant", plan)
     logger.debug("← node_plan")
@@ -1889,7 +1959,9 @@ def node_commit(state: IssueState) -> dict:
         issue_id=issue_id,
         subject=subject,
         description=(
-            f"## Summary\n{provider_line}\n\n{state.get('plan', '')}\n\n"
+            f"## Summary\n{provider_line}\n\n"
+            + (f"{state['frontend_note']}\n\n" if state.get("frontend_note") else "")
+            + f"{state.get('plan', '')}\n\n"
             f"## Test output\n"
             f"_Stack: {state.get('stack', 'php')} · "
             f"scope: {state.get('scope', 'fullstack')} · "
@@ -1910,6 +1982,7 @@ def node_commit(state: IssueState) -> dict:
     mr_url = mr["result"]["mr_url"]
     tool_issue_set_status(
         issue_id, "closed", note=f"AI Developer opened {forge.term('mr')}: {mr_url}"
+        + (f"\n\n{state['frontend_note']}" if state.get("frontend_note") else ""),
     )
     _notify_plugins(issue_id, subject, mr["result"].get("mr") or {})
     # self-updating loop: the plan that produced this MR becomes the

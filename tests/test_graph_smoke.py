@@ -116,6 +116,7 @@ def reset_calls(issue_id: int) -> None:
         "issue_id": issue_id, "issues": [], "docker": 0, "escalate": 0,
         "openapi": 0, "vitest": 0, "playwright": 0,
         "bootstrap": [], "bootstrap_flags": [], "scaffold_asks": [], "starter": [], "layers": [], "layer_paths": [],
+        "pauses": [],
         "pushes": [], "mrs": [], "history_at_commit": None, "workspaces": [],
         "plan_prompts": [], "plan_systems": [], "code_prompts": [], "code_systems": [],
         "plan_messages": [], "code_messages": [],
@@ -154,7 +155,7 @@ def patch_tools(docker_outcomes, code_responses, plan_exc=None, code_exc_first=F
                 vue_repo: bool = False, plan_text: str = "",
                 doc_chunks=(), similar_solutions=(), recalled=(),
                 memory_error: str = "", expanded_doc_chunks=None, layout=API_ONLY,
-                scaffold_answer: str = "default"):
+                scaffold_answer: str = "default", app_mode: str | None = None):
     """
     Install fakes on graph.nodes (node functions resolve names at call time).
 
@@ -175,7 +176,11 @@ def patch_tools(docker_outcomes, code_responses, plan_exc=None, code_exc_first=F
 
     ``layout`` pins the clone layout (default: API-only root app, the layout the
     root-relative fake code assumes); ``None`` resolves it for real.
+
+    ``app_mode`` sets NESTI_APP_MODE; by default ``api`` for the pinned API-only
+    layout (no starter kit, as those scenarios assume) and ``spa`` otherwise.
     """
+    os.environ["NESTI_APP_MODE"] = app_mode or ("api" if layout == API_ONLY else "spa")
     if layout is None:
         nodes.clone_layout = project_layout.clone_layout
     else:
@@ -185,6 +190,11 @@ def patch_tools(docker_outcomes, code_responses, plan_exc=None, code_exc_first=F
         calls["issues"].append((issue_id, status, note))
         return {"success": True, "result": {"issue_id": issue_id, "status": status}}
     nodes.tool_issue_set_status = fake_set_status
+
+    def fake_pause_with_note(issue_id, note):
+        calls["pauses"].append((issue_id, note))
+        return {"success": True, "result": {"issue_id": issue_id, "status": "paused"}}
+    nodes.tool_issue_pause_with_note = fake_pause_with_note
 
     def fake_clone(target_path):
         os.makedirs(target_path, exist_ok=True)
@@ -3732,9 +3742,9 @@ check(_paths.get("docker") == os.path.join(_clone, "webservice")
 f, _clone, _commits = _starter_run(
     3502, "Scope: backend\n\nAdd GET /api/health.", lambda root: None,
     "### FILE: webservice/app/Http/Controllers/HealthController.php\n```php\n<?php\n```\n")
-check(not calls["starter"] and f["layout"] == {"backend": "webservice", "frontend": None}
-      and calls["vitest"] == 0 and f["mr_url"],
-      "greenfield backend issue: no starter kit, no SPA, no Vitest")
+check(calls["starter"] == [(_clone, "webservice", "frontend")]
+      and f["layout"] == {"backend": "webservice", "frontend": "frontend"} and f["mr_url"],
+      "spa mode, greenfield backend issue: the starter kit is still added in frontend/")
 
 # ═════ Scenario 35b: greenfield scaffold question ═════
 print("\n── Scenario 35b: greenfield scaffold question, variants and scaffold outcome ──")
@@ -3807,6 +3817,18 @@ check(issue_domain.reconcile(http3.client())["resumed"] == [43] and http3.issues
 with patch.object(_gt.forge, "issue_client", http3.client):
     check(_gt.tool_issue_scaffold_answer(43) == {"success": True, "result": "domain"},
           "tool_issue_scaffold_answer maps the chosen option to its variant")
+http4 = _IssueHTTP()
+http4.add_issue(44, ["nesti", "nesti::in-progress"])
+with patch.object(_gt.forge, "issue_client", http4.client):
+    r = _gt.tool_issue_pause_with_note(44, "Nesti does not develop this project.")
+check(r == {"success": True, "result": {"issue_id": 44, "status": "paused"}}
+      and http4.issues[44]["labels"] == ["nesti", "nesti::pause"]
+      and [n["body"] for n in http4.notes[44]] == ["Nesti does not develop this project."],
+      "tool_issue_pause_with_note posts one note and pauses the issue")
+http4.add_note(44, "please continue", author=99)
+r = issue_domain.reconcile(http4.client())
+check(not any(r.values()) and "nesti::pause" in http4.issues[44]["labels"] and len(http4.notes[44]) == 2,
+      "reconcile never lifts a refusal pause, even after a trusted reply")
 
 _L13_FACTORY = """<?php
 
@@ -3923,7 +3945,7 @@ check(calls["starter"] == [(_clone, ".", ".frontend")] and f["layout"] == {"back
 
 f, _clone, _commits = _starter_run(
     3504, "Scope: backend\n\nAdd GET /api/health.", _root_laravel,
-    "### FILE: app/Http/Controllers/HealthController.php\n```php\n<?php\n```\n")
+    "### FILE: app/Http/Controllers/HealthController.php\n```php\n<?php\n```\n", app_mode="api")
 check(f["bootstrap_files"] == [] and _commits == [1], "a top-up that changes nothing makes no bootstrap commit")
 
 
@@ -3948,6 +3970,114 @@ f, _clone, _commits = _starter_run(3507, "Scope: frontend\n\nShow an About page.
 check(_commits == [2] and f["run_phpunit"] is False and f["run_frontend"] is True
       and calls["docker"] == 0 and calls["vitest"] == calls["playwright"] == 1 and f["mr_url"],
       "top-up backend test file is committed but a frontend-only change runs no PHPUnit")
+
+# NESTI_APP_MODE decides the SPA (rule 39): one STARTER line per run, its basis naming the mode.
+_HEALTH_ROOT = "### FILE: app/Http/Controllers/HealthController.php\n```php\n<?php\n```\n"
+_FULLSTACK_ISSUE = "Scope: fullstack\n\nAdd GET /api/about and show it."
+_react_folder = lambda root: (_root_laravel(root), _put(root, ".frontend/package.json",  # noqa: E731
+                                                        json.dumps({"dependencies": {"react": "^19.0.0"}})))
+_API_NOTE = ("The frontend is disabled for this Nesti installation (NESTI_APP_MODE=api); "
+             "only the backend part was implemented.")
+_FOLDER_NOTE = ("The frontend folder .frontend/ is not a Vue SPA, so Nesti left it untouched; "
+                "only the backend part was implemented.")
+
+
+def _mode_run(n, description, setup, code, **kw):
+    """_starter_run with the run's STARTER/FRONTEND lines captured; returns (final, clone, lines)."""
+    handler, node_logger = _ScopeLines(("STARTER:", "FRONTEND:")), logging.getLogger("graph.nodes")
+    previous_level = node_logger.level
+    node_logger.addHandler(handler)
+    node_logger.setLevel(logging.DEBUG if previous_level == logging.DEBUG else logging.INFO)
+    try:
+        final, clone, _ = _starter_run(n, description, setup, code, **kw)
+    finally:
+        node_logger.removeHandler(handler)
+        node_logger.setLevel(previous_level)
+    return final, clone, handler.lines
+
+
+f, _clone, _lines = _mode_run(3520, "Scope: backend\n\nAdd GET /api/health.", _root_laravel, _HEALTH_ROOT)
+check(calls["starter"] == [(_clone, ".", ".frontend")] and f["layout"] == {"backend": ".", "frontend": ".frontend"}
+      and f["frontend_note"] == "" and f["mr_url"]
+      and _lines == ["STARTER: added .frontend/ (roles: spatie) · GitLab issue #3520 · spa mode, no SPA folder"],
+      f"spa mode, root app without SPA: a backend-only issue gets the starter kit unasked ({_lines})")
+
+f, _clone, _lines = _mode_run(3521, "Scope: backend\n\nAdd GET /api/health.", _app_and_spa, _HEALTH_ROOT,
+                              bootstrap=_topup_bootstrap)
+check(not calls["starter"] and f["layout"] == {"backend": ".", "frontend": ".frontend"}
+      and _lines == ["STARTER: skipped · GitLab issue #3521 · spa mode, existing SPA .frontend/"],
+      f"spa mode, existing Vue SPA: kept, no starter kit ({_lines})")
+
+f, _clone, _lines = _mode_run(3522, _FULLSTACK_ISSUE, _react_folder, _HEALTH_ROOT)
+check(not calls["starter"] and f["layout"] == {"backend": ".", "frontend": None}
+      and not [p for p in f["written_files"] + f["bootstrap_files"] if p.startswith(".frontend/")]
+      and calls["vitest"] == calls["playwright"] == 0 and f["mr_url"]
+      and _FOLDER_NOTE in calls["mrs"][0] and calls["issues"][-1][1] == "closed"
+      and calls["issues"][-1][2].endswith("\n\n" + _FOLDER_NOTE) and not calls["pauses"],
+      "spa mode, React .frontend/: untouched, backend-only run, the UI request is noted in the MR and closing note")
+check(_lines == ["STARTER: skipped · GitLab issue #3522 · spa mode, .frontend/ is not a Vue SPA; issue asks for "
+                 'a user interface (stated in the issue: "Scope: fullstack")'],
+      f"spa mode, React .frontend/: one STARTER line naming the mode ({_lines})")
+
+f, _clone, _lines = _mode_run(3523, "Scope: frontend\n\nShow an About page.", _react_folder, _HEALTH_ROOT)
+check(calls["pauses"] == [(3523, "This issue asks only for frontend work, but the frontend folder .frontend/ is "
+                                 "not a Vue SPA, so Nesti does not change it.")]
+      and f["failure_reason"].startswith("Paused") and not calls["bootstrap"] and not calls["starter"]
+      and not calls["plan_messages"] and not calls["code_messages"] and not calls["pushes"]
+      and [s for _, s, _ in calls["issues"]] == ["in_progress"]
+      and not any(os.path.exists(w) for w in calls["workspaces"]),
+      "spa mode, React .frontend/ + frontend-only issue: one note + pause, no bootstrap, no LLM, workspace removed")
+check(len(_lines) == 2 and _lines[0].startswith("STARTER: skipped · GitLab issue #3523 · spa mode, .frontend/ is not")
+      and _lines[1] == "FRONTEND: paused · GitLab issue #3523 · frontend-only issue; spa mode, .frontend/ is not "
+                       "a Vue SPA",
+      f"the frontend-only pause logs one STARTER and one FRONTEND line ({_lines})")
+
+f, _clone, _lines = _mode_run(3524, _FULLSTACK_ISSUE, _root_laravel, _HEALTH_ROOT, app_mode="api",
+                              plan_text="SCOPE: frontend\n\n1. Show the about text.")
+check(not calls["starter"] and f["layout"] == {"backend": ".", "frontend": None} and f["scope"] == "backend"
+      and calls["vitest"] == 0 and f["mr_url"] and _API_NOTE in calls["mrs"][0]
+      and calls["issues"][-1][2].endswith("\n\n" + _API_NOTE)
+      and _lines == ["STARTER: skipped · GitLab issue #3524 · api mode; issue asks for a user interface "
+                     '(stated in the issue: "Scope: fullstack")'],
+      f"api mode + UI request: no starter kit, backend scope, the note in the MR body and closing note ({_lines})")
+
+_api_bootstraps = []
+
+
+def _recording_bootstrap(repo_path, spa_path=""):
+    _api_bootstraps.append(spa_path)
+    return _scaffold_bootstrap(repo_path)
+
+
+f, _clone, _lines = _mode_run(3525, "Scope: backend\n\nAdd GET /api/health.", _app_and_spa, _HEALTH_ROOT,
+                              app_mode="api", bootstrap=_recording_bootstrap)
+check(_api_bootstraps == [""] and not calls["starter"] and f["layout"] == {"backend": ".", "frontend": None}
+      and f["run_frontend"] is False and calls["vitest"] == calls["playwright"] == 0
+      and "SPA lives in" not in calls["plan_systems"][0] + calls["plan_prompts"][0] and f["frontend_note"] == ""
+      and _lines == ["STARTER: skipped · GitLab issue #3525 · api mode, existing SPA .frontend/ ignored"],
+      f"api mode + existing Vue SPA: ignored (no SPA top-up, prompts or frontend layers) ({_lines})")
+
+f, _clone, _lines = _mode_run(3526, "Scope: frontend\n\nShow an About page.", _app_and_spa, _HEALTH_ROOT,
+                              app_mode="api")
+check(calls["pauses"] == [(3526, "This issue asks only for frontend work, but the frontend is disabled for this "
+                                 "Nesti installation (NESTI_APP_MODE=api).")]
+      and not calls["bootstrap"] and not calls["plan_messages"] and not calls["code_messages"]
+      and _lines[-1] == "FRONTEND: paused · GitLab issue #3526 · frontend-only issue; api mode, existing SPA "
+                        ".frontend/ ignored",
+      f"api mode + frontend-only issue: one note + pause before bootstrap and any LLM call ({_lines})")
+
+for _value, _expected in ((None, "spa"), ("", "spa"), (" API ", "api"), ("spa", "spa")):
+    with patch.dict(os.environ, {} if _value is None else {"NESTI_APP_MODE": _value}):
+        if _value is None:
+            os.environ.pop("NESTI_APP_MODE", None)
+        check(project_layout.app_mode() == _expected, f"NESTI_APP_MODE={_value!r} → {_expected}")
+with patch.dict(os.environ, {"NESTI_APP_MODE": "website"}):
+    try:
+        project_layout.app_mode()
+        _mode_error = ""
+    except ValueError as exc:
+        _mode_error = str(exc)
+check("NESTI_APP_MODE" in _mode_error and "'website'" in _mode_error, "an invalid NESTI_APP_MODE is an error, not spa")
 
 # Rule 31: a Laravel app that serves its own frontend is refused, never processed.
 with tempfile.TemporaryDirectory(prefix="nesti-website-") as _web:
@@ -3982,26 +4112,79 @@ with tempfile.TemporaryDirectory(prefix="nesti-website-") as _web:
     check(project_layout.deterministic_layout(_skeleton_site) == {"backend": ".", "frontend": None},
           "the Laravel skeleton's vite.config.js (laravel-vite-plugin + tailwind) is API-only")
 
+    def _reason(name, files):
+        return project_layout._website_reason(_website(name, {"artisan": "", "composer.json": "{}", **files}))
+
+    check(_reason("route-view", {"routes/web.php": "<?php\nRoute::view('/', 'welcome');\n"
+                                                   "Route::view('/about', 'pages.about');\n"})
+          == "routes/web.php renders the Blade view 'pages.about'",
+          "Route::view of a page other than welcome is a Blade frontend")
+    check(_reason("closure", {"routes/web.php": "<?php\nRoute::get('/dashboard', function () {\n"
+                                                "    return view('dashboard', ['user' => 1]);\n});\n"})
+          == "routes/web.php renders the Blade view 'dashboard'",
+          "a web.php closure returning view() is a Blade frontend")
+    check(_reason("controller", {"app/Http/Controllers/PageController.php": (
+        "<?php\nclass PageController {\n    public function show(): View\n    {\n"
+        "        return View::make('pages.show');\n    }\n}\n")})
+          == "app/Http/Controllers/PageController.php renders the Blade view 'pages.show'",
+          "a controller returning View::make() is a Blade frontend")
+    check(_reason("domain-controller", {"app/Domains/Shop/Http/Controllers/CartController.php": (
+        "<?php\nclass CartController {\n    public function __invoke() { return response()->view($name); }\n}\n")})
+          == "app/Domains/Shop/Http/Controllers/CartController.php renders a Blade view",
+          "a domain controller returning response()->view() with a dynamic name is a Blade frontend")
+    check(_reason("welcome", {"routes/web.php": "<?php\nRoute::get('/', function () {\n    return view('welcome');\n"
+                                                "});\nRoute::get('/x', fn () => view(\"welcome\"));\n"}) is None,
+          "the skeleton's welcome view (closure, arrow fn) does not count")
+    check(_reason("mail", {
+        "app/Mail/Invoice.php": "<?php\nclass Invoice { public function build() { return view('emails.invoice'); } }\n",
+        "app/Notifications/Sent.php": "<?php\nreturn view('notifications.sent');\n",
+        "app/Http/Controllers/PdfController.php": (
+            "<?php\nclass PdfController {\n    public function show() {\n"
+            "        // return view('legacy.page');\n        $html = view('pdf.invoice')->render();\n"
+            "        return response()->json(['html' => $html]);\n    }\n}\n"),
+        "routes/api.php": "<?php\nRoute::get('/preview', fn () => view('preview'));\n"}) is None,
+          "views rendered by mail, notifications, PDFs, comments or the API routes do not count")
+    check(_reason("scaffold", {"routes/web.php": (REPO / "templates/laravel/routes/web.php").read_text()}) is None,
+          "Nesti's scaffold routes/web.php (JSON GET /) is API-only")
+    _blade_site = _website("blade-site", {"artisan": "", "composer.json": "{}",
+                                          "routes/web.php": "<?php\nRoute::view('/', 'home');\n"})
+    try:
+        project_layout.deterministic_layout(_blade_site)
+        _refusal = None
+    except project_layout.UnsupportedProjectError as exc:
+        _refusal = exc
+    check(_refusal is not None and _refusal.reason == "routes/web.php renders the Blade view 'home'"
+          and _refusal.layout == {"backend": ".", "frontend": None},
+          "a Blade root app raises UnsupportedProjectError with its reason and layout")
+
 reset_calls(3505)
 patch_tools(docker_outcomes=[True], code_responses=[VUE_CODE], layout=None, laravel_repo=True)
-_api_clone = nodes.tool_gitlab_clone
+_api_clone, _branches = nodes.tool_gitlab_clone, []
 
 
 def _website_clone(target_path):
     result = _api_clone(target_path)
-    _put(target_path, "vite.config.js", "import vue from '@vitejs/plugin-vue';\n")
+    _put(target_path, "routes/web.php", "<?php\nRoute::get('/shop', fn () => view('shop.index'));\n")
     return result
 
 
 nodes.tool_gitlab_clone = _website_clone
-_layout_error = ""
+nodes.tool_gitlab_create_branch = lambda repo_path, issue_id, subject: _branches.append(issue_id)
+_unsupported = _ScopeLines("UNSUPPORTED:")
+logging.getLogger("graph.nodes").addHandler(_unsupported)
 try:
-    compiled.invoke(initial(3505), config={"recursion_limit": 60})
-except RuntimeError as exc:
-    _layout_error = str(exc)
-check(_layout_error.startswith("Project layout:") and "not supported" in _layout_error
-      and calls["bootstrap"] == [] and not any(os.path.exists(w) for w in calls["workspaces"]),
-      "a clone that serves its own frontend fails before bootstrap and leaves no workspace")
+    f = compiled.invoke(initial(3505), config={"recursion_limit": 60})
+finally:
+    logging.getLogger("graph.nodes").removeHandler(_unsupported)
+check(calls["pauses"] == [(3505, "Nesti does not develop this project: its Laravel application renders its own "
+                                 "frontend (routes/web.php renders the Blade view 'shop.index'). Nesti works only "
+                                 "on an API-only Laravel backend, optionally with a separate PrimeVue SPA.")]
+      and [s for _, s, _ in calls["issues"]] == ["in_progress"] and f["failure_reason"].startswith("Paused")
+      and not _branches and calls["bootstrap"] == [] and not calls["plan_messages"] and not calls["code_messages"]
+      and not any(os.path.exists(w) for w in calls["workspaces"]),
+      "an unsupported clone gets one note + pause (no crash note), before the branch, bootstrap and any LLM call")
+check(_unsupported.lines == ["UNSUPPORTED: paused · GitLab issue #3505 · routes/web.php renders the Blade view "
+                             "'shop.index'"], f"the refusal logs exactly one UNSUPPORTED line ({_unsupported.lines})")
 
 # ═════ Scenario 13: TaskEngine thin wrapper ═════
 print("\n── Scenario 13: TaskEngine.run_once() ──")
