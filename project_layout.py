@@ -59,6 +59,28 @@ class LayoutError(ValueError):
     """The project layout is missing, invalid or could not be resolved."""
 
 
+class UnsupportedProjectError(LayoutError):
+    """The Laravel app renders its own frontend; *reason* says why, *layout* is the refused layout."""
+
+    def __init__(self, label: str, reason: str, layout: dict) -> None:
+        super().__init__(f"{label}: {reason}. {UNSUPPORTED_WEBSITE}")
+        self.reason = reason
+        self.layout = layout
+
+
+APP_MODES = ("api", "spa")
+
+
+def app_mode() -> str:
+    """``NESTI_APP_MODE``: "api" or "spa" ("spa" when unset or empty); raises ValueError for any other value."""
+    value = os.environ.get("NESTI_APP_MODE", "").strip().lower()
+    if not value:
+        return "spa"
+    if value not in APP_MODES:
+        raise ValueError(f"NESTI_APP_MODE must be 'api' or 'spa', got {value!r}")
+    return value
+
+
 # ---------------------------------------------------------------------------
 # Small helpers
 # ---------------------------------------------------------------------------
@@ -88,18 +110,73 @@ def _visible(root: Path) -> list[Path]:
     return sorted((p for p in root.iterdir() if not p.name.startswith(".")), key=lambda p: p.name)
 
 
-# A Laravel app that renders its own frontend: Vue/React/Svelte through its Vite build, Inertia or Livewire.
+# A Laravel app that renders its own frontend: Vue/React/Svelte through its Vite build, Inertia, Livewire
+# or Blade pages returned by its web routes or controllers.
 _WEBSITE_VITE_PLUGINS = ("@vitejs/plugin-vue", "@vitejs/plugin-react", "@sveltejs/vite-plugin-svelte")
 _WEBSITE_PACKAGES = ("inertiajs/inertia-laravel", "livewire/livewire")
 UNSUPPORTED_WEBSITE = (
     "Nesti works only on a separated SPA frontend with an API-only Laravel backend; "
     "a Laravel app that serves its own frontend is not supported"
 )
+UNSUPPORTED_NOTE = (
+    "Nesti does not develop this project: its Laravel application renders its own frontend ({reason}). "
+    "Nesti works only on an API-only Laravel backend, optionally with a separate PrimeVue SPA."
+)
+# PHP comments are dropped, string literals kept (group 1).
+_PHP_COMMENT = re.compile(r"""('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")|//[^\n]*|\#(?!\[)[^\n]*|/\*.*?\*/""", re.S)
+_ROUTE_VIEW = re.compile(r"""Route::view\s*\(\s*(?:'[^']*'|"[^"]*"|[^,()]*)\s*,\s*(?P<arg>[^,)]*)""")
+_RETURNED_VIEW = re.compile(r"""
+(?:\breturn\b|\bfn\s*\([^)]*\)\s*(?::\s*[\w\\?]+\s*)?=>)\s*
+(?:\\?(?:Illuminate\\Support\\Facades\\)?(?:View::make|Response::view)|response\(\s*\)\s*->\s*view|\\?view)
+\s*\(\s*(?P<arg>[^,)]*)
+""", re.X)
+_SKELETON_VIEW = "welcome"
+
+
+def _view_name(arg: str) -> str | None:
+    """The literal view name of a view call's first argument, None when it is not a string literal."""
+    match = re.fullmatch(r"""\s*(?:'([^']*)'|"([^"]*)")\s*""", arg)
+    return None if match is None else match.group(1) if match.group(1) is not None else match.group(2)
+
+
+def _rendered_view(path: Path, patterns: tuple[re.Pattern, ...]) -> str | None:
+    """The first view *path* renders through *patterns* other than the skeleton's welcome page."""
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    code = _PHP_COMMENT.sub(lambda m: m.group(1) or " ", text)
+    for pattern in patterns:
+        for match in pattern.finditer(code):
+            name = _view_name(match.group("arg"))
+            if name != _SKELETON_VIEW:
+                return "a Blade view" if name is None else f"the Blade view '{name}'"
+    return None
+
+
+def _blade_reason(app: Path) -> str | None:
+    """Why *app*'s non-API route files or HTTP controllers render Blade pages, or None."""
+    candidates: list[tuple[Path, tuple[re.Pattern, ...]]] = []
+    routes = app / "routes"
+    if routes.is_dir():
+        for path in sorted(_walk_files(routes)):
+            rel = path.relative_to(routes).as_posix()
+            if path.suffix == ".php" and rel != "api.php" and not rel.startswith("api/"):
+                candidates.append((path, (_ROUTE_VIEW, _RETURNED_VIEW)))
+    source = app / "app"
+    if source.is_dir():
+        for path in sorted(_walk_files(source)):
+            if path.suffix == ".php" and "/Http/Controllers/" in "/" + path.relative_to(source).as_posix():
+                candidates.append((path, (_RETURNED_VIEW,)))
+    for path, patterns in candidates:
+        view = _rendered_view(path, patterns)
+        if view is not None:
+            return f"{path.relative_to(app).as_posix()} renders {view}"
+    return None
 
 
 def _website_reason(app: Path) -> str | None:
     """Why the Laravel app in *app* serves its own frontend, or None for an API-only app."""
-    # shortcut: Blade-only websites (no Vite framework plugin, no Inertia/Livewire) pass as API-only; add a resources/views heuristic if one shows up.
     for name in ("vite.config.js", "vite.config.ts", "vite.config.mjs"):
         try:
             text = (app / name).read_text(encoding="utf-8", errors="replace")
@@ -113,14 +190,14 @@ def _website_reason(app: Path) -> str | None:
         for package in _WEBSITE_PACKAGES:
             if package in require:
                 return f"composer.json requires {package}"
-    return None
+    return _blade_reason(app)
 
 
-def _refuse_website(app: Path, label: str) -> None:
-    """Raise LayoutError when the Laravel app in *app* serves its own frontend."""
+def _refuse_website(app: Path, label: str, layout: dict) -> None:
+    """Raise UnsupportedProjectError when the Laravel app in *app* serves its own frontend."""
     reason = _website_reason(app)
     if reason is not None:
-        raise LayoutError(f"{label}: {reason}. {UNSUPPORTED_WEBSITE}")
+        raise UnsupportedProjectError(label, reason, layout)
 
 
 def _packages(pkg: dict) -> dict:
@@ -188,23 +265,26 @@ def project_root() -> Path:
 
 def _deterministic(root: Path) -> tuple[dict, str] | None:
     if (root / "artisan").is_file():
-        _refuse_website(root, "root Laravel app")
         if _is_spa(root / ROOT_SPA_DIR):
-            return {"backend": ".", "frontend": ROOT_SPA_DIR}, "root Laravel app with a .frontend SPA"
-        return {"backend": ".", "frontend": None}, "root Laravel app"
+            found = {"backend": ".", "frontend": ROOT_SPA_DIR}, "root Laravel app with a .frontend SPA"
+        else:
+            found = {"backend": ".", "frontend": None}, "root Laravel app"
+        _refuse_website(root, "root Laravel app", found[0])
+        return found
     visible = _visible(root)
     if ((root / SCAFFOLD_BACKEND_DIR / "artisan").is_file()
             and {p.name for p in visible if p.is_dir()} <= {SCAFFOLD_BACKEND_DIR, SCAFFOLD_SPA_DIR}):
         spa = SCAFFOLD_SPA_DIR if _is_spa(root / SCAFFOLD_SPA_DIR) else None
-        _refuse_website(root / SCAFFOLD_BACKEND_DIR, f"{SCAFFOLD_BACKEND_DIR}/")
-        return {"backend": SCAFFOLD_BACKEND_DIR, "frontend": spa}, "Nesti scaffold layout"
+        layout = {"backend": SCAFFOLD_BACKEND_DIR, "frontend": spa}
+        _refuse_website(root / SCAFFOLD_BACKEND_DIR, f"{SCAFFOLD_BACKEND_DIR}/", layout)
+        return layout, "Nesti scaffold layout"
     if not visible:
         return {"backend": None, "frontend": None}, "empty project"
     return None
 
 
 def deterministic_layout(root: Path) -> dict | None:
-    """Layout of a root Laravel app, Nesti's webservice/ scaffold or an empty root; ``None`` when the LLM must decide; raises LayoutError for a Laravel app that serves its own frontend."""
+    """Layout of a root Laravel app, Nesti's webservice/ scaffold or an empty root; ``None`` when the LLM must decide; raises UnsupportedProjectError for a Laravel app that serves its own frontend."""
     found = _deterministic(root)
     return found[0] if found else None
 
@@ -232,7 +312,7 @@ def validate_layout(root: Path, layout: dict) -> None:
     if backend == ".":
         if not (root / "artisan").is_file():
             raise LayoutError("backend '.' but the root has no artisan")
-        _refuse_website(root, "root Laravel app")
+        _refuse_website(root, "root Laravel app", layout)
         expected = ROOT_SPA_DIR if _is_spa(root / ROOT_SPA_DIR) else None
         if frontend != expected:
             raise LayoutError(f"a root Laravel app has frontend {expected!r}, not {frontend!r}")
@@ -241,7 +321,7 @@ def validate_layout(root: Path, layout: dict) -> None:
     for name in ("artisan", "composer.json"):
         if not (back / name).is_file():
             raise LayoutError(f"backend folder {backend!r} has no {name}")
-    _refuse_website(back, f"backend folder {backend!r}")
+    _refuse_website(back, f"backend folder {backend!r}", layout)
     if frontend is None:
         return
     if frontend == backend:
@@ -292,27 +372,42 @@ def _record(root: Path, layout: dict, resolved_by: str, reason: str) -> dict:
     }
 
 
+def _llm_layout(root: Path, llm) -> tuple[dict, str]:
+    """Ask *llm* for *root*'s layout, retrying once on an invalid reply (never on a refused website)."""
+    user = _listing(root)
+    reply = llm.generate_plan(_LAYOUT_SYSTEM_PROMPT, user)
+    try:
+        return _parse_reply(root, reply)
+    except UnsupportedProjectError:
+        raise
+    except LayoutError as exc:
+        messages = [
+            {"role": "user", "content": user},
+            {"role": "assistant", "content": reply},
+            {"role": "user", "content": f"Invalid: {exc}. Reply with the corrected JSON object only."},
+        ]
+    reply = llm.generate_plan(_LAYOUT_SYSTEM_PROMPT, user, messages=messages)
+    try:
+        return _parse_reply(root, reply)
+    except UnsupportedProjectError:
+        raise
+    except LayoutError as retry_exc:
+        raise LayoutError(f"{retry_exc}; reply: {(reply or '')[:500]}") from retry_exc
+
+
 def resolve_layout(root: Path, llm) -> dict:
     """Resolve *root*'s layout (deterministically, else via *llm*), save and return the record."""
     found = _deterministic(root)
     if found:
         record = _record(root, found[0], f"deterministic: {found[1]}", found[1])
     else:
-        user = _listing(root)
-        reply = llm.generate_plan(_LAYOUT_SYSTEM_PROMPT, user)
         try:
-            layout, reason = _parse_reply(root, reply)
-        except LayoutError as exc:
-            messages = [
-                {"role": "user", "content": user},
-                {"role": "assistant", "content": reply},
-                {"role": "user", "content": f"Invalid: {exc}. Reply with the corrected JSON object only."},
-            ]
-            reply = llm.generate_plan(_LAYOUT_SYSTEM_PROMPT, user, messages=messages)
-            try:
-                layout, reason = _parse_reply(root, reply)
-            except LayoutError as retry_exc:
-                raise LayoutError(f"{retry_exc}; reply: {(reply or '')[:500]}") from retry_exc
+            layout, reason = _llm_layout(root, llm)
+        except UnsupportedProjectError as exc:
+            # Recorded anyway: clone_layout then refuses every clone of it the same way.
+            label = str(getattr(llm, "last_planner_label", "") or "llm")
+            save_layout(_record(root, exc.layout, label, str(exc)))
+            raise
         record = _record(root, layout, str(getattr(llm, "last_planner_label", "") or "llm"), reason)
     save_layout(record)
     logger.info("Project layout resolved: %s (%s)", record["layout"], record["resolved_by"])
@@ -347,6 +442,8 @@ def ensure_layout(root: Path) -> dict:
         try:
             validate_layout(root, record.get("layout"))
             valid = True
+        except UnsupportedProjectError:
+            raise
         except LayoutError as exc:
             logger.info("Saved layout is stale (%s); resolving again.", exc)
     if not valid:
@@ -377,6 +474,8 @@ def clone_layout(clone: Path) -> dict:
         saved = record.get("layout") or {}
         try:
             validate_layout(clone, saved)
+        except UnsupportedProjectError:
+            raise
         except LayoutError as exc:
             raise LayoutError(f"layout.json does not match the repository: {exc}; run nesti /arch") from exc
         layout = {"backend": saved.get("backend"), "frontend": saved.get("frontend")}
@@ -467,8 +566,8 @@ def _tree(path: Path, rel: str, depth: int, layout: dict, domain_path: str | Non
 def _summary(backend_dir: str | None, frontend_dir: str | None,
              backend: dict | None, frontend: dict | None) -> list[str]:
     if backend is None:
-        return ["The project is empty: the first issue scaffolds the Laravel API in webservice/, and a "
-                "Sakai SPA in frontend/ when that issue asks for a user interface."]
+        return ["The project is empty: the first issue scaffolds the Laravel API in webservice/, and "
+                "the Sakai SPA in frontend/ with NESTI_APP_MODE=spa."]
     bp = "" if backend_dir == "." else f"{backend_dir}/"
     sentences = []
     if backend["style"] == "domain":

@@ -98,6 +98,24 @@ class LayoutTests(_StateCase):
             project_layout.resolve_layout(self.root, StubLLM())
         self.assertFalse(project_layout.LAYOUT_FILE.exists())
 
+    def test_llm_resolved_website_is_recorded_and_refused_on_every_clone(self):
+        self.make_monorepo(self.root)
+        _touch(self.root / "backend/routes/web.php", "<?php\nRoute::view('/shop', 'shop');\n")
+        llm = StubLLM('{"backend":"backend","frontend":"frontend","reason":"x"}')
+        with self.assertRaises(project_layout.UnsupportedProjectError) as refused:
+            project_layout.resolve_layout(self.root, llm)
+        self.assertEqual(llm.calls, 1)
+        self.assertEqual(refused.exception.reason, "routes/web.php renders the Blade view 'shop'")
+        saved = json.loads(project_layout.LAYOUT_FILE.read_text())
+        self.assertEqual(saved["layout"], {"backend": "backend", "frontend": "frontend"})
+        with self.assertRaises(project_layout.UnsupportedProjectError):
+            project_layout.ensure_layout(self.root)
+        clone = self.tmp / "clone"
+        self.make_monorepo(clone)
+        _touch(clone / "backend/routes/web.php", "<?php\nRoute::view('/shop', 'shop');\n")
+        with self.assertRaises(project_layout.UnsupportedProjectError):
+            project_layout.clone_layout(clone)
+
     def test_empty_dir_is_greenfield(self):
         (self.root / ".git").mkdir()
         self.assertEqual(project_layout.resolve_layout(self.root, StubLLM())["mode"], "greenfield")

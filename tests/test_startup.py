@@ -39,7 +39,7 @@ def check(condition: bool, label: str) -> None:
 def _run_startup(
     *, enabled: str | None = None, index_status: int = 0,
     index_error: Exception | None = None, ready_error: Exception | None = None,
-    loop: bool = False,
+    loop: bool = False, app_mode: str | None = None,
 ) -> tuple[list[str], int | None]:
     events: list[str] = []
 
@@ -67,6 +67,8 @@ def _run_startup(
         return SimpleNamespace(run_once=poll)
 
     environment = {} if enabled is None else {"NESTI_MEMORY_ENABLED": enabled}
+    if app_mode is not None:
+        environment["NESTI_APP_MODE"] = app_mode
     with (
         patch.dict(os.environ, environment, clear=True),
         patch.object(embedding, "_EMBEDDER", None),
@@ -98,6 +100,40 @@ check(_run_startup(ready_error=RuntimeError("Qdrant not ready"), loop=True)
 for disabled in ("0", "false", "no", "off", " FALSE "):
     check(_run_startup(enabled=disabled) == (["engine", "poll"], 0),
           f"memory disabled ({disabled!r}) skips readiness and indexing")
+for mode in ("api", "spa", ""):
+    check(_run_startup(app_mode=mode) == (["ready", "index", "engine", "poll"], 0),
+          f"NESTI_APP_MODE={mode!r} starts normally")
+check(_run_startup(app_mode="website", loop=True) == ([], 1),
+      "an invalid NESTI_APP_MODE is a configuration error: exit 1 before indexing and polling")
+
+
+# A project that renders its own frontend keeps polling: no Boost, no retry loop.
+import project_layout  # noqa: E402
+
+_refusal = project_layout.UnsupportedProjectError(
+    "root Laravel app", "routes/web.php renders the Blade view 'home'", {"backend": ".", "frontend": None})
+with (
+    patch.object(project_layout, "project_root", return_value=Path("/srv/project")),
+    patch.object(project_layout, "ensure_layout", side_effect=_refusal) as ensure,
+    patch.object(startup.time, "sleep") as sleep,
+    patch.dict(sys.modules, {"project_boost": SimpleNamespace(run_boost=Mock())}) as modules,
+    patch.object(startup.logger, "warning") as warning,
+):
+    startup._prepare_project(True, 60)
+    check(ensure.call_count == 1 and not sleep.called and not modules["project_boost"].run_boost.called
+          and warning.call_count == 1 and "polling continues" in warning.call_args.args[0],
+          "an unsupported project returns to polling at once with one warning and no Boost")
+with (
+    patch.object(project_layout, "project_root", return_value=Path("/srv/project")),
+    patch.object(project_layout, "ensure_layout", side_effect=project_layout.LayoutError("layout.json broken")),
+    patch.object(startup.time, "sleep", side_effect=KeyboardInterrupt) as sleep,
+    patch.object(startup.logger, "exception"),
+):
+    try:
+        startup._prepare_project(True, 60)
+    except KeyboardInterrupt:
+        pass
+    check(sleep.called, "any other layout error still holds polling and retries")
 
 
 # Only Qdrant's first-start readiness is retried, not indexing itself.

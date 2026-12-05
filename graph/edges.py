@@ -46,8 +46,9 @@ def _retry_or_fail(state: IssueState, retry_target: str) -> str:
 def route_after_setup(state: IssueState) -> str:
     """
     After node_setup:
-      - the issue was claimed and cloned → "detect_domain"
-      - the claim was refused            → "cleanup"
+      - the issue was claimed and cloned       → "detect_domain"
+      - the claim was refused                  → "cleanup"
+      - the project is unsupported (paused)    → "cleanup"
 
     Only a verified claim may clone, bootstrap or reach an LLM: an issue that
     stopped being pending between listing and locking (paused, taken by
@@ -60,8 +61,13 @@ def route_after_setup(state: IssueState) -> str:
 
 
 def route_after_domain(state: IssueState) -> str:
-    """After node_detect_domain: "bootstrap", or "cleanup" when the issue was paused for a domain question."""
+    """After node_detect_domain: "bootstrap", or "cleanup" when the issue was paused for a domain or scaffold question."""
     return "cleanup" if state.get("failure_reason") else "bootstrap"
+
+
+def route_after_bootstrap(state: IssueState) -> str:
+    """After node_bootstrap: "load_skills", or "cleanup" when a frontend-only issue was paused."""
+    return "cleanup" if state.get("failure_reason") else "load_skills"
 
 
 def route_after_plan(state: IssueState) -> str:

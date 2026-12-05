@@ -169,6 +169,8 @@ _BOOTSTRAP_COMMAND_TEMPLATE = [
         "php artisan vendor:publish --provider=\"Spatie\\\\Permission\\\\PermissionServiceProvider\"",
     ]),
 ]
+# The domain-focused scaffold's extra step; its config is a Nesti template, so nothing is published.
+_BOOTSTRAP_DOMAIN_STEP = "composer require --no-interaction stemizer/laravel-domain-repositories"
 
 _SCRAMBLE_INSTALL_COMMAND = [
     "bash",
@@ -281,18 +283,22 @@ class DockerRunner:
         """
         return self._run(workspace_path, _ROUTE_LIST_COMMAND, self.timeout, "route-list")
 
-    def run_bootstrap(self, repo_path: str) -> tuple[bool, str]:
+    def run_bootstrap(self, repo_path: str, *, domain_focused: bool = False) -> tuple[bool, str]:
         """
         Scaffold a greenfield Laravel API (pinned to ``NESTI_LARAVEL_VERSION``)
         into *repo_path*: Sanctum via ``install:api``, Scramble and
-        spatie/laravel-permission with their published config and migration.
+        spatie/laravel-permission with their published config and migration;
+        *domain_focused* also requires stemizer/laravel-domain-repositories.
+        The flag is a boolean so no caller-supplied text reaches the shell.
 
         Returns ``(success, output)`` — success is True on exit code 0.
         """
         version = os.environ.get("NESTI_LARAVEL_VERSION", "^13.0")
         prefix, flag, script = _BOOTSTRAP_COMMAND_TEMPLATE
-        command = [prefix, flag, script.format(version=version)]
-        return self._run(repo_path, command, self.bootstrap_timeout, "bootstrap")
+        script = script.format(version=version)
+        if domain_focused:
+            script += f"; {_BOOTSTRAP_DOMAIN_STEP}"
+        return self._run(repo_path, [prefix, flag, script], self.bootstrap_timeout, "bootstrap")
 
     def run_scramble_install(self, repo_path: str) -> tuple[bool, str]:
         """

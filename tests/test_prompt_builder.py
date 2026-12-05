@@ -207,6 +207,22 @@ class PromptBuilderTests(unittest.TestCase):
         self.assertEqual(plan(ISSUE, plugin_skills=code_only), plan(ISSUE))
         self.assertEqual(plan(ISSUE, plugin_skills=[]), plan(ISSUE))
 
+    def test_domain_repositories_convention_follows_the_backend_package(self) -> None:
+        backend = {"backend": "webservice", "frontend": None}
+        for phase, builder, args in BUILDERS:
+            for scope in prompts.SCOPES:
+                with self.subTest(phase=phase, scope=scope):
+                    convention = builder(*args, scope=scope, layout={**backend, "domain_repositories": True})[0]
+                    plain = builder(*args, scope=scope, layout=backend)[0]
+                    self.assertNotIn("DOMAIN REPOSITORIES", plain)
+                    if scope == "frontend":
+                        self.assertEqual(convention, plain)
+                        continue
+                    block = convention[convention.index("DOMAIN REPOSITORIES"):]
+                    for rule in ("app/Domains/{Domain}/", "RepositoryContract/{Domain}Repository",
+                                 "Repository/{Domain}Eloquent", "never bind a repository", "inject the contract"):
+                        self.assertIn(rule, block)
+
 
 if __name__ == "__main__":
     unittest.main()

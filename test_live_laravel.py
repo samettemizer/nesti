@@ -16,8 +16,10 @@ tool_laravel_bootstrap, so it lives in the repo next to the smoke suite.
 
 What it proves, in order:
   1. a greenfield directory becomes a Laravel 13 API: Sanctum, Scramble,
-     spatie/laravel-permission, the API-only welcome page, the spatie seed data
-     and a README — no Vue
+     spatie/laravel-permission, a JSON GET /, no frontend assets under
+     resources/, the spatie seed data and a README — no Vue
+  1b. the domain-focused greenfield variant: stemizer/laravel-domain-repositories,
+     User in app/Domains/User with its auto-bound repository, PHPUnit green
   2. a realistic backend feature (migration → model → factory → seeder →
      FormRequest → controller → API Resource → route → tests) is written
      through the FILE-block contract
@@ -79,11 +81,17 @@ _SCAFFOLD_EXPECTED = (
     "database/seeders/DatabaseSeeder.php",
     "database/seeders/RolePermissionSeeder.php",
     "database/seeders/UserSeeder.php",
-    "resources/views/welcome.blade.php",
+    "routes/web.php",
     "README.md",
 )
-_WELCOME_TEXT = ("At Nesti, we use Laravel solely to serve an API. "
-                 "Please check the README.md for more information.")
+_FRONTEND_ASSET = re.compile(r"\.(?:blade\.php|css|scss|sass|less|m?js|cjs|tsx?|jsx|vue|svelte)$")
+
+
+def _frontend_assets(repo: str) -> list[str]:
+    """Frontend asset files left under resources/ (an API-only scaffold keeps none)."""
+    return sorted(str(p.relative_to(repo)) for p in Path(repo, "resources").rglob("*")
+                  if p.is_file() and _FRONTEND_ASSET.search(p.name))
+
 
 _STARTER_PATHS = ("/api/login", "/api/users", "/api/roles", "/api/permissions")
 _CUSTOM_ROLES_MIGRATION = """<?php
@@ -462,8 +470,11 @@ def step_bootstrap(repo: str) -> None:
     for dependency in ("laravel/sanctum", "spatie/laravel-permission", "dedoc/scramble"):
         if dependency not in composer.get("require", {}):
             _fail("1. greenfield bootstrap", f"composer.json does not require {dependency}")
-    if _WELCOME_TEXT not in Path(repo, "resources/views/welcome.blade.php").read_text(encoding="utf-8"):
-        _fail("1. greenfield bootstrap", "welcome.blade.php lacks the API-only sentence")
+    assets = _frontend_assets(repo)
+    if assets:
+        _fail("1. greenfield bootstrap", f"frontend assets left under resources/: {', '.join(assets)}")
+    if "response()->json(" not in Path(repo, "routes/web.php").read_text(encoding="utf-8"):
+        _fail("1. greenfield bootstrap", "routes/web.php does not answer GET / with JSON")
     package = json.loads(Path(repo, "package.json").read_text(encoding="utf-8"))
     if "vue" in {**package.get("dependencies", {}), **package.get("devDependencies", {})}:
         _fail("1. greenfield bootstrap", "the API-only scaffold added vue to package.json")
@@ -485,6 +496,40 @@ def step_bootstrap(repo: str) -> None:
         True,
         f"Laravel API + Sanctum + Scramble + spatie scaffolded in {took:.0f}s; {detail['reason']}",
     )
+
+
+def step_bootstrap_domain(workspace: str) -> None:
+    step = "1b. greenfield bootstrap (domain focused)"
+    started = time.monotonic()
+    result = tool_laravel_bootstrap(workspace, domain_focused=True)
+    if not result["success"]:
+        _fail(step, result["error"][-_OUTPUT_TAIL:])
+    composer = json.loads(Path(workspace, "composer.json").read_text(encoding="utf-8"))
+    if "stemizer/laravel-domain-repositories" not in composer.get("require", {}):
+        _fail(step, "composer.json does not require stemizer/laravel-domain-repositories")
+    for rel in ("app/Domains/User/Models/User.php", "app/Domains/User/RepositoryContract/UserRepository.php",
+                "app/Domains/User/Repository/UserEloquent.php", "config/domain_repositories.php"):
+        if not Path(workspace, rel).is_file():
+            _fail(step, f"the domain scaffold did not produce {rel}")
+    if Path(workspace, "app/Models").exists():
+        _fail(step, "app/Models was not removed")
+    if "'domains' => []," not in Path(workspace, "config/domain_repositories.php").read_text(encoding="utf-8"):
+        _fail(step, "config/domain_repositories.php still declares example domains")
+    stale = [str(p.relative_to(workspace)) for folder in ("app", "config", "database", "routes", "tests")
+             for p in Path(workspace, folder).rglob("*.php") if "App\\Models\\User" in p.read_text(encoding="utf-8")]
+    if stale:
+        _fail(step, f"App\\Models\\User still referenced in {', '.join(stale)}")
+    assets = _frontend_assets(workspace)
+    if assets:
+        _fail(step, f"frontend assets left under resources/: {', '.join(assets)}")
+    passed, output = DockerRunner().run_tests(workspace)
+    if not passed:
+        _fail(step, output[-_OUTPUT_TAIL:])
+    if "UserRepositoryTest" not in output:
+        _fail(step, f"UserRepositoryTest did not run:\n{output[-_OUTPUT_TAIL:]}")
+    marker = [line for line in output.splitlines() if line.strip().startswith("Tests:")]
+    _record(step, True, f"{marker[0].strip() if marker else 'green'} in {time.monotonic() - started:.0f}s; "
+                        f"{result['result']['reason']}")
 
 
 def step_write_feature(repo: str) -> None:
@@ -661,14 +706,16 @@ def main() -> int:
     )
 
     repo = args.repo or tempfile.mkdtemp(prefix="nesti-live-")
-    # Steps 9–10 build their own skeletons; never the --repo workspace.
+    # Steps 1b and 9–10 build their own skeletons; never the --repo workspace.
+    domain_repo = tempfile.mkdtemp(prefix="nesti-live-domain-")
     skeletons = [tempfile.mkdtemp(prefix="nesti-live-pgsql-"), tempfile.mkdtemp(prefix="nesti-live-custom-")]
-    print(f"workspace: {repo}; skeletons: {', '.join(skeletons)}")
+    print(f"workspace: {repo}; skeletons: {', '.join([domain_repo, *skeletons])}")
 
     try:
         step_images()
         if args.from_step <= 1:
             step_bootstrap(repo)
+            step_bootstrap_domain(domain_repo)
         if args.from_step <= 2:
             step_write_feature(repo)
         if args.from_step <= 3:
@@ -688,7 +735,7 @@ def main() -> int:
     finally:
         exit_code = _summary()
         kept = [repo] if args.repo else []
-        for workspace in [repo, *skeletons]:
+        for workspace in [repo, domain_repo, *skeletons]:
             if args.keep or workspace in kept:
                 print(f"\nworkspace kept at {workspace}")
                 continue

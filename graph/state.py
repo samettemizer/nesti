@@ -88,8 +88,10 @@ class IssueState(TypedDict, total=False):
 
     # ── Laravel detection / bootstrap ────────────────────────────
     is_laravel: bool                   # repository contains artisan
+    scaffold: str                      # greenfield API skeleton answered on the issue: "default" | "domain"
     bootstrapped: bool                 # True when this run scaffolded the skeleton
     bootstrap_files: list[str]         # committed paths of a scaffold/starter-kit bootstrap (gate the layers); [] for a top-up
+    frontend_note: str                 # node_bootstrap: "only the backend part" sentence for the MR body + closing note; "" otherwise
     has_api_routes: bool               # routes/api.php exists
     run_openapi: bool                  # OpenAPI layer applies to this attempt
 

@@ -366,11 +366,14 @@ use this setting. Tokens and characters are different units.
 ### Empty repository (greenfield)
 
 An empty GitLab repository is scaffolded on the first issue into an API-only
-**Laravel 13 + Scramble** backend in `webservice/`, plus a **PrimeVue** starter
-SPA when the issue asks for a UI. The first Merge Request contains the
+**Laravel 13 + Scramble** backend in `webservice/`, plus the **PrimeVue** Sakai
+starter SPA in `frontend/` when Nesti is installed for API + SPA
+(`NESTI_APP_MODE=spa`, the default). The first Merge Request contains the
 skeleton plus the requested feature. This means the very first issue can ask
 for database tables, API endpoints, and Vue components — everything will be
-created from scratch.
+created from scratch. With `NESTI_APP_MODE=api` Nesti builds only the API:
+an issue that also asks for UI gets its backend part, and a frontend-only
+issue is commented on and paused.
 
 ### Existing Laravel API + SPA
 
@@ -383,8 +386,10 @@ preserved.
 ### Laravel app that serves its own frontend
 
 Nesti works only on a separate SPA plus an API-only Laravel backend. A Laravel
-app whose Vite build uses Vue, React or Svelte, or that requires Inertia or
-Livewire, is refused at startup.
+app whose Vite build uses Vue, React or Svelte, that requires Inertia or
+Livewire, or whose routes or controllers return Blade pages (other than the
+skeleton's `welcome` page) is not developed: each issue Nesti picks up gets a
+comment saying why and is paused.
 
 ### Non-Laravel PHP repository
 

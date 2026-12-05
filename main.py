@@ -70,14 +70,25 @@ def _wait_for_qdrant() -> None:
 
 
 def _prepare_project(loop: bool, poll_interval: int) -> None:
-    """Resolve the project layout, then run Boost once while ``<project>/.omp`` is missing."""
-    from project_layout import ensure_layout, project_root
+    """
+    Resolve the project layout, then run Boost once while ``<project>/.omp`` is missing.
+
+    A project whose Laravel app renders its own frontend keeps polling: each
+    claimed issue gets Nesti's refusal note and is paused (node_setup).
+    """
+    from project_layout import UnsupportedProjectError, ensure_layout, project_root
 
     while True:
         try:
             root = project_root()
             record = ensure_layout(root)
             break
+        except UnsupportedProjectError as exc:
+            logger.warning(
+                f"Unsupported project: %s. {forge.term('forge')} polling continues; "
+                "each claimed issue gets a note and is paused.", exc,
+            )
+            return
         except Exception as exc:
             logger.exception(f"Project layout unavailable; {forge.term('forge')} polling disabled: %s", exc)
             if not loop:
@@ -121,6 +132,14 @@ def main() -> None:
         help="Seconds to wait between polls when --loop is active (default: 60).",
     )
     args = parser.parse_args()
+
+    from project_layout import app_mode
+
+    try:
+        logger.info("App mode: %s (NESTI_APP_MODE).", app_mode())
+    except ValueError as exc:
+        logger.error("Configuration error: %s", exc)
+        sys.exit(1)
 
     from embedding import get_embedder
 
