@@ -565,15 +565,21 @@ class AntigravityProvider:
 
         # Count only the models an agent can select (agentModelSorts): tab
         # completion, image and search models are not what Nesti's coder
-        # spends. An absent list means every model counts.
+        # spends. Sort entries that are disabled or unmetered (a free account
+        # lists only disabled Claude ids) are ignored; an empty usable list
+        # means every model counts.
+        models = payload.get("models") or {}
         agent_ids = {
             model_id
             for sort in payload.get("agentModelSorts") or []
             for group in sort.get("groups") or []
             for model_id in group.get("modelIds") or []
+            if isinstance(models.get(model_id), dict)
+            and not models[model_id].get("disabled")
+            and (models[model_id].get("quotaInfo") or {}).get("remainingFraction") is not None
         }
         tightest: Dict[str, Dict[str, Any]] = {}
-        for model_id, info in (payload.get("models") or {}).items():
+        for model_id, info in models.items():
             quota = (info or {}).get("quotaInfo") or {}
             fraction = quota.get("remainingFraction")
             if fraction is None or (agent_ids and model_id not in agent_ids):

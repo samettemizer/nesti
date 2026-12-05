@@ -205,5 +205,37 @@ class ProviderCLITest(unittest.TestCase):
             self.assertIn("No authenticated providers", self.cli("/usage")[1])
 
 
+
+class AntigravityUsageTest(unittest.TestCase):
+    def usage(self, payload):
+        with patch.object(oauth.requests, "post", return_value=Mock(ok=True, json=Mock(return_value=payload))):
+            return oauth.AntigravityProvider().get_usage({"access_token": "t", "project_id": "p"})
+
+    def test_disabled_agent_sort_counts_every_model(self):
+        reset = "2026-12-12T01:11:34Z"
+        usage = self.usage({
+            "agentModelSorts": [{"groups": [{"modelIds": ["claude-opus-5-5-disabled", "claude-sonnet-5-5-disabled"]}]}],
+            "models": {
+                "claude-opus-5-5-disabled": {"disabled": True},
+                "claude-sonnet-5-5-disabled": {"disabled": True},
+                "gemini-3-flash": {"quotaInfo": {"remainingFraction": 1, "resetTime": reset}},
+                "gemini-2.5-flash": {"quotaInfo": {"remainingFraction": 1, "resetTime": reset}},
+                "tab_flash_lite": {"quotaInfo": {"remainingFraction": 1}},
+            },
+        })
+        self.assertEqual(usage["windows"], [{"label": "Antigravity Gemini Flash", "used_percent": 0, "resets_at": reset}])
+        self.assertEqual(usage["remaining"], 100)
+
+    def test_usable_agent_sort_filters_models(self):
+        usage = self.usage({
+            "agentModelSorts": [{"groups": [{"modelIds": ["gemini-3-pro"]}]}],
+            "models": {
+                "gemini-3-pro": {"quotaInfo": {"remainingFraction": 0.6}},
+                "gemini-3-flash": {"quotaInfo": {"remainingFraction": 0.2}},
+            },
+        })
+        self.assertEqual([w["label"] for w in usage["windows"]], ["Antigravity Gemini Pro"])
+        self.assertAlmostEqual(usage["windows"][0]["used_percent"], 40)
+
 if __name__ == "__main__":
     unittest.main()
