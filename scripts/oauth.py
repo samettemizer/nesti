@@ -63,6 +63,12 @@ _OAUTH_PREFIX = "ai-dev:oauth:tokens:"
 _MODEL_PREFIX = "nesti:provider:model:"
 MODEL_ENV_VARS = {"openrouter": "OPENROUTER_MODEL"}
 OPENROUTER_API_BASE = "https://openrouter.ai/api/v1"
+# Cloud Code serves only callers that identify as Antigravity: without
+# this User-Agent fetchAvailableModels answers 403 PERMISSION_DENIED and
+# loadCodeAssist omits cloudaicompanionProject.
+ANTIGRAVITY_USER_AGENT = "antigravity"
+# Antigravity's endpoint; prod cloudcode-pa answers 429 for its consumer accounts.
+ANTIGRAVITY_CLOUD_CODE_BASE = "https://daily-cloudcode-pa.googleapis.com"
 
 # Refresh an OAuth credential this many seconds before it actually expires, so
 # a long-running inference call never starts on a token that dies mid-flight.
@@ -330,12 +336,7 @@ class AntigravityProvider:
     _AUTH_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth"
     _TOKEN_URL = "https://oauth2.googleapis.com/token"
     _USERINFO_URL = "https://www.googleapis.com/oauth2/v1/userinfo?alt=json"
-    _CLOUD_CODE_BASE = "https://cloudcode-pa.googleapis.com"
     _DEFAULT_PROJECT_ID = "rising-fact-p41fc"
-    # Cloud Code serves only callers that identify as Antigravity: without
-    # this User-Agent fetchAvailableModels answers 403 PERMISSION_DENIED and
-    # loadCodeAssist omits cloudaicompanionProject.
-    _USER_AGENT = "antigravity"
     # Quota families shown by /usage, in display order: (label, model-id
     # prefix, required substring). A model counts toward the first match.
     _USAGE_FAMILIES = (
@@ -378,7 +379,10 @@ class AntigravityProvider:
         if not self._CLIENT_ID or not self._CLIENT_SECRET:
             raise RuntimeError(
                 "ANTIGRAVITY_CLIENT_ID / ANTIGRAVITY_CLIENT_SECRET are not set. "
-                "See .env.example for where to obtain and set them."
+                "They are the Antigravity IDE's public installed-app OAuth client, "
+                "published in community bridges such as "
+                "https://github.com/NoeFabris/opencode-antigravity-auth/blob/main/src/constants.ts "
+                "(ANTIGRAVITY_CLIENT_ID / ANTIGRAVITY_CLIENT_SECRET); set them in .env."
             )
 
     def get_auth_url(self) -> str:
@@ -491,7 +495,7 @@ class AntigravityProvider:
     def _load_project_id(self, access_token: str) -> str:
         try:
             resp = requests.post(
-                f"{self._CLOUD_CODE_BASE}/v1internal:loadCodeAssist",
+                f"{ANTIGRAVITY_CLOUD_CODE_BASE}/v1internal:loadCodeAssist",
                 headers=self._cloud_code_headers(access_token),
                 json={"metadata": {"ideType": "ANTIGRAVITY"}},
                 timeout=10,
@@ -512,7 +516,7 @@ class AntigravityProvider:
         return {
             "Authorization": f"Bearer {access_token}",
             "Content-Type": "application/json",
-            "User-Agent": self._USER_AGENT,
+            "User-Agent": ANTIGRAVITY_USER_AGENT,
         }
 
     def _refresh_tokens(self, refresh_token: str) -> Dict[str, Any]:
@@ -551,7 +555,7 @@ class AntigravityProvider:
     def get_usage(self, token_data: Dict[str, Any]) -> Dict[str, Any]:
         project_id = token_data.get("project_id")
         resp = requests.post(
-            f"{self._CLOUD_CODE_BASE}/v1internal:fetchAvailableModels",
+            f"{ANTIGRAVITY_CLOUD_CODE_BASE}/v1internal:fetchAvailableModels",
             headers=self._cloud_code_headers(token_data.get("access_token")),
             json={"project": project_id} if project_id else {},
             timeout=15,
@@ -562,15 +566,21 @@ class AntigravityProvider:
 
         # Count only the models an agent can select (agentModelSorts): tab
         # completion, image and search models are not what Nesti's coder
-        # spends. An absent list means every model counts.
+        # spends. Sort entries that are disabled or unmetered (a free account
+        # lists only disabled Claude ids) are ignored; an empty usable list
+        # means every model counts.
+        models = payload.get("models") or {}
         agent_ids = {
             model_id
             for sort in payload.get("agentModelSorts") or []
             for group in sort.get("groups") or []
             for model_id in group.get("modelIds") or []
+            if isinstance(models.get(model_id), dict)
+            and not models[model_id].get("disabled")
+            and (models[model_id].get("quotaInfo") or {}).get("remainingFraction") is not None
         }
         tightest: Dict[str, Dict[str, Any]] = {}
-        for model_id, info in (payload.get("models") or {}).items():
+        for model_id, info in models.items():
             quota = (info or {}).get("quotaInfo") or {}
             fraction = quota.get("remainingFraction")
             if fraction is None or (agent_ids and model_id not in agent_ids):
@@ -793,8 +803,8 @@ class ChatGPTProvider:
 
 PROVIDERS: Dict[str, ConsumerProvider] = {
     "claude": ClaudeProvider(),
-    "antigravity": AntigravityProvider(),
     "chatgpt": ChatGPTProvider(),
+    "antigravity": AntigravityProvider(),
 }
 
 
@@ -1116,9 +1126,15 @@ def _cmd_provider_login(store: "TokenStore", provider_name: str) -> None:
     if provider_name in RISK_NOTICES:
         print(f"\n[NOTICE] {RISK_NOTICES[provider_name]}")
 
+    try:
+        auth_url = provider.get_auth_url()
+    except Exception as exc:  # pylint: disable=broad-except
+        print(f"Login failed: {exc}")
+        sys.exit(1)
+
     print(f"\nInitiating login for {provider_name}...")
     print("Please open the following URL in your browser:\n")
-    print(f"  {provider.get_auth_url()}\n")
+    print(f"  {auth_url}\n")
 
     if hasattr(provider, "wait_for_callback"):
         print(

@@ -37,7 +37,7 @@ import requests
 
 from prompt_builder import CACHE_BREAK
 from scripts.oauth import (
-    OPENROUTER_API_BASE, PROVIDERS, TokenStore, configured_model,
+    ANTIGRAVITY_CLOUD_CODE_BASE, ANTIGRAVITY_USER_AGENT, OPENROUTER_API_BASE, PROVIDERS, TokenStore, configured_model,
 )
 import stats
 from telegram_notifier import notify as telegram_notify
@@ -924,7 +924,7 @@ class AntigravityConsumerClient(_ConsumerLLMBase):
 
     name = "Antigravity (consumer)"
     provider_key = "antigravity"
-    _API_URL = "https://cloudcode-pa.googleapis.com/v1internal:generateContent"
+    _API_URL = f"{ANTIGRAVITY_CLOUD_CODE_BASE}/v1internal:generateContent"
 
     def __init__(self) -> None:
         super().__init__()
@@ -973,6 +973,7 @@ class AntigravityConsumerClient(_ConsumerLLMBase):
             headers={
                 "Content-Type": "application/json",
                 "Authorization": f"Bearer {creds['access_token']}",
+            "User-Agent": ANTIGRAVITY_USER_AGENT,
             },
             json=payload,
             timeout=self.timeout,
