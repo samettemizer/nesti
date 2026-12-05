@@ -79,7 +79,8 @@ from graph.tools import (
     tool_memory_remember_failure, tool_memory_recall_failures,
     tool_memory_forget_episodes,
     tool_issue_domain_answer, tool_issue_ask_domain, tool_app_facts, tool_plugin_skills, tool_plugin_pr_ready,
-    _STACK_SCAN_PRUNE,
+    tool_issue_scaffold_answer, tool_issue_ask_scaffold,
+    _STACK_SCAN_PRUNE, _composer_requires,
 )
 import forge
 from forge import failed_run_marker
@@ -912,7 +913,7 @@ def _layer_path(state: IssueState, side: str) -> str:
 
 
 def _prompt_layout(state: IssueState) -> dict:
-    """The layout for the prompts, with the SPA's installed versions."""
+    """The layout for the prompts, with the SPA's installed versions and the backend's repository convention."""
     layout = state["layout"]
     versions: dict[str, str] = {}
     if layout.get("frontend"):
@@ -924,7 +925,9 @@ def _prompt_layout(state: IssueState) -> dict:
             versions = {name: installed[name] for name in _SPA_VERSION_PACKAGES if name in installed}
         except Exception as exc:  # pylint: disable=broad-except
             logger.warning("Could not read the SPA package.json: %s", exc)
-    return {**layout, "spa_versions": versions}
+    domain_repositories = layout.get("backend") is not None and _composer_requires(
+        Path(_layer_path(state, "backend")), "stemizer/laravel-domain-repositories")
+    return {**layout, "spa_versions": versions, "domain_repositories": domain_repositories}
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -986,6 +989,32 @@ def node_setup(state: IssueState) -> dict:
     }
 
 
+def _scaffold_choice(state: IssueState) -> dict:
+    """
+    The greenfield API skeleton the issue's trusted human chose, or the scaffold
+    question posted and the issue paused (``failure_reason`` → cleanup, before
+    bootstrap and any LLM call).  Logs exactly one ``SCAFFOLD:`` line.
+    """
+    issue_id = state["issue_id"]
+
+    def log(value: str, basis: str) -> None:
+        logger.info(f"SCAFFOLD: %s · {forge.term('forge')} issue #%s · %s", value, issue_id, basis)
+
+    answered = tool_issue_scaffold_answer(issue_id)
+    if not answered["success"]:
+        shutil.rmtree(state.get("workspace") or "", ignore_errors=True)
+        raise RuntimeError(f"Scaffold answer lookup failed: {answered['error']}")
+    if answered["result"]:
+        log(answered["result"], f"answered in {forge.term('forge')}")
+        return {"scaffold": answered["result"]}
+    asked = tool_issue_ask_scaffold(issue_id)
+    if not asked["success"]:
+        shutil.rmtree(state.get("workspace") or "", ignore_errors=True)
+        raise RuntimeError(f"Scaffold question failed: {asked['error']}")
+    log("asked", "empty repository, no answer yet")
+    return {"failure_reason": "Paused for the scaffold question: the target repository is empty"}
+
+
 def node_detect_domain(state: IssueState) -> dict:
     """
     Decide which domain of a domain-split backend the issue changes, before planning.
@@ -999,6 +1028,10 @@ def node_detect_domain(state: IssueState) -> dict:
     decision.  When nothing decides, the issue gets the domain question and is
     paused; ``failure_reason`` routes to cleanup.  Logs exactly one ``DOMAIN:``
     line per invocation.
+
+    An empty clone (no backend, no frontend) instead needs the API skeleton to
+    scaffold: ``_scaffold_choice`` reads the answer to Nesti's scaffold question
+    or asks it and pauses the issue.
     """
     logger.debug("→ node_detect_domain")
     issue_id = state["issue_id"]
@@ -1006,8 +1039,11 @@ def node_detect_domain(state: IssueState) -> dict:
     def log(value: str, basis: str) -> None:
         logger.info(f"DOMAIN: %s · {forge.term('forge')} issue #%s · %s", value, issue_id, basis)
 
-    if (state.get("layout") or {}).get("backend") is None:
+    layout = state.get("layout") or {}
+    if layout.get("backend") is None:
         log("none", "greenfield repository")
+        if layout.get("frontend") is None:
+            return {"domain": None, **_scaffold_choice(state)}
         return {"domain": None}
     catalog = domain_catalog(Path(_layer_path(state, "backend")))
     if catalog is None:
@@ -1054,8 +1090,9 @@ def node_bootstrap(state: IssueState) -> dict:
     """
     Guarantee the clone holds a Laravel 13 + Scramble API, plus a SPA when the issue needs one.
 
-    A greenfield repository gets the API scaffolded in ``webservice/`` inside
-    the PHP sandbox; an existing Laravel app is topped up with what it lacks.
+    A greenfield repository gets the API skeleton its issue chose (``scaffold``,
+    answered in node_detect_domain) scaffolded in ``webservice/`` inside the PHP
+    sandbox; an existing Laravel app is topped up with what it lacks.
     A layout without a frontend gets the Sakai starter kit (``frontend/``, or
     ``.frontend/`` beside a root app) when the issue asks for a user interface;
     exactly one ``STARTER:`` line records that decision.  Whatever bootstrap
@@ -1073,7 +1110,8 @@ def node_bootstrap(state: IssueState) -> dict:
     repo = state["repo_path"]
     layout = state.get("layout") or {}
     if layout.get("backend") is None and layout.get("frontend") is None:
-        result = tool_laravel_bootstrap(os.path.join(repo, SCAFFOLD_BACKEND_DIR))
+        result = tool_laravel_bootstrap(os.path.join(repo, SCAFFOLD_BACKEND_DIR),
+                                        domain_focused=state.get("scaffold") == "domain")
         layout = {"backend": SCAFFOLD_BACKEND_DIR, "frontend": None}
     else:
         result = tool_laravel_bootstrap(

@@ -60,7 +60,7 @@ def route_after_setup(state: IssueState) -> str:
 
 
 def route_after_domain(state: IssueState) -> str:
-    """After node_detect_domain: "bootstrap", or "cleanup" when the issue was paused for a domain question."""
+    """After node_detect_domain: "bootstrap", or "cleanup" when the issue was paused for a domain or scaffold question."""
     return "cleanup" if state.get("failure_reason") else "bootstrap"
 
 

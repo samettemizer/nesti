@@ -28,7 +28,8 @@ prompt_builder.py            plan + code prompts composed per task scope, FILE-b
                              plugin skills (node_plan's snapshot) verbatim per phase before TASK SCOPE
 issue_scope.py               backend/frontend/fullstack task scope + documentation-request check
 issue_domain.py              domain-split backend: owning domains from stated names/routes, LLM classify via the
-                             passed client, GitLab domain question/answer + reconcile; never imports graph.*
+                             passed client; the issue question protocol (domain + greenfield scaffold
+                             questions, one `Question` spec per marker): ask/answer + reconcile; never imports graph.*
 conversation_store.py        Redis per-issue history (ai-dev:issue:{id}:messages)
 docker_runner.py             PHP sandbox (+ postgres:15 sidecar when phpunit.xml declares pgsql),
                              OpenAPI export, bootstrap, Boost application facts, FILE-block writer
@@ -170,9 +171,14 @@ test_live_laravel.py         opt-in real-container proof (Docker + network)
     it would strand every issue. Never loosen the comparison to make a run
     pass; tighten the coding prompt instead.
 24. **`templates/laravel/**` is only applied wholesale to a repository Nesti
-    scaffolded itself:** scaffold mode (no `artisan`, no `composer.json`) writes
-    `_SCAFFOLD_TEMPLATES`, the spatie seed data and an absent README.md; top-up
-    writes only an absent `tests/Feature/OpenApiDocumentationTest.php` into the
+    scaffolded itself:** scaffold mode (no `artisan`, no `composer.json`) strips
+    every frontend asset (`.blade.php`, CSS, JS, …) under `resources/` (keeping
+    `resources/views/.gitkeep`; `package.json` and `vite.config.js` stay),
+    writes `_SCAFFOLD_TEMPLATES` (a JSON `GET /` in `routes/web.php`, no welcome
+    view), the spatie seed data and an absent README.md; the domain-focused
+    variant adds `_DOMAIN_SCAFFOLD_TEMPLATES` and moves User to
+    `app/Domains/User/Models` with every `App\Models\User` reference rewritten.
+    Top-up writes only an absent `tests/Feature/OpenApiDocumentationTest.php` into the
     backend and absent `vitest.config.js`, `vitest.setup.js`,
     `playwright.config.js` into the SPA (an unmodified earlier Nesti
     `vitest.config.js` is upgraded in place), never `routes/**`. A
@@ -266,6 +272,20 @@ test_live_laravel.py         opt-in real-container proof (Docker + network)
     other module builds its clients through `forge.issue_client()` /
     `forge.repo_client()` and names the forge in log lines, notes and prompts
     through `forge.term()` ("GitLab", "MR", "Merge Request").
+38. **An empty target repository is asked before it is scaffolded.** A clone
+    whose layout has neither backend nor frontend never gets a silent scaffold:
+    without an earlier answer, `node_detect_domain` posts one note through the
+    forge client (`NESTI_SCAFFOLD_QUESTION_V1` marker, options
+    `Laravel - default blank project` / `Laravel - domain focused blank project`),
+    adds `nesti::pause` (verified) and the run goes to cleanup before bootstrap,
+    any composer/Docker work and any LLM call. Reconcile lifts the pause only when
+    Nesti's latest note is that question and a `trusted` reply names exactly one
+    option (name or number); a reply naming none or both is asked again once.
+    The answer reaches `tool_laravel_bootstrap` / `DockerRunner.run_bootstrap` as
+    the boolean `domain_focused` only — never as text. `node_detect_domain` logs
+    exactly one `SCAFFOLD:` line per greenfield run. A backend requiring
+    `stemizer/laravel-domain-repositories` gets its convention in the plan and
+    code prompts — prompts only, never a gate.
 
 ---
 
@@ -286,13 +306,14 @@ test_live_laravel.py         opt-in real-container proof (Docker + network)
 | `graph/nodes.py` | `graph/tools.py` | `tool_plugin_skills()` → `{"success", "result": [{package, skill, revision, ref, arguments, phases, text}]}` in runtime order; `[]` without `active.json` or bindings; a malformed runtime or unusable enabled binding → `success=False`, which `node_plan` turns into a failed issue; called once per run, `node_code` reuses `plugin_skills` |
 | `graph/nodes.py` | `graph/tools.py` → `github_client.py` | `tool_plugin_pr_ready(pr_number)` → `{"success", "result": [{package, revision, url, reply \| error}]}`, one per enabled subscription to `forge.pr_ready_event()`, read from `active.json` at call time; `[]` (nothing called) on GitLab or without a subscription; the PR is read once from the API (missing identity field → error), each POST is plain `requests`, HMAC-signed with its own `secret_file`, no redirects, no GitHub token, 10 s timeout; `node_commit` calls it after the close attempt and only logs/alerts (html-escaped) per failure — never changes `mr_url`, the issue or cleanup; no retry |
 | `graph/tools.py` | `docker_runner.py` | `run_app_facts()` → `(bool, str)` |
-| `graph/tools.py` | `docker_runner.py` | `run_openapi_export()` / `run_bootstrap()` / `run_scramble_install()` → `(bool, str)` |
+| `graph/tools.py` | `docker_runner.py` | `run_openapi_export()` / `run_bootstrap(repo_path, *, domain_focused=False)` / `run_scramble_install()` → `(bool, str)` |
 | `graph/tools.py` | `frontend_runner.py` | `run_vitest()` / `run_playwright()` → `(bool, str)` |
 | `graph/tools.py`, scripts | `forge.py` | `issue_client()` / `repo_client()` → a fresh client per call; an unsupported `NESTI_FORGE` raises `ValueError`; notes carry `trusted` (always `True` on GitLab; GitHub: OWNER/MEMBER/COLLABORATOR); a GitHub issue by any other author is never pending |
 | `mcp_server/server.py` | `forge.py` | `bind_client(NESTI_CLIENT_REMOTE)`: the remote's host picks the forge — `NESTI_GITHUB_URL`'s (default github.com, only when `NESTI_GITHUB_TOKEN` is set) → GitHub, `GITLAB_URL`'s (only when `GITLAB_TOKEN` is set and not a `your_*` placeholder) → GitLab, neither → every project tool refused; a bound process's `kind()` is that forge (`NESTI_FORGE` is the orchestrator setting), `default_branch()` the forge's repository default |
 | `graph/tools.py` | `gitlab_issues_client.py`, `github_issues_client.py` | `lock/close/reopen/pause/resume_issue()` → `bool`, verified by independent GET; `post_note()` (via `issue_domain`) → note id, read back by GET, raises on failure |
-| `graph/tools.py` | `issue_domain.py` | `answer()` → `list[str]` (`[]` = no answer); `ask()` posts the question + pauses, raises `RuntimeError` when the pause is unverified; `reconcile()` → `{resumed, asked, waiting, errors}` |
-| `task_engine.py` | `graph/tools.py` | `tool_issue_reconcile_domain_questions()` before `tool_issue_list_pending()`; failure logged, never aborts the poll |
+| `graph/tools.py` | `issue_domain.py` | `answer(..., question=DOMAIN_QUESTION)` → `list[str]` (`[]` = no answer; a single-choice question needs exactly one option); `ask(..., question)` posts the question + pauses, raises `RuntimeError` when the pause is unverified; `reconcile()` → `{resumed, asked, waiting, errors}` over every `QUESTIONS` marker |
+| `graph/nodes.py` | `graph/tools.py` | `tool_issue_scaffold_answer(issue_id)` → `{"success", "result": "default" \| "domain" \| ""}` (`""` = no answer); `tool_issue_ask_scaffold(issue_id)` → `{"success", "result": {issue_id, options}}`, pause verified; `tool_laravel_bootstrap(repo_path, spa_path="", domain_focused=False)` → `{"success", "result": {created, mode, reason, output}}` |
+| `task_engine.py` | `graph/tools.py` | `tool_issue_reconcile_questions()` (domain and scaffold questions) before `tool_issue_list_pending()`; failure logged, never aborts the poll |
 | `graph/tools.py` | `skill_catalog.py` | `select_skills()` never raises, returns `list[Skill]` |
 | `mcp_server/tools/*.py` | `graph/tools.py` | pass-through `{"success": bool, ...}` — no reshaping |
 | `mcp_server/tools/skills.py` | `skill_loader.py` / `skill_catalog.py` | returns JSON-serialisable dicts (never `Skill` dataclasses) |

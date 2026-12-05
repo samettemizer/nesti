@@ -98,9 +98,28 @@ Before planning, Nesti checks the target repository:
 
 | Repository state | Mode | Behaviour |
 |------------------|------|-----------|
-| No `artisan`, no `composer.json` | **scaffold** | API-only Laravel in `webservice/`: `composer create-project` + `php artisan install:api` + `composer require dedoc/scramble`, then all templates from `templates/laravel/`; a starter SPA when the issue asks for UI |
+| No `artisan`, no `composer.json` | **scaffold** | Asks first (see below), then scaffolds the chosen API-only Laravel skeleton in `webservice/`: Sanctum, Scramble and spatie/laravel-permission with seeded roles and users, `GET /` answering JSON and no Blade/CSS/JS under `resources/`; a starter SPA when the issue asks for UI |
 | `artisan` present | **top-up** | Backend: only a missing `tests/Feature/OpenApiDocumentationTest.php`. SPA: only the missing `vitest.config.js`, `vitest.setup.js`, `playwright.config.js` + missing `package.json` keys; an unmodified earlier Nesti `vitest.config.js` is upgraded in place |
 | `composer.json` without `artisan` | **refused** | Returns `success=False` — scaffolding over a foreign PHP app would destroy it |
+
+#### Empty repository: which API skeleton?
+
+When the target repository is empty, Nesti does not scaffold right away. It
+comments on the issue — *"Your project's git repository target appears to be
+empty. Please add your code if you have any. If you are starting from scratch,
+which of these would you like for the API?"* — and pauses the issue:
+
+1. `Laravel - default blank project` — the standard Laravel layout (`app/Models`, `app/Http/…`).
+2. `Laravel - domain focused blank project` — the same, plus
+   [stemizer/laravel-domain-repositories](https://github.com/samettemizer/laravel-domain-repositories):
+   code lives in `app/Domains/{Domain}/`, `User` is `App\Domains\User\Models\User`, and each
+   domain's `RepositoryContract/{Domain}Repository` is bound to its `Repository/{Domain}Eloquent`
+   automatically. Nesti then writes new features in that convention.
+
+Reply with the name or the number of exactly one option. Nesti resumes the
+issue at its next poll and scaffolds the chosen skeleton; a reply that names
+no option or both gets the question again. If you already have code, push it
+to the repository instead — Nesti then works on it as an existing project.
 
 ---
 

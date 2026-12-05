@@ -115,7 +115,7 @@ def reset_calls(issue_id: int) -> None:
     calls.update({
         "issue_id": issue_id, "issues": [], "docker": 0, "escalate": 0,
         "openapi": 0, "vitest": 0, "playwright": 0,
-        "bootstrap": [], "starter": [], "layers": [], "layer_paths": [],
+        "bootstrap": [], "bootstrap_flags": [], "scaffold_asks": [], "starter": [], "layers": [], "layer_paths": [],
         "pushes": [], "mrs": [], "history_at_commit": None, "workspaces": [],
         "plan_prompts": [], "plan_systems": [], "code_prompts": [], "code_systems": [],
         "plan_messages": [], "code_messages": [],
@@ -153,7 +153,8 @@ def patch_tools(docker_outcomes, code_responses, plan_exc=None, code_exc_first=F
                 laravel_repo: bool = False, bootstrap_created: bool = False,
                 vue_repo: bool = False, plan_text: str = "",
                 doc_chunks=(), similar_solutions=(), recalled=(),
-                memory_error: str = "", expanded_doc_chunks=None, layout=API_ONLY):
+                memory_error: str = "", expanded_doc_chunks=None, layout=API_ONLY,
+                scaffold_answer: str = "default"):
     """
     Install fakes on graph.nodes (node functions resolve names at call time).
 
@@ -201,8 +202,9 @@ def patch_tools(docker_outcomes, code_responses, plan_exc=None, code_exc_first=F
         return {"success": True, "result": {"repo_path": target_path, "head_sha": "b" * 40}}
     nodes.tool_gitlab_clone = fake_clone
 
-    def fake_bootstrap(repo_path, spa_path=""):
+    def fake_bootstrap(repo_path, spa_path="", domain_focused=False):
         calls["bootstrap"].append((repo_path, spa_path) if spa_path else repo_path)
+        calls["bootstrap_flags"].append(domain_focused)
         return {"success": True, "result": {
             "created": bootstrap_created,
             "mode": "scaffold" if bootstrap_created else "top-up",
@@ -342,6 +344,12 @@ def patch_tools(docker_outcomes, code_responses, plan_exc=None, code_exc_first=F
     nodes.tool_issue_domain_answer = domain_tool_reached
     nodes.tool_issue_ask_domain = domain_tool_reached
     nodes._llm.escalate_coder = lambda: calls.__setitem__("escalate", calls["escalate"] + 1)
+    nodes.tool_issue_scaffold_answer = lambda issue_id: {"success": True, "result": scaffold_answer}
+
+    def fake_scaffold_ask(issue_id):
+        calls["scaffold_asks"].append(issue_id)
+        return {"success": True, "result": {"issue_id": issue_id, "options": ["default", "domain"]}}
+    nodes.tool_issue_ask_scaffold = fake_scaffold_ask
 
 
 def run(issue_id, subject="", description="Implement the thing.", **kw):
@@ -3673,8 +3681,9 @@ def _git_clone(setup):
     return clone
 
 
-def _scaffold_bootstrap(repo_path, spa_path=""):
+def _scaffold_bootstrap(repo_path, spa_path="", domain_focused=False):
     calls["bootstrap"].append(repo_path)
+    calls["bootstrap_flags"].append(domain_focused)
     created = not os.path.isfile(os.path.join(repo_path, "artisan"))
     if created:
         for rel, body in (("artisan", ""), ("composer.json", "{}"), ("routes/api.php", "<?php\n"),
@@ -3726,6 +3735,186 @@ f, _clone, _commits = _starter_run(
 check(not calls["starter"] and f["layout"] == {"backend": "webservice", "frontend": None}
       and calls["vitest"] == 0 and f["mr_url"],
       "greenfield backend issue: no starter kit, no SPA, no Vitest")
+
+# ═════ Scenario 35b: greenfield scaffold question ═════
+print("\n── Scenario 35b: greenfield scaffold question, variants and scaffold outcome ──")
+_HEALTH = "### FILE: webservice/app/Http/Controllers/HealthController.php\n```php\n<?php\n```\n"
+
+
+def _scaffold_logged(n, answer):
+    """A greenfield backend run with the scaffold *answer* ("" = none yet); returns (final, SCAFFOLD lines)."""
+    handler, node_logger = _ScopeLines("SCAFFOLD:"), logging.getLogger("graph.nodes")
+    previous_level = node_logger.level
+    node_logger.addHandler(handler)
+    node_logger.setLevel(logging.DEBUG if previous_level == logging.DEBUG else logging.INFO)
+    try:
+        final, _, _ = _starter_run(n, "Scope: backend\n\nAdd GET /api/health.", lambda root: None, _HEALTH,
+                                   scaffold_answer=answer)
+    finally:
+        node_logger.removeHandler(handler)
+        node_logger.setLevel(previous_level)
+    return final, handler.lines
+
+
+f, _lines = _scaffold_logged(3510, "")
+check(calls["scaffold_asks"] == [3510] and f["failure_reason"].startswith("Paused for the scaffold question")
+      and not calls["bootstrap"] and not calls["plan_messages"] and not calls["code_messages"]
+      and not calls["pushes"] and not any(os.path.exists(w) for w in calls["workspaces"]),
+      "an empty repository without an answer asks once, pauses and cleans up before bootstrap or any LLM call")
+check(_lines == ["SCAFFOLD: asked · GitLab issue #3510 · empty repository, no answer yet"],
+      f"the asking run logs exactly one SCAFFOLD line ({_lines})")
+for _n, _answer in ((3511, "domain"), (3512, "default")):
+    f, _lines = _scaffold_logged(_n, _answer)
+    check(calls["bootstrap_flags"] == [_answer == "domain"] and not calls["scaffold_asks"] and f["mr_url"]
+          and _lines == [f"SCAFFOLD: {_answer} · GitLab issue #{_n} · answered in GitLab"],
+          f"an answered '{_answer}' scaffold reaches bootstrap with domain_focused={_answer == 'domain'}")
+
+_sq, _so = issue_domain.SCAFFOLD_QUESTION, list(issue_domain.SCAFFOLD_VARIANTS)
+check(issue_domain.parse_answer("2", _so, _sq) == [_so[1]]
+      and issue_domain.parse_answer("2.", _so, _sq) == [_so[1]]
+      and issue_domain.parse_answer("I'd like `Laravel - default blank project` please", _so, _sq) == [_so[0]]
+      and issue_domain.parse_answer("laravel domain focused blank project", _so, _sq) == [_so[1]],
+      "a scaffold answer parses by number or by name")
+check(issue_domain.parse_answer("1, 2", _so, _sq) == [] and issue_domain.parse_answer("1 and 2", _so, _sq) == []
+      and issue_domain.parse_answer(f"{_so[0]} or {_so[1]}", _so, _sq) == []
+      and issue_domain.parse_answer("3", _so, _sq) == [],
+      "naming both scaffold options, by number or name, or an out-of-range number is no answer")
+check(issue_domain.answer([{"id": 1, "author_id": 15, "body": issue_domain.format_question(_so, question=_sq)},
+                           {"id": 2, "author_id": 99, "trusted": False, "body": "2"}], 15, _so, _sq) == [],
+      "an untrusted reply never answers the scaffold question")
+
+http3 = _IssueHTTP()
+http3.add_issue(43, ["nesti", "nesti::in-progress"])
+issue_domain.ask(http3.client(), 43, _so, _sq)
+_body = http3.notes[43][0]["body"]
+check(http3.issues[43]["labels"] == ["nesti", "nesti::pause"] and len(http3.notes[43]) == 1
+      and _body.startswith("Your project's git repository target appears to be empty. Please add your code if you "
+                           "have any. If you are starting from scratch, which of these would you like for the API?")
+      and "1. `Laravel - default blank project`" in _body and "2. `Laravel - domain focused blank project`" in _body
+      and "<!-- NESTI_SCAFFOLD_QUESTION_V1 " in _body and issue_domain.QUESTION_MARKER not in _body,
+      "the scaffold question is one note with the empty-repository text, two numbered options and its own marker")
+check(issue_domain.reconcile(http3.client())["waiting"] == [43], "an unanswered scaffold question waits")
+http3.add_note(43, "1 and 2", author=99)
+r = issue_domain.reconcile(http3.client())
+check(r["asked"] == [43] and len(http3.notes[43]) == 3
+      and "did not name exactly one option" in http3.notes[43][2]["body"]
+      and "nesti::pause" in http3.issues[43]["labels"],
+      "a reply naming both options gets the scaffold question again and stays paused")
+check(issue_domain.reconcile(http3.client())["waiting"] == [43], "the re-asked question waits for a new reply")
+http3.add_note(43, "2", author=99)
+check(issue_domain.reconcile(http3.client())["resumed"] == [43] and http3.issues[43]["labels"] == ["nesti"],
+      "a reply naming exactly one option resumes the issue")
+with patch.object(_gt.forge, "issue_client", http3.client):
+    check(_gt.tool_issue_scaffold_answer(43) == {"success": True, "result": "domain"},
+          "tool_issue_scaffold_answer maps the chosen option to its variant")
+
+_L13_FACTORY = """<?php
+
+namespace Database\\Factories;
+
+use App\\Models\\User;
+use Illuminate\\Database\\Eloquent\\Factories\\Factory;
+
+/**
+ * @extends Factory<User>
+ */
+class UserFactory extends Factory
+{
+    public function definition(): array
+    {
+        return ['name' => fake()->name()];
+    }
+}
+"""
+_L13_AUTH = ("<?php\n\nuse App\\Models\\User;\n\nreturn [\n    'providers' => [\n        'users' => [\n"
+             "            'driver' => 'eloquent',\n            'model' => env('AUTH_MODEL', User::class),\n"
+             "        ],\n    ],\n];\n")
+_L13_VITE = ("import laravel from 'laravel-vite-plugin';\nexport default { plugins: [laravel({ input: "
+             "['resources/css/app.css', 'resources/js/app.js'] })] };\n")
+_L13_PACKAGE = '{"private": true, "devDependencies": {"vite": "^7.0.0", "laravel-vite-plugin": "^2.0.0"}}\n'
+_bootstrap_flags = []
+
+
+def _fake_run_bootstrap(self, repo_path, *, domain_focused=False):
+    """The Laravel 13 skeleton files the scaffold post-processes, written as the sandbox would."""
+    _bootstrap_flags.append(domain_focused)
+    require = {"php": "^8.4", "laravel/framework": "^13.0", "laravel/sanctum": "^4.0",
+               "dedoc/scramble": "^0.13", "spatie/laravel-permission": "^6.0"}
+    if domain_focused:
+        require["stemizer/laravel-domain-repositories"] = "^1.0"
+    for rel, body in (("artisan", ""), ("composer.json", json.dumps({"require": require})),
+                      ("app/Models/User.php", _L13_USER), ("database/factories/UserFactory.php", _L13_FACTORY),
+                      ("config/auth.php", _L13_AUTH), ("database/seeders/DatabaseSeeder.php", _L13_SEEDER),
+                      ("resources/views/welcome.blade.php", "<html>{{ config('app.name') }}</html>\n"),
+                      ("resources/css/app.css", "@import 'tailwindcss';\n"), ("resources/js/app.js", "//\n"),
+                      ("routes/web.php", "<?php\nRoute::get('/', fn () => view('welcome'));\n"),
+                      ("routes/api.php", _INSTALL_API_ROUTES), ("package.json", _L13_PACKAGE),
+                      ("vite.config.js", _L13_VITE), (".gitignore", "/vendor\n")):
+        _put(repo_path, rel, body)
+    return True, "scaffolded"
+
+
+def _assets(root):
+    return sorted(p.relative_to(root).as_posix() for p in Path(root, "resources").rglob("*")
+                  if p.is_file() and p.name != ".gitkeep")
+
+
+with tempfile.TemporaryDirectory(prefix="nesti-s35b-") as s35b:
+    for _variant in ("default", "domain"):
+        _clone_root = Path(s35b, _variant)
+        _web = _clone_root / "webservice"
+        _bootstrap_flags.clear()
+        with patch.object(dr.docker, "from_env", return_value=None), \
+                patch.object(DockerRunner, "run_bootstrap", _fake_run_bootstrap):
+            r = tool_laravel_bootstrap(str(_web), domain_focused=_variant == "domain")
+        check(r["success"] and r["result"]["mode"] == "scaffold" and _bootstrap_flags == [_variant == "domain"],
+              f"{_variant} scaffold: the variant flag reaches DockerRunner.run_bootstrap")
+        check(_assets(_web) == [] and (_web / "resources/views/.gitkeep").is_file()
+              and not (_web / "resources/views/welcome.blade.php").exists(),
+              f"{_variant} scaffold: no Blade/CSS/JS file is left under resources/, the views folder stays")
+        check("response()->json(" in (_web / "routes/web.php").read_text()
+              and (_web / "package.json").read_text() == _L13_PACKAGE
+              and (_web / "vite.config.js").read_text() == _L13_VITE,
+              f"{_variant} scaffold: GET / returns JSON; package.json and vite.config.js stay untouched")
+        check(project_layout.clone_layout(_clone_root) == {"backend": "webservice", "frontend": None},
+              f"{_variant} scaffold: project_layout accepts the result as an API-only backend")
+    _plain, _domain = Path(s35b, "default/webservice"), Path(s35b, "domain/webservice")
+    check("HasRoles" in (_plain / "app/Models/User.php").read_text() and not (_plain / "app/Domains").exists()
+          and not (_plain / "config/domain_repositories.php").exists(),
+          "default scaffold: User stays in app/Models with HasRoles, no domain files")
+    _user = (_domain / "app/Domains/User/Models/User.php").read_text()
+    check(not (_domain / "app/Models").exists() and "namespace App\\Domains\\User\\Models;" in _user
+          and "#[UseFactory(UserFactory::class)]\nclass User" in _user
+          and "use Illuminate\\Database\\Eloquent\\Attributes\\UseFactory;" in _user
+          and "use HasRoles, HasApiTokens, HasFactory, Notifiable;" in _user,
+          "domain scaffold: User moves to app/Domains/User/Models with UseFactory and both traits")
+    check(not [p for p in _domain.rglob("*.php") if "App\\Models\\User" in p.read_text()]
+          and "use App\\Domains\\User\\Models\\User;" in (_domain / "config/auth.php").read_text()
+          and "use App\\Domains\\User\\Models\\User;" in (_domain / "database/seeders/UserSeeder.php").read_text()
+          and "protected $model = \\App\\Domains\\User\\Models\\User::class;"
+          in (_domain / "database/factories/UserFactory.php").read_text(),
+          "domain scaffold: no App\\Models\\User reference is left; auth, seeders and the factory use the domain User")
+    _config = (_domain / "config/domain_repositories.php").read_text()
+    check("'domains' => []," in _config and "'Foo' =>" not in _config and "'Bar' =>" not in _config
+          and "'default_driver' => 'Eloquent'," in _config
+          and "interface UserRepository" in (_domain / "app/Domains/User/RepositoryContract/UserRepository.php").read_text()
+          and "class UserEloquent implements UserRepository"
+          in (_domain / "app/Domains/User/Repository/UserEloquent.php").read_text()
+          and (_domain / "tests/Feature/UserRepositoryTest.php").is_file(),
+          "domain scaffold: package config without example domains plus the User repository pair and its test")
+
+    # The starter kit on a domain-focused app: User found in its domain, written files reference it.
+    _kit = Path(s35b, "kit")
+    _skeleton(str(_kit))
+    _gt._move_user_to_domain(_kit)
+    r = _starter(str(_kit))
+    _written = [Path(_kit, rel) for rel in r["result"]["files"] if rel.endswith(".php")] if r["success"] else []
+    check(r["success"] and "app/Domains/User/Models/User.php" in r["result"]["files"]
+          and "HasApiTokens" in (_kit / "app/Domains/User/Models/User.php").read_text()
+          and not any("App\\Models\\User" in p.read_text() for p in _written)
+          and "use App\\Domains\\User\\Models\\User;"
+          in (_kit / "app/Http/Controllers/Api/UserController.php").read_text(),
+          "starter kit on a domain-focused app uses app/Domains/User and rewrites its User references")
 
 f, _clone, _commits = _starter_run(3503, "Scope: frontend\n\nShow an About page.", _root_laravel,
                                    _ABOUT.format(spa=".frontend"))
@@ -3823,7 +4012,7 @@ task_engine.tool_issue_list_pending = lambda: {
     "success": True,
     "result": [{"id": 111, "subject": "Wrapper test", "description": "d"}]}
 task_engine.tool_issue_set_status = nodes.tool_issue_set_status
-task_engine.tool_issue_reconcile_domain_questions = lambda: {
+task_engine.tool_issue_reconcile_questions = lambda: {
     "success": True, "result": {"resumed": [], "asked": [], "waiting": [], "errors": []}}
 engine = task_engine.TaskEngine()
 check(engine.run_once() is True, "run_once returns True when MR opened")

@@ -15,7 +15,8 @@ Topology
 
 ``setup`` claims the issue first; a refused claim goes straight to ``cleanup``
 so nothing is cloned and no LLM is called.  ``detect_domain`` picks the owning
-domain of a domain-split backend, or asks in GitLab and pauses (→ ``cleanup``).
+domain of a domain-split backend, or asks on the issue and pauses (→ ``cleanup``);
+an empty repository is asked which API skeleton to scaffold the same way.
 
 ``bootstrap`` guarantees the clone is a Laravel application before any skill or
 prompt work happens: a greenfield repository is scaffolded, an existing Laravel

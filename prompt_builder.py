@@ -213,6 +213,22 @@ SEEDER REMOVAL — only when the issue explicitly asks to remove an existing see
   repository; never invent an alternative boolean or response field.
 - A deletion still runs the normal PHPUnit gate; do not skip, weaken or mock it."""
 
+_DOMAIN_REPOSITORIES_STANDARDS = """\
+DOMAIN REPOSITORIES (strict) — the backend requires stemizer/laravel-domain-repositories:
+- Feature code lives in app/Domains/{Domain}/ (namespace App\\Domains\\{Domain}\\), one folder per
+  domain with the standard subfolders Console, Enums, Events, Exceptions, Helpers, Http, Jobs,
+  Listeners, Models, Observers, Providers, Services, Repository, RepositoryContract; create only
+  the subfolders the change needs. New controllers, requests, resources, models and services go
+  there, not into the app/Http, app/Models or app/Services folders named under LARAVEL BACKEND.
+  A model outside app/Models names its factory with #[UseFactory(...)] and the factory sets
+  $model; migrations, factories, seeders and tests stay in database/ and tests/.
+- Data access goes through the interface RepositoryContract/{Domain}Repository and its Eloquent
+  implementation Repository/{Domain}Eloquent (class {Domain}Eloquent implements {Domain}Repository).
+- The package binds every such pair automatically: never bind a repository in a service
+  provider, AppServiceProvider or bootstrap/app.php.
+- Controllers, services and jobs inject the contract ({Domain}Repository), never the Eloquent
+  class or the model's query builder directly."""
+
 _PLAN_SPA_STANDARDS = """\
 - For UI work, name the **PrimeVue components** to be used instead of describing raw HTML.
 - Follow the SPA's existing structure shown under Existing Repository State (router module,
@@ -618,6 +634,8 @@ def _planning_system_prompt(
     ]
     sections.append(_layout_block(layout, layout.get("spa_versions") or {}))
     sections.append("PLANNING STANDARDS:\n" + "\n".join(standards))
+    if layout.get("domain_repositories") and scope != "frontend":
+        sections.append(_DOMAIN_REPOSITORIES_STANDARDS)
     plugins = _plugin_skills_block(plugin_skills, "plan")
     if plugins:
         sections.append(plugins)
@@ -650,6 +668,8 @@ def _coding_system_prompt(
     sections.append(_CODING_STANDARDS)
     if scope != "frontend":
         sections += [_BACKEND_STANDARDS, _SEEDER_REMOVAL_STANDARDS]
+        if layout.get("domain_repositories"):
+            sections.append(_DOMAIN_REPOSITORIES_STANDARDS)
     if scope != "backend" and spa:
         sections.append(_SPA_STANDARDS)
     sections.append("\n".join(testing))

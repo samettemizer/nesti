@@ -110,10 +110,28 @@ _SPA_TEMPLATES_DIR = _TEMPLATES_DIR.parent / "spa"
 
 _SCAFFOLD_TEMPLATES = (
     "routes/api.php",
+    # API-only GET /: JSON instead of the skeleton's welcome view, so its ExampleTest passes without views.
+    "routes/web.php",
     "tests/Feature/OpenApiDocumentationTest.php",
-    # API-only welcome page: no @vite, so the skeleton's GET / test passes without a build.
-    "resources/views/welcome.blade.php",
     "database/seeders/DatabaseSeeder.php",
+)
+# The domain-focused scaffold (stemizer/laravel-domain-repositories): its config without the
+# package's Foo/Bar examples, and the User domain's auto-bound repository pair with its test.
+_DOMAIN_SCAFFOLD_TEMPLATES = (
+    "config/domain_repositories.php",
+    "app/Domains/User/RepositoryContract/UserRepository.php",
+    "app/Domains/User/Repository/UserEloquent.php",
+    "tests/Feature/UserRepositoryTest.php",
+)
+_MODEL_USER = "app/Models/User.php"
+_DOMAIN_USER = "app/Domains/User/Models/User.php"
+_DOMAIN_USER_CLASS = "App\\Domains\\User\\Models\\User"
+_MODEL_USER_RE = re.compile(r"(?<![\w\\])(\\?)App\\Models\\User(?![\w\\])")
+_USER_REFERENCE_DIRS = ("app", "config", "database", "routes", "tests")
+# Frontend assets the skeleton ships under resources/; an API-only scaffold keeps none of them.
+_FRONTEND_ASSET_SUFFIXES = (
+    ".blade.php", ".css", ".scss", ".sass", ".less", ".js", ".mjs", ".cjs", ".ts", ".jsx", ".tsx",
+    ".vue", ".svelte",
 )
 
 _SPA_TOPUP_TEMPLATES = ("vitest.config.js", "vitest.setup.js", "playwright.config.js")
@@ -349,9 +367,38 @@ def tool_issue_ask_domain(issue_id: int, options: list[str]) -> dict:
         return _err(exc)
 
 
-def tool_issue_reconcile_domain_questions() -> dict:
+def tool_issue_scaffold_answer(issue_id: int) -> dict:
     """
-    Resume answered domain questions and re-ask unmatched replies.  Graph-internal.
+    The API skeleton a human chose in reply to Nesti's latest scaffold question on
+    *issue_id*.  Graph-internal.  result: "default" | "domain", "" = no answer.
+    """
+    try:
+        client = forge.issue_client()
+        chosen = issue_domain.answer(client.list_notes(issue_id), client.current_user_id(),
+                                     list(issue_domain.SCAFFOLD_VARIANTS), issue_domain.SCAFFOLD_QUESTION)
+        return _ok(issue_domain.SCAFFOLD_VARIANTS[chosen[0]] if chosen else "")
+    except Exception as exc:  # pylint: disable=broad-except
+        logger.warning("tool_issue_scaffold_answer(%s) failed: %s", issue_id, exc)
+        return _err(exc)
+
+
+def tool_issue_ask_scaffold(issue_id: int) -> dict:
+    """
+    Post the greenfield scaffold question on *issue_id* and pause it, both verified.
+    Graph-internal.  result: {"issue_id": int, "options": list[str]}.
+    """
+    try:
+        options = list(issue_domain.SCAFFOLD_VARIANTS)
+        issue_domain.ask(forge.issue_client(), issue_id, options, issue_domain.SCAFFOLD_QUESTION)
+        return _ok({"issue_id": issue_id, "options": options})
+    except Exception as exc:  # pylint: disable=broad-except
+        logger.warning("tool_issue_ask_scaffold(%s) failed: %s", issue_id, exc)
+        return _err(exc)
+
+
+def tool_issue_reconcile_questions() -> dict:
+    """
+    Resume answered domain and scaffold questions and re-ask unmatched replies.  Graph-internal.
 
     result: {"resumed": [iid], "asked": [iid], "waiting": [iid], "errors": [{"issue_id", "error"}]}
     success=False only when the issues or the token user could not be read.
@@ -359,7 +406,7 @@ def tool_issue_reconcile_domain_questions() -> dict:
     try:
         return _ok(issue_domain.reconcile(forge.issue_client()))
     except Exception as exc:  # pylint: disable=broad-except
-        logger.warning("tool_issue_reconcile_domain_questions() failed: %s", exc)
+        logger.warning("tool_issue_reconcile_questions() failed: %s", exc)
         return _err(exc)
 
 
@@ -778,7 +825,104 @@ def _align_phpunit_database(app_root: Path) -> str:
     return database
 
 
-def tool_laravel_bootstrap(repo_path: str, spa_path: str = "") -> dict:
+def _strip_frontend_assets(root: Path) -> int:
+    """
+    Delete the skeleton's frontend assets (Blade views, CSS, JS, …) under resources/
+    and prune the emptied folders; returns the number of files removed.  An empty
+    resources/views/.gitkeep stays: ``view:cache`` (and ``optimize``) fails without
+    the views folder.
+    """
+    resources = root / "resources"
+    removed = 0
+    if resources.is_dir():
+        # Reverse lexical order visits a folder's contents before the folder itself.
+        for path in sorted(resources.rglob("*"), reverse=True):
+            if path.is_file() and path.name.lower().endswith(_FRONTEND_ASSET_SUFFIXES):
+                path.unlink()
+                removed += 1
+            elif path.is_dir() and not any(path.iterdir()):
+                path.rmdir()
+    views = resources / "views"
+    views.mkdir(parents=True, exist_ok=True)
+    (views / ".gitkeep").touch()
+    return removed
+
+
+def _rewrite_user_references(files) -> list[Path]:
+    """Point every ``App\\Models\\User`` reference in *files* at the User domain; returns the files changed."""
+    changed: list[Path] = []
+    for path in files:
+        text = path.read_text(encoding="utf-8")
+        updated = _MODEL_USER_RE.sub(lambda m: m.group(1) + _DOMAIN_USER_CLASS, text)
+        if updated != text:
+            path.write_text(updated, encoding="utf-8")
+            changed.append(path)
+    return changed
+
+
+def _domain_user_model(text: str) -> str:
+    """
+    The skeleton's ``App\\Models\\User`` source moved into the User domain namespace, its
+    factory named with ``#[UseFactory]`` (Laravel guesses factories only for app/Models).
+    Raises ValueError when the namespace or the class declaration is missing.
+    """
+    text, count = re.subn(r"^namespace\s+App\\Models\s*;", "namespace App\\\\Domains\\\\User\\\\Models;",
+                          text, count=1, flags=re.MULTILINE)
+    declaration = re.search(r"^(?:final\s+|abstract\s+)?class\s+User\b", text, re.MULTILINE)
+    if not count or not declaration:
+        raise ValueError("app/Models/User.php has no App\\Models namespace or no class User")
+    if "#[UseFactory(" not in text:
+        text = text[:declaration.start()] + "#[UseFactory(UserFactory::class)]\n" + text[declaration.start():]
+    imports = list(re.finditer(r"^use\s+[\w\\]+(?:\s+as\s+\w+)?\s*;[ \t]*$", text[:declaration.start()],
+                               re.MULTILINE))
+    missing = [f"use {name};" for name in ("Database\\Factories\\UserFactory",
+                                           "Illuminate\\Database\\Eloquent\\Attributes\\UseFactory")
+               if not re.search(rf"^use\s+{re.escape(name)}\s*;", text, re.MULTILINE)]
+    if missing:
+        anchor = imports[-1].end() if imports else re.search(r"^namespace[^;]*;", text, re.MULTILINE).end()
+        text = text[:anchor] + "".join(f"\n{line}" for line in missing) + text[anchor:]
+    return text
+
+
+def _factory_with_model(text: str) -> str:
+    """UserFactory *text* with an explicit ``$model`` (its name no longer resolves to the User domain)."""
+    if re.search(r"protected\s+\$model\b", text):
+        return text
+    opening = re.search(r"^class\s+UserFactory\b[^{]*\{", text, re.MULTILINE)
+    if not opening:
+        raise ValueError("database/factories/UserFactory.php has no class UserFactory")
+    model = (
+        "\n    /**\n     * The model this factory builds.\n     *\n"
+        f"     * @var class-string<\\{_DOMAIN_USER_CLASS}>\n     */\n"
+        f"    protected $model = \\{_DOMAIN_USER_CLASS}::class;\n"
+    )
+    return text[:opening.end()] + model + text[opening.end():]
+
+
+def _move_user_to_domain(root: Path) -> Path:
+    """
+    Move the skeleton's User into the stemizer/laravel-domain-repositories layout
+    (app/Domains/User/Models/User.php), give UserFactory an explicit model, point every
+    ``App\\Models\\User`` reference under app/, config/, database/, routes/ and tests/ at
+    it, and remove the emptied app/Models.  Validates before writing; returns the new path.
+    """
+    source, target = root / _MODEL_USER, root / _DOMAIN_USER
+    factory = root / "database/factories/UserFactory.php"
+    user_text = _domain_user_model(source.read_text(encoding="utf-8"))
+    factory_text = _factory_with_model(factory.read_text(encoding="utf-8")) if factory.is_file() else None
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(user_text, encoding="utf-8")
+    source.unlink()
+    if not any(source.parent.iterdir()):
+        source.parent.rmdir()
+    if factory_text is not None:
+        factory.write_text(factory_text, encoding="utf-8")
+    _rewrite_user_references(path for folder in _USER_REFERENCE_DIRS
+                             for path in sorted((root / folder).rglob("*.php")))
+    return target
+
+
+def tool_laravel_bootstrap(repo_path: str, spa_path: str = "", domain_focused: bool = False) -> dict:
     """
     Make *repo_path* a Laravel 13 API with Scramble (plus the test-runner wiring
     of its frontend, when it has one).
@@ -790,11 +934,17 @@ def tool_laravel_bootstrap(repo_path: str, spa_path: str = "") -> dict:
     • greenfield (no artisan, no composer.json) → mode "scaffold".  Creates
       *repo_path*, runs ``composer create-project laravel/laravel`` +
       ``install:api`` (Sanctum) + ``composer require dedoc/scramble
-      spatie/laravel-permission`` in the PHP sandbox, then writes the API
-      templates and the spatie seed data over the skeleton (Nesti created those
-      files seconds earlier, so overwriting is safe), a README.md when absent,
-      the HasApiTokens/HasRoles traits on User, and appends .gitignore.  No Vue:
-      the skeleton's own package.json/vite.config.js stay as they are.
+      spatie/laravel-permission`` in the PHP sandbox, removes the skeleton's
+      frontend assets under resources/, then writes the API templates (a JSON
+      ``GET /`` in routes/web.php) and the spatie seed data over the skeleton
+      (Nesti created those files seconds earlier, so overwriting is safe), a
+      README.md when absent, the HasApiTokens/HasRoles traits on User, and
+      appends .gitignore.  No Vue: the skeleton's own package.json/vite.config.js
+      stay as they are.  *domain_focused* (the greenfield scaffold question's
+      second option) also requires stemizer/laravel-domain-repositories, writes
+      its config without example domains plus the User domain's repository
+      contract, Eloquent implementation and test, and moves User to
+      app/Domains/User/Models with every reference updated.
 
     • existing Laravel app (artisan present) → mode "top-up".  Never overwrites
       a file the repository already has: installs Scramble only when absent and
@@ -824,7 +974,7 @@ def tool_laravel_bootstrap(repo_path: str, spa_path: str = "") -> dict:
 
         if not has_artisan and not spa_path:
             root.mkdir(parents=True, exist_ok=True)
-            passed, output = DockerRunner().run_bootstrap(repo_path)
+            passed, output = DockerRunner().run_bootstrap(repo_path, domain_focused=domain_focused)
             if not passed:
                 return _err(f"Laravel skeleton bootstrap failed:\n{output}")
             if not (root / _LARAVEL_MARKER).is_file():
@@ -832,18 +982,25 @@ def tool_laravel_bootstrap(repo_path: str, spa_path: str = "") -> dict:
                     "bootstrap reported success but no artisan file appeared in "
                     f"the repository:\n{output}"
                 )
+            stripped = _strip_frontend_assets(root)
             applied = _apply_templates(repo_path, _SCAFFOLD_TEMPLATES, overwrite=True)
             applied += _apply_templates(repo_path, starter_kit.DATA_FILES, overwrite=True,
                                         source_dir=starter_kit.BACKEND_TEMPLATES / "spatie")
             applied += _apply_templates(repo_path, ("README.md",), overwrite=False)
-            starter_kit.add_model_traits(root / "app/Models/User.php", starter_kit.MODEL_TRAITS["spatie"])
+            user, packages = root / _MODEL_USER, "Sanctum, Scramble and spatie/laravel-permission"
+            if domain_focused:
+                applied += _apply_templates(repo_path, _DOMAIN_SCAFFOLD_TEMPLATES, overwrite=True)
+                user = _move_user_to_domain(root)
+                packages = "Sanctum, Scramble, spatie/laravel-permission and stemizer/laravel-domain-repositories"
+            starter_kit.add_model_traits(user, starter_kit.MODEL_TRAITS["spatie"])
             ignored = _append_gitignore(repo_path)
             return _ok({
                 "created": True,
                 "mode": "scaffold",
                 "reason": (
-                    "Laravel API skeleton with Sanctum, Scramble and spatie/laravel-permission "
-                    f"scaffolded; {len(applied)} template(s), {len(ignored)} .gitignore line(s)"
+                    f"{'Domain focused' if domain_focused else 'Default'} Laravel API skeleton with {packages} "
+                    f"scaffolded; {len(applied)} template(s), {stripped} frontend asset(s) removed, "
+                    f"{len(ignored)} .gitignore line(s)"
                 ),
                 "output": output,
             })
@@ -1011,6 +1168,8 @@ def tool_starter_kit(repo_path: str, backend_dir: str, spa_dir: str) -> dict:
     absent, no starter contract file may exist, User must be editable and, when
     seed data is written, DatabaseSeeder must accept the calls.  Sanctum and
     the permission migrations are installed in the PHP sandbox only when missing.
+    A domain-focused scaffold's User (app/Domains/User/Models/User.php) is used
+    when present, and the backend files written then reference it.
 
     result: {"variant": "spatie"|"custom"|"none", "files": [repo-relative paths], "reason": str}
     """
@@ -1044,10 +1203,12 @@ def tool_starter_kit(repo_path: str, backend_dir: str, spa_dir: str) -> dict:
         write_data = not present
         if present:
             notes.append(f"kept existing seed data ({', '.join(present)}); demo accounts may differ")
-        user = app / "app/Models/User.php"
+        domain_user = (app / _DOMAIN_USER).is_file()
+        user_rel = _DOMAIN_USER if domain_user else _MODEL_USER
+        user = app / user_rel
         seeder = app / "database/seeders/DatabaseSeeder.php"
         if not user.is_file():
-            return _err("app/Models/User.php is missing")
+            return _err(f"{_MODEL_USER} is missing")
         try:
             starter_kit.model_with_traits(user.read_text(encoding="utf-8"), starter_kit.MODEL_TRAITS[variant])
             if write_data and seeder.is_file():
@@ -1084,10 +1245,12 @@ def tool_starter_kit(repo_path: str, backend_dir: str, spa_dir: str) -> dict:
             (app / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, app / rel)
             written.append(rel)
+        if domain_user:
+            _rewrite_user_references(app / rel for rel in written)
         if write_data and starter_kit.register_seeders(seeder, starter_kit.seeder_classes(variant)):
             written.append("database/seeders/DatabaseSeeder.php")
         if starter_kit.add_model_traits(user, starter_kit.MODEL_TRAITS[variant]):
-            written.append("app/Models/User.php")
+            written.append(user_rel)
         changed = [(Path(backend_dir) / rel).as_posix() for rel in written]
         for rel, source in spa_files.items():
             (spa / rel).parent.mkdir(parents=True, exist_ok=True)

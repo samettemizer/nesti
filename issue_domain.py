@@ -13,7 +13,11 @@ Question protocol: when nothing decides, Nesti posts one note
 "Which domain is this request for?" listing the domains, carrying a hidden
 ``NESTI_DOMAIN_QUESTION_V1`` marker with the options, and pauses the issue.
 ``reconcile`` resumes it once a human reply names one or more options, and asks
-again once per unmatched reply.
+again once per unmatched reply.  The same protocol carries the greenfield
+scaffold question (``SCAFFOLD_QUESTION``, ``NESTI_SCAFFOLD_QUESTION_V1``): an
+empty target repository is asked which API skeleton to create, and only a
+reply naming exactly one option answers it.  Each ``Question`` spec holds a
+kind's marker, wording and answer rule; every function takes one.
 
 Trust rule: only notes authored by Nesti's own forge user count as questions,
 and only notes the forge client marks ``trusted``, by anyone else and newer
@@ -300,21 +304,50 @@ def selection(catalog: dict, names: list[str]) -> dict:
             "selected": selected, "route_files": route_files, "foreign_route_files": foreign}
 
 
-def format_question(options: list[str], retry: bool = False) -> str:
-    """The GitLab question note listing *options*, with the hidden marker."""
-    lines = [QUESTION, ""]
+@dataclass(frozen=True)
+class Question:
+    """One kind of Nesti question note: its hidden marker, wording and answer rule."""
+
+    name: str            # "domain" | "scaffold", for log and error text
+    marker: str          # hidden HTML-comment marker carrying the options
+    text: str            # first line of the note
+    reply: str           # reply instruction under the options
+    retry: str           # line added when the question is asked again
+    single: bool         # an answer must name exactly one option
+
+
+DOMAIN_QUESTION = Question(
+    "domain", QUESTION_MARKER, QUESTION, "Reply with the names or numbers of one or more options.",
+    "_The previous reply did not match any option._", False)
+SCAFFOLD_QUESTION = Question(
+    "scaffold", "NESTI_SCAFFOLD_QUESTION_V1",
+    "Your project's git repository target appears to be empty. Please add your code if you have any. "
+    "If you are starting from scratch, which of these would you like for the API?",
+    "Reply with the name or number of one option.",
+    "_The previous reply did not name exactly one option._", True)
+QUESTIONS = (DOMAIN_QUESTION, SCAFFOLD_QUESTION)
+# Scaffold option → the variant tool_laravel_bootstrap builds; insertion order = option numbers.
+SCAFFOLD_VARIANTS = {
+    "Laravel - default blank project": "default",
+    "Laravel - domain focused blank project": "domain",
+}
+
+
+def format_question(options: list[str], retry: bool = False, question: Question = DOMAIN_QUESTION) -> str:
+    """The *question* note listing *options*, with the hidden marker."""
+    lines = [question.text, ""]
     lines += [f"{i}. `{name}`" for i, name in enumerate(options, 1)]
-    lines += ["", "Reply with the names or numbers of one or more options."]
+    lines += ["", question.reply]
     if retry:
-        lines.append("_The previous reply did not match any option._")
-    lines += ["", f"<!-- {QUESTION_MARKER} {json.dumps(options, ensure_ascii=False)} -->"]
+        lines.append(question.retry)
+    lines += ["", f"<!-- {question.marker} {json.dumps(options, ensure_ascii=False)} -->"]
     return "\n".join(lines)
 
 
-def question_options(body: str) -> list[str] | None:
-    """The options of a Nesti domain question note, else None."""
+def question_options(body: str, question: Question = DOMAIN_QUESTION) -> list[str] | None:
+    """The options of a Nesti *question* note, else None."""
     try:
-        match = re.search(rf"<!-- {QUESTION_MARKER} (\[.*?\]) -->", body or "", re.S)
+        match = re.search(rf"<!-- {question.marker} (\[.*?\]) -->", body or "", re.S)
         options = json.loads(match.group(1)) if match else None
     except Exception:  # pylint: disable=broad-except
         return None
@@ -323,8 +356,11 @@ def question_options(body: str) -> list[str] | None:
     return None
 
 
-def parse_answer(body: str, options: list[str]) -> list[str]:
-    """The options a human reply names (a bare list of numbers, else names); [] when none or out of range."""
+def parse_answer(body: str, options: list[str], question: Question = DOMAIN_QUESTION) -> list[str]:
+    """
+    The options a human reply names (a bare list of numbers, else names); [] when none, out of
+    range, or more than one for a single-choice *question*.
+    """
     text = re.sub(r"<!--.*?-->", " ", body or "", flags=re.S)
     text = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith(">"))
     text = text.replace("`", " ").replace("*", " ")
@@ -332,14 +368,16 @@ def parse_answer(body: str, options: list[str]) -> list[str]:
         numbers = {int(n) for n in re.findall(r"\d+", text)}
         if not all(1 <= n <= len(options) for n in numbers):
             return []
-        return [o for i, o in enumerate(options, 1) if i in numbers]
-    return [o for o in options if re.search(_name_pattern(o), text, re.I)]
+        chosen = [o for i, o in enumerate(options, 1) if i in numbers]
+    else:
+        chosen = [o for o in options if re.search(_name_pattern(o), text, re.I)]
+    return [] if question.single and len(chosen) > 1 else chosen
 
 
-def answer(notes: list[dict], user_id: int, options: list[str]) -> list[str]:
-    """The domains the newest matching human reply to Nesti's latest question names, else []."""
+def answer(notes: list[dict], user_id: int, options: list[str], question: Question = DOMAIN_QUESTION) -> list[str]:
+    """The options the newest matching human reply to Nesti's latest *question* names, else []."""
     questions = [n for n in notes
-                 if n.get("author_id") == user_id and question_options(n.get("body") or "") is not None]
+                 if n.get("author_id") == user_id and question_options(n.get("body") or "", question) is not None]
     if not questions:
         return []
     question_id = max(n["id"] for n in questions)
@@ -347,21 +385,30 @@ def answer(notes: list[dict], user_id: int, options: list[str]) -> list[str]:
                       if n.get("trusted") is True and n.get("author_id") != user_id and n["id"] > question_id),
                      key=lambda n: n["id"], reverse=True)
     for note in replies:
-        chosen = parse_answer(note.get("body") or "", options)
+        chosen = parse_answer(note.get("body") or "", options, question)
         if chosen:
             return chosen
     return []
 
 
-def ask(client, iid: int, options: list[str]) -> None:
-    """Post the domain question on *iid* and pause it. Raises RuntimeError."""
-    client.post_note(iid, format_question(options))
+def ask(client, iid: int, options: list[str], question: Question = DOMAIN_QUESTION) -> None:
+    """Post *question* on *iid* and pause it. Raises RuntimeError."""
+    client.post_note(iid, format_question(options, question=question))
     if not client.pause_issue(iid):
-        raise RuntimeError(f"issue #{iid} was not paused after the domain question")
+        raise RuntimeError(f"issue #{iid} was not paused after the {question.name} question")
+
+
+def _asked(body: str) -> tuple[Question, list[str]] | None:
+    """The kind and options of a Nesti question note, else None."""
+    for question in QUESTIONS:
+        options = question_options(body, question)
+        if options is not None:
+            return question, options
+    return None
 
 
 def reconcile(client) -> dict:
-    """Resume answered domain questions, re-ask unmatched replies, report the waiting ones."""
+    """Resume answered domain and scaffold questions, re-ask unmatched replies, report the waiting ones."""
     summary: dict = {"resumed": [], "asked": [], "waiting": [], "errors": []}
     issues = client.list_issues(state="opened", labels=[client.issue_label, client.pause_label])
     if not issues:
@@ -373,21 +420,22 @@ def reconcile(client) -> dict:
             notes = client.list_notes(iid)
             mine = [n for n in notes if n.get("author_id") == user_id]
             latest = max(mine, key=lambda n: n["id"]) if mine else None
-            options = question_options(latest.get("body") or "") if latest else None
-            if latest is None or options is None:
+            asked = _asked(latest.get("body") or "") if latest else None
+            if latest is None or asked is None:
                 continue
+            question, options = asked
             if not any(n.get("trusted") is True and n.get("author_id") != user_id and n["id"] > latest["id"]
                        for n in notes):
                 summary["waiting"].append(iid)
-            elif answer(notes, user_id, options):
+            elif answer(notes, user_id, options, question):
                 # shortcut: a manual pause added between this resume and the claim is lifted again while the question is still Nesti's latest note; mark the question answered if that ever matters.
                 if not client.resume_issue(iid):
                     raise RuntimeError("resume was not verified")
                 summary["resumed"].append(iid)
             else:
-                client.post_note(iid, format_question(options, retry=True))
+                client.post_note(iid, format_question(options, retry=True, question=question))
                 summary["asked"].append(iid)
         except Exception as exc:  # pylint: disable=broad-except
-            logger.warning("Domain question reconcile failed for issue #%s: %s", iid, exc)
+            logger.warning("Question reconcile failed for issue #%s: %s", iid, exc)
             summary["errors"].append({"issue_id": iid, "error": str(exc)})
     return summary

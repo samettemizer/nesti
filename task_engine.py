@@ -46,7 +46,7 @@ from graph.state import IssueState
 from graph.tools import (
     tool_issue_list_pending,
     tool_issue_set_status,
-    tool_issue_reconcile_domain_questions,
+    tool_issue_reconcile_questions,
     tool_issue_swap_poll_heartbeat,
 )
 import forge
@@ -106,12 +106,12 @@ class TaskEngine:
         """
         if self.poll_interval:
             self._check_other_pollers()
-        questions = tool_issue_reconcile_domain_questions()
+        questions = tool_issue_reconcile_questions()
         if not questions["success"]:
-            logger.error("Domain question reconciliation failed: %s", questions["error"])
+            logger.error("Issue question reconciliation failed: %s", questions["error"])
         elif any(questions["result"].values()):
             r = questions["result"]
-            logger.info("Domain questions: resumed %s, asked again %s, waiting %s, errors %s",
+            logger.info("Issue questions: resumed %s, asked again %s, waiting %s, errors %s",
                         r["resumed"], r["asked"], r["waiting"], r["errors"])
 
         # ── 2. Fetch next pending issue ───────────────────────────────────
