@@ -7,6 +7,7 @@ import os
 import sys
 import unittest
 from pathlib import Path
+from urllib.parse import urlparse
 from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parent.parent
@@ -109,6 +110,7 @@ class ProviderBoundaryTests(unittest.TestCase):
                 elif isinstance(client, llm.AntigravityConsumerClient):
                     self.assertEqual(sent["request"]["contents"][0]["parts"][0]["text"], _MESSAGES[0]["content"])
                     self.assertEqual(captured[0].headers["User-Agent"], "antigravity")
+                    self.assertEqual(urlparse(captured[0].url).hostname, "daily-cloudcode-pa.googleapis.com")
                 else:
                     self.assertEqual([msg for msg in sent["messages"] if msg["role"] != "system"], _MESSAGES)
                 if isinstance(client, llm.ClaudeConsumerClient):

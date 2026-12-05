@@ -67,6 +67,8 @@ OPENROUTER_API_BASE = "https://openrouter.ai/api/v1"
 # this User-Agent fetchAvailableModels answers 403 PERMISSION_DENIED and
 # loadCodeAssist omits cloudaicompanionProject.
 ANTIGRAVITY_USER_AGENT = "antigravity"
+# Antigravity's endpoint; prod cloudcode-pa answers 429 for its consumer accounts.
+ANTIGRAVITY_CLOUD_CODE_BASE = "https://daily-cloudcode-pa.googleapis.com"
 
 # Refresh an OAuth credential this many seconds before it actually expires, so
 # a long-running inference call never starts on a token that dies mid-flight.
@@ -334,7 +336,6 @@ class AntigravityProvider:
     _AUTH_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth"
     _TOKEN_URL = "https://oauth2.googleapis.com/token"
     _USERINFO_URL = "https://www.googleapis.com/oauth2/v1/userinfo?alt=json"
-    _CLOUD_CODE_BASE = "https://cloudcode-pa.googleapis.com"
     _DEFAULT_PROJECT_ID = "rising-fact-p41fc"
     # Quota families shown by /usage, in display order: (label, model-id
     # prefix, required substring). A model counts toward the first match.
@@ -494,7 +495,7 @@ class AntigravityProvider:
     def _load_project_id(self, access_token: str) -> str:
         try:
             resp = requests.post(
-                f"{self._CLOUD_CODE_BASE}/v1internal:loadCodeAssist",
+                f"{ANTIGRAVITY_CLOUD_CODE_BASE}/v1internal:loadCodeAssist",
                 headers=self._cloud_code_headers(access_token),
                 json={"metadata": {"ideType": "ANTIGRAVITY"}},
                 timeout=10,
@@ -554,7 +555,7 @@ class AntigravityProvider:
     def get_usage(self, token_data: Dict[str, Any]) -> Dict[str, Any]:
         project_id = token_data.get("project_id")
         resp = requests.post(
-            f"{self._CLOUD_CODE_BASE}/v1internal:fetchAvailableModels",
+            f"{ANTIGRAVITY_CLOUD_CODE_BASE}/v1internal:fetchAvailableModels",
             headers=self._cloud_code_headers(token_data.get("access_token")),
             json={"project": project_id} if project_id else {},
             timeout=15,
