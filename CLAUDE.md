@@ -285,6 +285,8 @@ test_live_laravel.py         opt-in real-container proof (Docker + network)
     through `forge.term()` ("GitLab", "MR", "Merge Request").
 38. **An empty target repository is asked before it is scaffolded.** A clone
     whose layout has neither backend nor frontend never gets a silent scaffold:
+    a frontend-only issue under `NESTI_APP_MODE=api` gets rule 39's frontend-only
+    note + pause instead and is never asked; otherwise,
     without an earlier answer, `node_detect_domain` posts one note through the
     forge client (`NESTI_SCAFFOLD_QUESTION_V1` marker, options
     `Laravel - default blank project` / `Laravel - domain focused blank project`),
@@ -310,7 +312,9 @@ test_live_laravel.py         opt-in real-container proof (Docker + network)
     `frontend_note` in the MR/PR body and the closing note, and a frontend-only
     issue (`classify_issue` scope `frontend`) gets one note + `nesti::pause`
     (one `FRONTEND:` line) and goes to cleanup before bootstrap and any LLM
-    call. A planner's `SCOPE: frontend` without an SPA becomes `backend`.
+    call — on an empty repository already in `node_detect_domain`, before the
+    scaffold question (`_frontend_plan` + `_pause_frontend_only`, shared with
+    `node_bootstrap`). A planner's `SCOPE: frontend` without an SPA becomes `backend`.
 
 ---
 

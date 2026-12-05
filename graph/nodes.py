@@ -1060,8 +1060,11 @@ def node_detect_domain(state: IssueState) -> dict:
     line per invocation.
 
     An empty clone (no backend, no frontend) instead needs the API skeleton to
-    scaffold: ``_scaffold_choice`` reads the answer to Nesti's scaffold question
-    or asks it and pauses the issue.
+    scaffold — unless the issue is frontend-only and this installation cannot
+    build a frontend (``NESTI_APP_MODE=api``): ``_pause_frontend_only`` then
+    posts the one frontend-only note and pauses the issue, so the scaffold
+    question is never asked.  Otherwise ``_scaffold_choice`` reads the answer
+    to Nesti's scaffold question or asks it and pauses the issue.
     """
     logger.debug("→ node_detect_domain")
     issue_id = state["issue_id"]
@@ -1073,6 +1076,10 @@ def node_detect_domain(state: IssueState) -> dict:
     if layout.get("backend") is None:
         log("none", "greenfield repository")
         if layout.get("frontend") is None:
+            paused = _pause_frontend_only(state, _frontend_plan(state))
+            if paused:
+                logger.debug("← node_detect_domain (frontend-only issue paused)")
+                return {"domain": None, **paused}
             return {"domain": None, **_scaffold_choice(state)}
         return {"domain": None}
     catalog = domain_catalog(Path(_layer_path(state, "backend")))
@@ -1116,6 +1123,62 @@ def node_detect_domain(state: IssueState) -> dict:
     return {"domain": selection(catalog, domains)}
 
 
+def _frontend_plan(state: IssueState) -> dict:
+    """
+    The run's frontend decision from ``NESTI_APP_MODE``, before any Docker work.
+
+    result: {"layout" (the run's layout; api mode drops its SPA), "spa_dir",
+    "decision" (classify_issue), "unavailable" ("" | "api" | "folder": why the
+    frontend cannot be changed), "asks_ui", "verdict" ("add" | "skipped"), "basis"}.
+    """
+    layout = dict(state.get("layout") or {})
+    greenfield = layout.get("backend") is None and layout.get("frontend") is None
+    spa_dir = spa_dir_for(SCAFFOLD_BACKEND_DIR if greenfield else layout["backend"])
+    decision = classify_issue(state.get("subject", ""), state["issue"].get("description", "") or "")
+    unavailable = ""
+    if app_mode() == "api":
+        ignored, layout["frontend"], unavailable = layout.get("frontend"), None, "api"
+        verdict, basis = "skipped", "api mode" + (f", existing SPA {ignored}/ ignored" if ignored else "")
+    elif layout.get("frontend"):
+        verdict, basis = "skipped", f"spa mode, existing SPA {layout['frontend']}/"
+    elif os.path.lexists(os.path.join(state["repo_path"], spa_dir)):
+        verdict, basis, unavailable = "skipped", f"spa mode, {spa_dir}/ is not a Vue SPA", "folder"
+    else:
+        verdict, basis = "add", "spa mode, no SPA folder"
+    asks_ui = decision.scope != "backend" and decision.basis != "no signals"
+    if unavailable and asks_ui:
+        basis += f"; issue asks for a user interface ({decision.evidence()})"
+    return {"layout": layout, "spa_dir": spa_dir, "decision": decision, "unavailable": unavailable,
+            "asks_ui": asks_ui, "verdict": verdict, "basis": basis}
+
+
+def _log_starter(issue_id: int, verdict: str, basis: str) -> None:
+    """The run's one ``STARTER:`` line."""
+    logger.info(f"STARTER: %s · {forge.term('forge')} issue #%s · %s", verdict, issue_id, basis)
+
+
+def _pause_frontend_only(state: IssueState, plan: dict) -> dict | None:
+    """
+    Note + pause a frontend-only issue whose frontend *plan* cannot serve; None otherwise.
+
+    Logs the run's STARTER line and one ``FRONTEND:`` line; the returned
+    ``failure_reason`` routes to cleanup before bootstrap and any LLM call.
+    """
+    unavailable = plan["unavailable"]
+    if not unavailable or plan["decision"].scope != "frontend":
+        return None
+    issue_id = state["issue_id"]
+    _log_starter(issue_id, plan["verdict"], plan["basis"])
+    paused = tool_issue_pause_with_note(issue_id, _FRONTEND_ONLY_NOTES[unavailable].format(spa_dir=plan["spa_dir"]))
+    if not paused["success"]:
+        shutil.rmtree(state.get("workspace") or "", ignore_errors=True)
+        raise RuntimeError(f"Frontend-only note failed: {paused['error']}")
+    logger.warning(f"FRONTEND: paused · {forge.term('forge')} issue #%s · frontend-only issue; %s",
+                   issue_id, plan["basis"].split(";")[0])
+    return {"layout": plan["layout"], "failure_reason": "Paused: the issue asks only for frontend work, "
+                                                        "which this installation cannot change"}
+
+
 def node_bootstrap(state: IssueState) -> dict:
     """
     Guarantee the clone holds a Laravel 13 + Scramble API, plus the SPA ``NESTI_APP_MODE`` allows.
@@ -1148,40 +1211,14 @@ def node_bootstrap(state: IssueState) -> dict:
     leaking a tempdir.
     """
     logger.debug("→ node_bootstrap")
-    issue_id = state["issue_id"]
-    repo = state["repo_path"]
-    layout = dict(state.get("layout") or {})
-    greenfield = layout.get("backend") is None and layout.get("frontend") is None
-    spa_dir = spa_dir_for(SCAFFOLD_BACKEND_DIR if greenfield else layout["backend"])
-    decision = classify_issue(state.get("subject", ""), state["issue"].get("description", "") or "")
-    unavailable = ""  # why the frontend cannot be changed: "api" mode or a non-Vue "folder"
-    if app_mode() == "api":
-        ignored, layout["frontend"], unavailable = layout.get("frontend"), None, "api"
-        verdict, basis = "skipped", "api mode" + (f", existing SPA {ignored}/ ignored" if ignored else "")
-    elif layout.get("frontend"):
-        verdict, basis = "skipped", f"spa mode, existing SPA {layout['frontend']}/"
-    elif os.path.lexists(os.path.join(repo, spa_dir)):
-        verdict, basis, unavailable = "skipped", f"spa mode, {spa_dir}/ is not a Vue SPA", "folder"
-    else:
-        verdict, basis = "add", "spa mode, no SPA folder"
-    asks_ui = decision.scope != "backend" and decision.basis != "no signals"
-    if unavailable and asks_ui:
-        basis += f"; issue asks for a user interface ({decision.evidence()})"
-
-    def log_starter() -> None:
-        logger.info(f"STARTER: %s · {forge.term('forge')} issue #%s · %s", verdict, issue_id, basis)
-
-    if unavailable and decision.scope == "frontend":
-        log_starter()
-        paused = tool_issue_pause_with_note(issue_id, _FRONTEND_ONLY_NOTES[unavailable].format(spa_dir=spa_dir))
-        if not paused["success"]:
-            shutil.rmtree(state.get("workspace") or "", ignore_errors=True)
-            raise RuntimeError(f"Frontend-only note failed: {paused['error']}")
-        logger.warning(f"FRONTEND: paused · {forge.term('forge')} issue #%s · frontend-only issue; %s",
-                       issue_id, basis.split(";")[0])
+    plan = _frontend_plan(state)
+    paused = _pause_frontend_only(state, plan)
+    if paused:
         logger.debug("← node_bootstrap (frontend-only issue paused)")
-        return {"layout": layout, "failure_reason": "Paused: the issue asks only for frontend work, "
-                                                    "which this installation cannot change"}
+        return paused
+    issue_id, repo = state["issue_id"], state["repo_path"]
+    layout, spa_dir, unavailable, verdict = plan["layout"], plan["spa_dir"], plan["unavailable"], plan["verdict"]
+    greenfield = layout.get("backend") is None and layout.get("frontend") is None
 
     if greenfield:
         result = tool_laravel_bootstrap(os.path.join(repo, SCAFFOLD_BACKEND_DIR),
@@ -1217,14 +1254,14 @@ def node_bootstrap(state: IssueState) -> dict:
         layout, gates = {**layout, "frontend": spa_dir}, True
         reasons.append(starter["result"]["reason"])
         verdict = f"added {spa_dir}/ (roles: {starter['result']['variant']})"
-    log_starter()
+    _log_starter(issue_id, verdict, plan["basis"])
 
     files = _commit_bootstrap(repo, "Nesti bootstrap\n\n" + "\n".join(reasons))
     logger.debug("← node_bootstrap (created=%s)", detail["created"])
     return {"is_laravel": True, "bootstrapped": detail["created"], "layout": layout,
             "bootstrap_files": files if gates else [],
             "frontend_note": _FRONTEND_NOTES[unavailable].format(spa_dir=spa_dir)
-            if unavailable and asks_ui else ""}
+            if unavailable and plan["asks_ui"] else ""}
 
 
 def node_load_skills(state: IssueState) -> dict:

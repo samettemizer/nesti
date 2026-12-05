@@ -3983,8 +3983,8 @@ _FOLDER_NOTE = ("The frontend folder .frontend/ is not a Vue SPA, so Nesti left 
 
 
 def _mode_run(n, description, setup, code, **kw):
-    """_starter_run with the run's STARTER/FRONTEND lines captured; returns (final, clone, lines)."""
-    handler, node_logger = _ScopeLines(("STARTER:", "FRONTEND:")), logging.getLogger("graph.nodes")
+    """_starter_run with the run's STARTER/FRONTEND/SCAFFOLD lines captured; returns (final, clone, lines)."""
+    handler, node_logger = _ScopeLines(("STARTER:", "FRONTEND:", "SCAFFOLD:")), logging.getLogger("graph.nodes")
     previous_level = node_logger.level
     node_logger.addHandler(handler)
     node_logger.setLevel(logging.DEBUG if previous_level == logging.DEBUG else logging.INFO)
@@ -4078,6 +4078,29 @@ with patch.dict(os.environ, {"NESTI_APP_MODE": "website"}):
     except ValueError as exc:
         _mode_error = str(exc)
 check("NESTI_APP_MODE" in _mode_error and "'website'" in _mode_error, "an invalid NESTI_APP_MODE is an error, not spa")
+
+# Empty repository: an api-mode frontend-only issue gets only the frontend-only note, never the scaffold question.
+_EMPTY = lambda root: None  # noqa: E731
+_API_ONLY_FRONTEND = ("This issue asks only for frontend work, but the frontend is disabled for this Nesti "
+                      "installation (NESTI_APP_MODE=api).")
+for _n, _answer in ((3530, ""), (3531, "default")):
+    f, _clone, _lines = _mode_run(_n, "Scope: frontend\n\nShow an About page.", _EMPTY, _HEALTH,
+                                  app_mode="api", scaffold_answer=_answer)
+    check(calls["pauses"] == [(_n, _API_ONLY_FRONTEND)] and not calls["scaffold_asks"]
+          and f["failure_reason"].startswith("Paused") and not calls["bootstrap"] and not calls["starter"]
+          and not calls["plan_messages"] and not calls["code_messages"] and not calls["pushes"]
+          and not any(os.path.exists(w) for w in calls["workspaces"])
+          and _lines == [f"STARTER: skipped · GitLab issue #{_n} · api mode; issue asks for a user interface "
+                         '(stated in the issue: "Scope: frontend")',
+                         f"FRONTEND: paused · GitLab issue #{_n} · frontend-only issue; api mode"],
+          f"api mode, empty repository, frontend-only issue (scaffold answer {_answer!r}): one note + pause, "
+          f"no scaffold question, bootstrap or LLM call ({_lines})")
+for _n, _mode, _issue in ((3532, "api", "Scope: backend\n\nAdd GET /api/health."),
+                          (3533, "spa", "Scope: frontend\n\nShow an About page.")):
+    f, _clone, _lines = _mode_run(_n, _issue, _EMPTY, _HEALTH, app_mode=_mode, scaffold_answer="")
+    check(calls["scaffold_asks"] == [_n] and not calls["pauses"] and not calls["bootstrap"]
+          and _lines == [f"SCAFFOLD: asked · GitLab issue #{_n} · empty repository, no answer yet"],
+          f"{_mode} mode, empty repository, {_issue.split(chr(10))[0]} issue: the scaffold question as before ({_lines})")
 
 # Rule 31: a Laravel app that serves its own frontend is refused, never processed.
 with tempfile.TemporaryDirectory(prefix="nesti-website-") as _web:
