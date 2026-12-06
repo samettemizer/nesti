@@ -9,6 +9,7 @@ Run:  .venv/bin/python tests/test_update.py
 """
 
 import ast
+import base64
 import contextlib
 import io
 import json
@@ -17,6 +18,7 @@ import pty
 import select
 import shutil
 import subprocess
+import ssl
 import sys
 import tempfile
 import time
@@ -503,14 +505,16 @@ env["PATH"] = "%s:%s" % (fakebin, env["PATH"])
 nesti = str(launch_root / "scripts" / "nesti")
 
 
-def launcher(*args, **extra):
-    return subprocess.run(["sh", nesti, *args], env=dict(env, **extra), stdin=subprocess.DEVNULL, capture_output=True, text=True)
+def launcher(*args, script=None, **extra):
+    return subprocess.run(["sh", script or nesti, *args], env=dict(env, **extra), stdin=subprocess.DEVNULL,
+                          capture_output=True, text=True)
 
 
-def terminal(args, **extra):
+def terminal(args, script=None, **extra):
     master, slave = pty.openpty()
     try:
-        with subprocess.Popen(["sh", nesti, *args], stdin=slave, stdout=slave, stderr=slave, env=dict(env, **extra)) as proc:
+        with subprocess.Popen(["sh", script or nesti, *args], stdin=slave, stdout=slave, stderr=slave,
+                              env=dict(env, **extra)) as proc:
             os.close(slave)
             slave = None
             chunks = []
@@ -576,6 +580,131 @@ check("compose up -d --no-build --no-recreate" in docker_log.read_text() and res
 docker_log.write_text("")
 launcher("update", "--check", DOCKER_LOG=str(docker_log), DOCKER_STATES="", DOCKER_MISSING="1")
 check(docker_log.read_text() == "", "update never touches the containers itself")
+
+# ---------------------------------------------------------------------------
+print("\n[11] Git Bash (simulated MINGW): native paths for host Python, Docker arguments unconverted")
+posix_base = BASE.resolve() / "posix"
+native_base = BASE.resolve() / "native"  # what cygpath returns: another existing spelling of the same tree
+win_root = posix_base / "Mehmet Yılmaz" / "nesti"
+(win_root / "scripts").mkdir(parents=True)
+native_base.symlink_to(posix_base)
+shutil.copyfile(REPO / "scripts" / "nesti", win_root / "scripts" / "nesti")
+for script_name in ("nesti_update.py", "nesti_plugins.py", "nesti_menu.py"):
+    (win_root / "scripts" / script_name).write_text("")
+(win_root / ".venv" / "bin").mkdir(parents=True)
+(win_root / ".venv" / "bin" / "python").write_text(
+    '#!/bin/sh\n[ "$1" = -c ] && exit 0\n[ -f "$1" ] && state=exists || state=MISSING\n'
+    'script=$1\nshift\necho "PY $script $state utf8=${PYTHONUTF8-} args=$*" >&2\n')
+(win_root / ".venv" / "bin" / "python").chmod(0o755)
+winbin = BASE / "winbin"
+winbin.mkdir()
+for tool, body in (("uname", 'echo MINGW64_NT-10.0-22631\n'),
+                   ("cygpath", 'case "$1 $2" in "-m --"|"-w --") ;; *) exit 2 ;; esac\n'
+                               'case "$3" in "$FAKE_POSIX"/*) printf "%s\\n" "$FAKE_NATIVE${3#"$FAKE_POSIX"}" ;;'
+                               ' *) printf "%s\\n" "$3" ;; esac\n'),
+                   ("docker", 'echo "docker $* guard=${MSYS_NO_PATHCONV-}/${MSYS2_ARG_CONV_EXCL-}"\n')):
+    (winbin / tool).write_text("#!/bin/sh\n" + body)
+    (winbin / tool).chmod(0o755)
+win = {"PATH": "%s:%s" % (winbin, env["PATH"]), "FAKE_POSIX": str(posix_base), "FAKE_NATIVE": str(native_base)}
+win_nesti = str(win_root / "scripts" / "nesti")
+native_scripts = "%s/Mehmet Yılmaz/nesti/scripts" % native_base
+code, out = terminal(["/provider"], win_nesti, **win)
+check("PY %s/nesti_update.py exists utf8=1 args=notice /provider" % native_scripts in out
+      and "docker exec -it nesti-orchestrator nesti /provider guard=1/*" in out,
+      "notice gets the native nesti_update.py path and UTF-8 mode; /provider reaches docker as typed, guard exported")
+result = launcher("update", "--check", script=win_nesti, **win)
+check("PY %s/nesti_update.py exists utf8=1 args=update --check" % native_scripts in result.stderr,
+      "update runs the native nesti_update.py path")
+result = launcher("/plugin", "install", str(posix_base / "Mehmet Yılmaz"), "/no/such/dir", "--trust", script=win_nesti, **win)
+check("PY %s/nesti_plugins.py exists utf8=1 args=install %s/Mehmet Yılmaz /no/such/dir --trust"
+      % (native_scripts, native_base) in result.stderr,
+      "/plugin: native nesti_plugins.py; an existing /... argument becomes native, others stay as typed")
+code, out = terminal([], win_nesti, NESTI_UPDATE_NOTICE_SHOWN="1", **win)
+check("PY %s/nesti_menu.py exists utf8=1 args=" % native_scripts in out, "the menu runs the native nesti_menu.py path")
+
+# ---------------------------------------------------------------------------
+print("\n[12] macOS (simulated Darwin): CA certificates, openers, install.sh with BSD tools and the CLT git stub")
+with mock.patch("urllib.request.urlopen", return_value=io.BytesIO(json.dumps(release).encode())) as opened:
+    nu.fetch_latest(1)
+check(opened.call_args[1]["context"] is None, "other platforms: urllib's default TLS context, unchanged")
+# python.org's macOS Python finds no CA certificates: point OpenSSL's defaults at nothing.
+with mock.patch.object(nu.sys, "platform", "darwin"), \
+        mock.patch.object(nu, "MACOS_CA_FILE", ssl.get_default_verify_paths().openssl_cafile), \
+        mock.patch.dict(os.environ, {"SSL_CERT_FILE": str(BASE / "none.pem"), "SSL_CERT_DIR": str(BASE / "none")}), \
+        mock.patch("urllib.request.urlopen", return_value=io.BytesIO(json.dumps(release).encode())) as opened:
+    nu.fetch_latest(1)
+context = opened.call_args[1]["context"]
+check(context is not None and context.cert_store_stats()["x509_ca"] > 0,
+      "macOS: fetch_latest verifies GitHub against the system root certificates")
+
+mac_root = BASE.resolve() / "Macintosh HD" / "nesti"
+(mac_root / "scripts").mkdir(parents=True)
+shutil.copyfile(REPO / "scripts" / "nesti", mac_root / "scripts" / "nesti")
+shutil.copyfile(REPO / "install.sh", mac_root / "install.sh")
+macbin = BASE / "macbin"
+macbin.mkdir()
+real_base64 = shutil.which("base64")
+for tool, body in (("uname", 'echo Darwin\n'),
+                   ("open", 'echo "OPEN $#:$1"\n'),
+                   ("docker", 'echo "docker $*"\n'),
+                   ("base64", 'case "$1" in -w*) echo "base64: invalid option -- w" >&2; exit 64 ;; esac\n'
+                              'exec "%s" "$@"\n' % real_base64),
+                   ("git", '[ -z "${GIT_STUB-}" ] || exit 1\n'
+                           'case "$1" in --version) echo "git version 2.39.5 (Apple Git-154)" ;;\n'
+                           '  clone) printf "%s" "$GIT_CONFIG_VALUE_0" > "$HEADER_LOG" ;; esac\n')):
+    (macbin / tool).write_text("#!/bin/sh\n" + body)
+    (macbin / tool).chmod(0o755)
+mac = {"PATH": "%s:%s" % (macbin, env["PATH"])}
+mac_nesti = str(mac_root / "scripts" / "nesti")
+result = launcher("/arch", script=mac_nesti, **mac)
+check(result.stdout.splitlines()[-1] == "OPEN 1:%s/state/architecture.html" % mac_root,
+      "/arch opens the page by its path (a space in the checkout path stays intact)")
+result = launcher("/stats", script=mac_nesti, **mac)
+check(result.stdout.splitlines()[-1] == "OPEN 1:http://127.0.0.1:8790/", "/stats opens the live page URL")
+result = launcher("/arch", "--json", script=mac_nesti, **mac)
+check("OPEN" not in result.stdout, "/arch --json opens nothing")
+
+result = subprocess.run(["bash", str(mac_root / "install.sh"), "--yes"], env=dict(env, GIT_STUB="1", **mac),
+                        stdin=subprocess.DEVNULL, capture_output=True, text=True)
+check(result.returncode == 1 and "xcode-select --install" in result.stderr and not (mac_root / ".env").exists(),
+      "install.sh: the Command Line Tools git stub stops the prerequisites with the xcode-select hint")
+
+installer = (REPO / "install.sh").read_text()
+clone_function = installer[installer.index("clone_https() {"):installer.index('if [ -e "$PROJECT_CHECKOUT" ]')]
+credential = "oauth2:" + "glpat-" + "x" * 80  # longer than one 76-column base64 line
+header_log = BASE / "header.txt"
+script = ('set -Eeuo pipefail\ndie() { echo "$*" >&2; exit 1; }\nPROJECT_CHECKOUT=%s\n%s\n'
+          'clone_https https://gitlab.test "$CREDENTIAL" https://gitlab.test/g/p.git\n'
+          % (BASE / "checkout", clone_function))
+result = subprocess.run(["bash", "-c", script], env=dict(env, CREDENTIAL=credential, HEADER_LOG=str(header_log), **mac),
+                        capture_output=True, text=True)
+check(result.returncode == 0 and header_log.read_text()
+      == "Authorization: Basic " + base64.b64encode(credential.encode()).decode(),
+      "install.sh: BSD base64 (no -w) still yields the one-line Basic header for the HTTPS clone")
+
+path_block = installer[installer.index('if [ "$WINDOWS" -eq 1 ]; then\n    # Put the launcher'):installer.index("# --- 10.")]
+yes_no_function = installer[installer.index("yes_no() {"):installer.index("valid_url()")]
+path_script = ('set -Eeuo pipefail\nINTERACTIVE=0 WINDOWS=0\nLAUNCHER="$HOME/.local/bin/nesti"\n'
+               'mkdir -p "$HOME/.local/bin" && touch "$LAUNCHER"\n%s\n%s' % (yes_no_function, path_block))
+path_line = 'export PATH="$HOME/.local/bin:$PATH"'
+
+
+def path_step(home, system, shell):
+    return subprocess.run(["bash", "-c", path_script], capture_output=True, text=True,
+                          env=dict(env, HOME=str(home), SYSTEM=system, SHELL=shell))
+
+
+zsh_home, bash_home, linux_home = BASE / "zsh-home", BASE / "bash-home", BASE / "linux-home"
+runs = [path_step(zsh_home, "Darwin", "/bin/zsh") for _ in range(2)]
+check(all(r.returncode == 0 and "open a new terminal" in r.stdout for r in runs)
+      and (zsh_home / ".zprofile").read_text().splitlines().count(path_line) == 1,
+      "zsh on macOS: ~/.local/bin is added to ~/.zprofile once, however often install.sh runs")
+result = path_step(bash_home, "Darwin", "/bin/bash")
+check(result.returncode == 0 and path_line in result.stderr and not (bash_home / ".zprofile").exists(),
+      "another macOS shell: the exact PATH line is printed, no profile is edited")
+result = path_step(linux_home, "Linux", "/bin/zsh")
+check(result.returncode == 0 and "add it to use 'nesti'" in result.stderr and not (linux_home / ".zprofile").exists(),
+      "Linux keeps the plain warning")
 
 print("\n%s" % ("All checks passed." if not _failures else "%d check(s) FAILED." % _failures))
 _TMP.cleanup()

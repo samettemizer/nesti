@@ -1,0 +1,2 @@
+# LF in every checkout (Git for Windows core.autocrlf=true included): shell scripts and the files copied into the Linux images break with CRLF.
+* text=auto eol=lf

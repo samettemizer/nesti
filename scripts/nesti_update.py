@@ -38,6 +38,8 @@ READY_ATTEMPTS = 60
 READY_INTERVAL = 2
 EXIT_OK, EXIT_ERROR, EXIT_USAGE, EXIT_AVAILABLE = 0, 1, 2, 3
 ORCHESTRATOR = "nesti-orchestrator"
+# Apple's system root certificates: python.org's macOS Python has none until "Install Certificates.command" runs.
+MACOS_CA_FILE = "/etc/ssl/cert.pem"
 VERSION_RE = re.compile(r"v(\d+)\.(\d+)\.(\d+)")
 UNKNOWN_VERSION = ("cannot determine the installed version: no vX.Y.Z release tag is an ancestor of HEAD "
                    "(run 'git fetch --tags' in %s, or reinstall Nesti with 'git clone')")
@@ -105,6 +107,16 @@ def parse_release(data) -> Optional[str]:
     return tag if parse_version(tag) else None
 
 
+def _tls_context():
+    """urllib's default (None), except on macOS where Apple's root certificates are added to the defaults."""
+    if sys.platform != "darwin" or not os.path.isfile(MACOS_CA_FILE):
+        return None
+    import ssl
+    context = ssl.create_default_context()
+    context.load_verify_locations(MACOS_CA_FILE)
+    return context
+
+
 def fetch_latest(timeout: float) -> Optional[str]:
     """Tag of the latest GitHub Release; None when none is published. Raises UpdateError."""
     import urllib.error
@@ -112,7 +124,7 @@ def fetch_latest(timeout: float) -> Optional[str]:
     request = urllib.request.Request(API_URL, headers={
         "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "nesti-update"})
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with urllib.request.urlopen(request, timeout=timeout, context=_tls_context()) as response:
             data = json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
