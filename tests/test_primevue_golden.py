@@ -202,6 +202,9 @@ class PrimeVueGoldenTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls._tmp = tempfile.mkdtemp(prefix="nesti-golden-")
+        # Recorded authentication profiles go below the temporary directory, never the checkout's state/.
+        cls._state = patch.object(project_layout, "STATE_DIR", Path(cls._tmp, "state"))
+        cls._state.start()
         cls.ws: dict[str, Path] = {}
         for name, files in WORKSPACES.items():
             root = Path(cls._tmp, name)
@@ -214,6 +217,7 @@ class PrimeVueGoldenTests(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls) -> None:
+        cls._state.stop()
         shutil.rmtree(cls._tmp, ignore_errors=True)
 
     def check(self, name: str, text: str) -> None:

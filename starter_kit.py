@@ -1,6 +1,7 @@
 """
 Starter kit for a Laravel API without a SPA: role-schema detection, overlay
-selection and the PHP text edits that wire the starter files into an app.
+selection, the PHP text edits that wire the starter files into an app, and the
+SPA-only variant for a backend with its own authentication (``spa_only_files``).
 
 ``graph.tools.tool_starter_kit`` drives it; this module never imports ``graph``.
 Every edit is a plain text edit that keeps the file's formatting and is
@@ -12,6 +13,8 @@ import json
 import logging
 import re
 from pathlib import Path
+
+from frontend_preset import AUTH_CONFIG_TOKEN, FrontendPreset
 
 logger = logging.getLogger(__name__)
 
@@ -190,3 +193,18 @@ def append_routes(routes: Path, stub: Path) -> None:
         text = f"{opening}\n\n{_ROUTE_FACADE}\n{rest}"
     text = text.rstrip("\n") + "\n\n" + stub.read_text(encoding="utf-8").rstrip("\n") + "\n"
     routes.write_text(text, encoding="utf-8")
+
+
+def spa_only_files(preset: FrontendPreset, config: dict) -> tuple[dict[str, Path], dict[str, str]]:
+    """
+    The SPA-only starter of *preset*: its base files without the user administration
+    page, overlaid by its auth-profile folder, and the sign-in config rendered from *config*.
+
+    Returns (relative path → source file, relative path → generated text).
+    """
+    files = {rel: source for rel, source in overlay_files(preset.starter_dir, ["base"]).items()
+             if rel not in preset.admin_files}
+    files.update(overlay_files(preset.auth_profile_dir.parent, [preset.auth_profile_dir.name]))
+    template = files.pop(preset.auth_config_file).read_text(encoding="utf-8")
+    indent = 2 if preset.auth_config_file.endswith(".ts") else 4
+    return files, {preset.auth_config_file: template.replace(AUTH_CONFIG_TOKEN, json.dumps(config, indent=indent))}

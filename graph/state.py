@@ -74,6 +74,7 @@ class IssueState(TypedDict, total=False):
     layout: dict                       # {"backend": str|None, "frontend": str|None}; "." = clone root
     domain: dict | None  # domain-split backend: issue_domain.selection(); "selected" [] = not chosen; None = no domain architecture
     app_facts: str                     # Laravel Boost app info + schema summary at HEAD; prompts only, never a gate
+    auth_profile: dict                 # node_bootstrap: auth_profile.resolve() of the backend; starter kit + prompts only, never a gate
     branch_name: str                   # git branch
     workspace: str                     # tempdir path
 

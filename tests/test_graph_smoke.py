@@ -68,6 +68,8 @@ from pathlib import Path                         # noqa: E402
 PLUGIN_ROOT = Path(tempfile.mkdtemp(prefix="nesti-plugin-runtime-"))
 graph_tools._PLUGIN_RUNTIME = PLUGIN_ROOT / "runtime" / "active.json"
 graph_tools._PLUGIN_PACKAGES = PLUGIN_ROOT / "packages"
+# Recorded authentication profiles go to a private state folder, never the checkout's state/.
+project_layout.STATE_DIR = Path(tempfile.mkdtemp(prefix="nesti-smoke-state-"))
 
 API_ONLY = {"backend": ".", "frontend": None}
 ROOT_SPA = {"backend": ".", "frontend": ".frontend"}
@@ -224,7 +226,7 @@ def patch_tools(docker_outcomes, code_responses, plan_exc=None, code_exc_first=F
         }}
     nodes.tool_laravel_bootstrap = fake_bootstrap
 
-    def fake_starter(repo_path, backend_dir, spa_dir):
+    def fake_starter(repo_path, backend_dir, spa_dir, auth_profile=None):
         calls["starter"].append((repo_path, backend_dir, spa_dir))
         spa = os.path.join(repo_path, spa_dir)
         os.makedirs(os.path.join(spa, "src"), exist_ok=True)
@@ -233,7 +235,7 @@ def patch_tools(docker_outcomes, code_responses, plan_exc=None, code_exc_first=F
         with open(os.path.join(spa, "src", "App.vue"), "w") as handle:
             handle.write("<template><RouterView/></template>\n")
         return {"success": True, "result": {
-            "variant": "spatie", "files": [f"{spa_dir}/package.json", f"{spa_dir}/src/App.vue"],
+            "variant": "spatie", "backend": True, "files": [f"{spa_dir}/package.json", f"{spa_dir}/src/App.vue"],
             "reason": "starter kit (spatie roles)"}}
     nodes.tool_starter_kit = fake_starter
 
@@ -763,24 +765,35 @@ f = run(118, docker_outcomes=[True], code_responses=[LARAVEL_CODE],
 check(f["bootstrapped"] is True, "greenfield scaffold → bootstrapped True")
 check(f["is_laravel"] is True, "is_laravel set after a scaffold")
 
-# ═════ Scenario 18: bootstrap refusal is fatal, not a silent retry ═════
-print("\n── Scenario 18: bootstrap refusal → crash net, workspace removed ──")
+# ═════ Scenario 18: bootstrap refusal pauses the issue, never a retry every poll ═════
+print("\n── Scenario 18: bootstrap / starter kit failure → note + pause → cleanup ──")
 reset_calls(119)
 patch_tools(docker_outcomes=[True], code_responses=[LARAVEL_CODE])
-nodes.tool_laravel_bootstrap = lambda repo_path, spa_path="": {
+nodes.tool_laravel_bootstrap = lambda repo_path, spa_path="", domain_focused=False: {
     "success": False,
     "error": "repository has composer.json but no artisan: not a Laravel app "
              "and not greenfield"}
-_bootstrap_raised = ""
-try:
-    compiled.invoke(initial(119), config={"recursion_limit": 60})
-except RuntimeError as exc:
-    _bootstrap_raised = str(exc)
-check("not a Laravel app" in _bootstrap_raised,
-      "a foreign PHP repository raises instead of being scaffolded over")
-check(calls["docker"] == 0, "no coding or testing attempted after the refusal")
-check(not os.path.exists(calls["workspaces"][0]),
-      "node_bootstrap removed its workspace before raising (no tempdir leak)")
+f = compiled.invoke(initial(119), config={"recursion_limit": 60})
+check(f["failure_reason"] == "Paused: Laravel bootstrap failed"
+      and len(calls["pauses"]) == 1 and calls["pauses"][0][0] == 119
+      and "Nesti could not prepare the project (Laravel bootstrap)" in calls["pauses"][0][1]
+      and "not a Laravel app" in calls["pauses"][0][1],
+      "a foreign PHP repository gets one pause note naming the refusal")
+check(not [s for _, s, _ in calls["issues"] if s == "new"],
+      "the refused issue is not handed back to the pending pool")
+check(calls["docker"] == 0 and not f["mr_url"], "no coding or testing attempted after the refusal")
+check(not os.path.exists(calls["workspaces"][0]), "cleanup removed the workspace after the pause")
+
+reset_calls(120)
+patch_tools(docker_outcomes=[True], code_responses=[LARAVEL_CODE], laravel_repo=True, app_mode="spa")
+nodes.tool_starter_kit = lambda repo_path, backend_dir, spa_dir, auth_profile=None: {
+    "success": False, "error": "starter kit files already exist: app/Http/Controllers/Api/AuthController.php"}
+f = compiled.invoke(initial(120), config={"recursion_limit": 60})
+check(f["failure_reason"] == "Paused: starter kit failed"
+      and [n for n, _ in calls["pauses"]] == [120] and "AuthController.php" in calls["pauses"][0][1]
+      and not [s for _, s, _ in calls["issues"] if s == "new"] and calls["docker"] == 0
+      and not os.path.exists(calls["workspaces"][0]),
+      "a failing starter kit pauses the issue with a note and ends through cleanup")
 
 # ═════ Scenario 24: issue scope — classification, declaration, documentation ═════
 print("\n── Scenario 24: issue_scope ──")

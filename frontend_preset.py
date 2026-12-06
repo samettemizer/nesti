@@ -17,6 +17,8 @@ logger = logging.getLogger(__name__)
 _TEMPLATES = Path(__file__).resolve().parent / "templates" / "frontend"
 
 DEFAULT = "primevue"
+# The placeholder of ``auth_config_file`` that the starter kit replaces with the sign-in config JSON.
+AUTH_CONFIG_TOKEN = "__NESTI_AUTH_PROFILE__"
 
 
 @dataclass(frozen=True)
@@ -42,6 +44,9 @@ class FrontendPreset:
     summary_optional: tuple[tuple[str, str], ...]  # (package, label)
     starter_dir: Path
     roles_marker: str
+    admin_files: tuple[str, ...]   # starter base files of the user administration page
+    auth_profile_dir: Path         # SPA-only starter overlay wired to the backend's auth profile
+    auth_config_file: str          # its generated sign-in config (``AUTH_CONFIG_TOKEN`` replaced)
     topup_dir: Path
     topup_files: tuple[str, ...]
     superseded_vitest_configs: frozenset[str]  # sha256 of earlier vitest.config.js versions
@@ -76,6 +81,9 @@ PRESETS: dict[str, FrontendPreset] = {
         summary_optional=(("vue-router", "vue-router"), ("pinia", "Pinia")),
         starter_dir=_TEMPLATES / "primevue" / "starter",
         roles_marker="src/views/pages/Roles.vue",
+        admin_files=("src/views/pages/Users.vue", "src/views/pages/__tests__/Users.spec.js", "e2e/users.spec.js"),
+        auth_profile_dir=_TEMPLATES / "primevue" / "auth-profile",
+        auth_config_file="src/service/authProfile.js",
         topup_dir=_TEMPLATES / "primevue" / "topup",
         topup_files=("vitest.config.js", "vitest.setup.js", "playwright.config.js"),
         superseded_vitest_configs=frozenset({"f4c1fb28348a6682d655e8ed89421e76fd55c50624ae735b49625fc9e1e29f54"}),
@@ -128,6 +136,9 @@ PRESETS: dict[str, FrontendPreset] = {
         summary_optional=(("react-router", "react-router"),),
         starter_dir=_TEMPLATES / "react-mantine" / "starter",
         roles_marker="src/pages/Roles.tsx",
+        admin_files=("src/pages/Users.tsx", "src/pages/__tests__/Users.spec.tsx", "e2e/users.spec.ts"),
+        auth_profile_dir=_TEMPLATES / "react-mantine" / "auth-profile",
+        auth_config_file="src/service/authProfile.ts",
         topup_dir=_TEMPLATES / "react-mantine" / "topup",
         topup_files=(
             "vitest.config.js", "vitest.setup.mjs", "playwright.config.js",

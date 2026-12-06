@@ -82,6 +82,8 @@ DDL or destructive resets.
 ### Bootstrap
 
 - Existing Laravel app (`artisan`): Nesti only adds missing test files and configs.
+- Backend with its own sign-in (custom User model, table or login route): the starter
+  adds only the SPA, wired to that sign-in; Nesti records it in `state/auth_profile.json`.
 - `composer.json` without `artisan`: refused.
 - Empty repository: Nesti asks on the issue and pauses it. Reply with one
   option, by name or number, to get an API-only skeleton in `webservice/`

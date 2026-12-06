@@ -66,7 +66,7 @@ def route_after_domain(state: IssueState) -> str:
 
 
 def route_after_bootstrap(state: IssueState) -> str:
-    """After node_bootstrap: "load_skills", or "cleanup" when a frontend-only issue was paused."""
+    """After node_bootstrap: "load_skills", or "cleanup" when the issue was paused (frontend-only, failed bootstrap)."""
     return "cleanup" if state.get("failure_reason") else "load_skills"
 
 

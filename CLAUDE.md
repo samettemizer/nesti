@@ -32,6 +32,10 @@ issue_scope.py               backend/frontend/fullstack task scope + documentati
 issue_domain.py              domain-split backend: owning domains from stated names/routes, LLM classify via the
                              passed client; the issue question protocol (domain + greenfield scaffold
                              questions, one `Question` spec per marker): ask/answer + reconcile; never imports graph.*
+auth_profile.py              backend authentication profile: deterministic scan (auth model + schema, token driver,
+                             apiPrefix, sign-in/current-user/logout/refresh routes, login FormRequest fields), ≤2
+                             planner calls via the passed client for the SPA sign-in contract; non-standard profiles
+                             → state/auth_profile.json; spa_config / prompt_block / summary
 conversation_store.py        Redis per-issue history (ai-dev:issue:{id}:messages)
 docker_runner.py             PHP sandbox (+ postgres:15 sidecar when phpunit.xml declares pgsql),
                              OpenAPI export, bootstrap, Boost application facts, FILE-block writer
@@ -81,7 +85,7 @@ scripts/                     oauth.py (`nesti` CLI), nesti (host launcher), fetc
                              nesti_update.py: host `nesti update [--check]` (Python 3.6+ stdlib) → ff-only to the latest
                              GitHub Release tag, then rebuild/restart/.venv; launcher notice cached in state/update-check.json
 skills/, templates/          vendored doc corpus (primevue/mantine/laravel/practices),
-                             bootstrap templates (laravel/, frontend/<preset>/{starter,topup}/),
+                             bootstrap templates (laravel/, frontend/<preset>/{starter,topup,auth-profile}/),
                              frontend/<preset>/boost/ SPA discovery skill
 tests/test_graph_smoke.py    offline regression net (.venv/bin/python tests/test_graph_smoke.py)
 test_live_laravel.py         opt-in real-container proof (Docker + network)
@@ -333,6 +337,22 @@ test_live_laravel.py         opt-in real-container proof (Docker + network)
 40. **`@mantine/*` is pinned exactly, never with a caret**, and its version
     changes together in the React starter `package.json`, the
     `frontend_preset.py` defaults and `skills/registry.json` `mantine.version`.
+41. **A backend's own authentication is recorded and followed, never overwritten.**
+    `node_bootstrap` resolves `auth_profile` once per run after the Laravel
+    bootstrap and logs exactly one `AUTH: <deterministic|llm|cached|unresolved>`
+    line. Only a *standard* backend (User at `app/Models/User.php` or
+    `app/Domains/User/Models/User.php` with Laravel's default schema, Sanctum or
+    session tokens, no sign-in route other than the starter's own) gets the
+    starter kit's backend overlay; any other backend gets no backend file, only
+    the preset's SPA without the user administration page, wired through
+    `auth-profile/` to the resolved sign-in contract (Nesti's defaults plus
+    `frontend_note` when unresolved; STARTER verdict `added <dir>/ (SPA only)`).
+    The sign-in contract costs at most two planner calls, only when the starter
+    SPA is added, and a resolved record is reused while its fingerprint matches.
+    The profile shapes the starter kit and the prompts only (a "Backend
+    Authentication" section for a non-standard backend), never a gate. A failed
+    bootstrap or starter kit pauses the issue with one note (one `BOOTSTRAP:`
+    line) and goes to cleanup; it never returns to the pending pool.
 
 ---
 
@@ -345,7 +365,9 @@ test_live_laravel.py         opt-in real-container proof (Docker + network)
 | `graph/nodes.py` | `llm_client.py` | `generate_plan/code(system, user, messages=None)` → `str` |
 | `graph/nodes.py` | `issue_scope.py` | `classify_issue()` / `declared_scope()` never raise; scope ∈ `backend`\|`frontend`\|`fullstack` |
 | `graph/nodes.py` | `issue_domain.py` | `domain_catalog()` → `dict`, `None` without a domain architecture; `detect()` → `DomainDecision(domains: tuple, ask, basis)`; `file_targets()` → `list[str]` of explicit file targets outside every domain, `[]` when a domain, route or domain-owned/ambiguous PHP path is named; `classify(..., llm)` → `(list[str], str)`, never raises; `selection(catalog, names)` → `{root, layers, names, selected, route_files, foreign_route_files}` |
-| `graph/nodes.py` | `prompt_builder.py` | `build_plan_prompt(..., scope, scope_evidence, plugin_skills)` / `build_code_prompt(..., scope, plugin_skills)` → `(system, user)` |
+| `graph/nodes.py` | `prompt_builder.py` | `build_plan_prompt(..., scope, scope_evidence, auth_profile, plugin_skills)` / `build_code_prompt(..., scope, auth_profile, plugin_skills)` → `(system, user)`; `auth_profile` is `auth_profile.prompt_block()` text, `""` for a standard backend |
+| `graph/nodes.py` | `auth_profile.py` | `resolve(backend, backend_dir, llm=None)` → profile dict `{standard, status: deterministic\|llm\|cached\|unresolved, reason, model, driver, api_prefix, routes, login_fields, spa, sources, fingerprint}`, never raises, ≤2 `llm.generate_plan` calls (only with `llm`, non-standard, a sign-in route and no matching resolved record); every non-standard profile written to `state/auth_profile.json`; `prompt_block(profile)` / `summary(profile)` → `str` |
+| `graph/nodes.py` | `graph/tools.py` | `tool_starter_kit(repo_path, backend_dir, spa_dir, auth_profile=None)` → `{"success", "result": {variant, backend: bool, files, reason}}`; `backend` False = SPA-only starter (non-standard profile), no backend file touched |
 | `graph/nodes.py` | `conversation_store.py` | `append()` → updated `list[dict]` |
 | `graph/nodes.py` | `docker_runner.py` | `write_files()` → `(bool, list[str])` |
 | `graph/nodes.py` | `docker_runner.py` | `run_tests()` → `(bool, str)` |

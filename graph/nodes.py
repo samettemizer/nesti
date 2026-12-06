@@ -18,6 +18,9 @@ Error strategy per node
                     straight to cleanup (nothing cloned, no LLM call); raises
                     on unrecoverable git errors (after removing its own
                     tempdir); TaskEngine's try/except reopens the issue.
+• node_bootstrap  – a failed bootstrap or starter kit posts one note, pauses
+                    the issue and returns ``failure_reason`` → cleanup; it is
+                    never handed back to the pending pool to fail every poll.
 • node_plan       – an unusable enabled plugin skill, or RuntimeError ("all
                     planners failed"), leaves ``plan`` empty with ``error``
                     set; route_after_plan then routes to failure.
@@ -82,6 +85,7 @@ from graph.tools import (
     tool_issue_scaffold_answer, tool_issue_ask_scaffold, tool_issue_pause_with_note,
     _STACK_SCAN_PRUNE, _composer_requires,
 )
+import auth_profile as auth_profiles
 import forge
 import frontend_preset
 from forge import failed_run_marker
@@ -168,6 +172,16 @@ _FRONTEND_ONLY_NOTES = {
     "folder": "This issue asks only for frontend work, but the frontend folder {spa_dir}/ is not a "
               "{spa_label}, so Nesti does not change it.",
 }
+# The starter SPA was added beside a backend with its own authentication that could not be resolved.
+_UNRESOLVED_AUTH_NOTE = (
+    "The starter SPA in {spa_dir}/ uses Nesti's default sign-in wiring because this backend's own "
+    "authentication could not be resolved; connecting its login to that authentication is a separate issue."
+)
+# A bootstrap or starter-kit failure no rewrite of the code can fix: the issue waits for a human.
+_BOOTSTRAP_NOTE = (
+    "Nesti could not prepare the project ({what}):\n\n{error}\n\n"
+    "The issue is paused; remove the pause label once the project is fixed to retry."
+)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1216,10 +1230,14 @@ def node_bootstrap(state: IssueState) -> dict:
     layers — top-up wiring of an existing app never decides a layer.
 
     A non-Laravel PHP project, or a starter kit that cannot apply, is a
-    configuration error no model can fix by rewriting its code, so this node
-    mirrors node_setup's own failure handling — remove the workspace and raise
-    — and TaskEngine's crash net reopens the issue with that reason without
-    leaking a tempdir.
+    configuration error no model can fix by rewriting its code: the issue gets
+    one note and a pause (``_pause_bootstrap``, one ``BOOTSTRAP:`` line) and
+    ``failure_reason`` routes to cleanup, so it is never retried every poll.
+
+    Before the starter kit the backend's authentication profile is resolved
+    (``auth_profile.resolve``; planner calls only when the starter SPA is
+    added to a non-standard backend) and logged as the run's one ``AUTH:``
+    line; it shapes the starter kit and the prompts, never a gate.
     """
     logger.debug("→ node_bootstrap")
     plan = _frontend_plan(state)
@@ -1241,8 +1259,8 @@ def node_bootstrap(state: IssueState) -> dict:
             spa_path=_layer_path(state, "frontend") if layout["frontend"] else "",
         )
     if not result["success"]:
-        shutil.rmtree(state.get("workspace") or "", ignore_errors=True)
-        raise RuntimeError(f"Laravel bootstrap failed: {result['error']}")
+        logger.debug("← node_bootstrap (bootstrap failed)")
+        return _pause_bootstrap(state, "Laravel bootstrap", result["error"])
 
     detail = result["result"]
     if detail["created"]:
@@ -1256,24 +1274,52 @@ def node_bootstrap(state: IssueState) -> dict:
             detail["reason"],
         )
 
-    reasons, gates = [detail["reason"]], detail["created"]
+    backend = os.path.join(repo, layout["backend"])
+    profile = auth_profiles.resolve(Path(backend), layout["backend"], _llm if verdict == "add" else None)
+    logger.info(f"AUTH: %s · {forge.term('forge')} issue #%s · %s",
+                profile["status"], issue_id, auth_profiles.summary(profile))
+
+    reasons, gates, note = [detail["reason"]], detail["created"], ""
     if verdict == "add":
-        starter = tool_starter_kit(repo, layout["backend"], spa_dir)
+        starter = tool_starter_kit(repo, layout["backend"], spa_dir, profile)
         if not starter["success"]:
-            shutil.rmtree(state.get("workspace") or "", ignore_errors=True)
-            raise RuntimeError(f"Starter kit failed: {starter['error']}")
+            _log_starter(issue_id, "failed", plan["basis"])
+            logger.debug("← node_bootstrap (starter kit failed)")
+            return _pause_bootstrap(state, "starter kit", starter["error"])
         layout, gates = {**layout, "frontend": spa_dir}, True
         reasons.append(starter["result"]["reason"])
-        verdict = f"added {spa_dir}/ (roles: {starter['result']['variant']})"
+        if starter["result"]["backend"]:
+            verdict = f"added {spa_dir}/ (roles: {starter['result']['variant']})"
+        else:
+            verdict = f"added {spa_dir}/ (SPA only)"
+            if profile["status"] == "unresolved":
+                note = _UNRESOLVED_AUTH_NOTE.format(spa_dir=spa_dir)
     _log_starter(issue_id, verdict, plan["basis"])
 
     files = _commit_bootstrap(repo, "Nesti bootstrap\n\n" + "\n".join(reasons))
     logger.debug("← node_bootstrap (created=%s)", detail["created"])
+    if unavailable and plan["asks_ui"]:
+        note = _FRONTEND_NOTES[unavailable].format(spa_dir=spa_dir, spa_label=frontend_preset.current().spa_label)
     return {"is_laravel": True, "bootstrapped": detail["created"], "layout": layout,
-            "bootstrap_files": files if gates else [],
-            "frontend_note": _FRONTEND_NOTES[unavailable].format(
-                spa_dir=spa_dir, spa_label=frontend_preset.current().spa_label)
-            if unavailable and plan["asks_ui"] else ""}
+            "bootstrap_files": files if gates else [], "auth_profile": profile, "frontend_note": note}
+
+
+def _pause_bootstrap(state: IssueState, what: str, error: str) -> dict:
+    """
+    Note + pause the issue after *what* failed during bootstrap; logs one ``BOOTSTRAP:`` line.
+
+    The returned ``failure_reason`` routes to cleanup (which removes the
+    workspace); only a note or pause that cannot be applied still raises.
+    """
+    issue_id = state["issue_id"]
+    paused = tool_issue_pause_with_note(issue_id, _BOOTSTRAP_NOTE.format(
+        what=what, error=condense(error, _MAX_NOTE_CHARS)))
+    if not paused["success"]:
+        shutil.rmtree(state.get("workspace") or "", ignore_errors=True)
+        raise RuntimeError(f"{what} failed: {error}; the pause note failed: {paused['error']}")
+    logger.warning(f"BOOTSTRAP: paused · {forge.term('forge')} issue #%s · %s: %s",
+                   issue_id, what, (error.splitlines() or [""])[0])
+    return {"failure_reason": f"Paused: {what} failed"}
 
 
 def node_load_skills(state: IssueState) -> dict:
@@ -1435,6 +1481,7 @@ def node_plan(state: IssueState) -> dict:
         layout=_prompt_layout(state),
         domain=state.get("domain"),
         app_facts=app_facts,
+        auth_profile=auth_profiles.prompt_block(state.get("auth_profile")),
         plugin_skills=plugin_skills,
         scope_evidence=decision.evidence(),
         metrics=metrics,
@@ -1567,6 +1614,7 @@ def node_code(state: IssueState) -> dict:
         layout=_prompt_layout(state),
         domain=state.get("domain"),
         app_facts=state.get("app_facts", ""),
+        auth_profile=auth_profiles.prompt_block(state.get("auth_profile")),
         plugin_skills=state.get("plugin_skills") or [],
         metrics=metrics,
     )

@@ -148,6 +148,7 @@ class TaskEngine:
             "workspace":      "",
             "domain":         None,
             "app_facts":      "",
+            "auth_profile":   {},
             "messages":       [],
             "attempt":        0,
             "max_attempts":   max_attempts,

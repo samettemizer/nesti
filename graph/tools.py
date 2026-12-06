@@ -48,6 +48,7 @@ from urllib.parse import urlsplit
 
 import git
 
+import auth_profile as auth_profiles
 from docker_runner import _PG_IDENTIFIER, APP_FACTS_MARK, DockerRunner, _pgsql_settings
 from frontend_runner import FrontendRunner
 import forge
@@ -1160,12 +1161,18 @@ def tool_app_facts(backend_path: str) -> dict:
         return _err(exc)
 
 
-def tool_starter_kit(repo_path: str, backend_dir: str, spa_dir: str) -> dict:
+def tool_starter_kit(repo_path: str, backend_dir: str, spa_dir: str, auth_profile: dict | None = None) -> dict:
     """
     Add Nesti's starter kit to the Laravel API *backend_dir* of *repo_path*:
     a sign-in + administration API (Sanctum login/logout, users, and roles /
     permissions when the app has a role schema) with seeders and tests, plus
     the preset's starter SPA in the absent *spa_dir*.  Graph-internal.
+
+    *auth_profile* (``auth_profile.resolve``; scanned deterministically when
+    None) decides the shape: a standard backend gets the whole kit; any other
+    gets no backend file at all, only the SPA without the user administration
+    page, its sign-in wired to the profile's resolved contract (Nesti's
+    defaults when unresolved).
 
     Validates everything before writing anything: the SPA folder must be
     absent, no starter contract file may exist, User must be editable and, when
@@ -1174,7 +1181,8 @@ def tool_starter_kit(repo_path: str, backend_dir: str, spa_dir: str) -> dict:
     A domain-focused scaffold's User (app/Domains/User/Models/User.php) is used
     when present, and the backend files written then reference it.
 
-    result: {"variant": "spatie"|"custom"|"none", "files": [repo-relative paths], "reason": str}
+    result: {"variant": "spatie"|"custom"|"none", "backend": bool (backend files written),
+             "files": [repo-relative paths], "reason": str}
     """
     try:
         repo = Path(repo_path)
@@ -1182,12 +1190,30 @@ def tool_starter_kit(repo_path: str, backend_dir: str, spa_dir: str) -> dict:
         spa = repo / spa_dir
         if spa.exists():
             return _err(f"{spa_dir}/ already exists; the starter kit only fills an absent SPA folder")
+        profile = auth_profile if auth_profile is not None else auth_profiles.scan(app)
+        preset = frontend_preset.current()
+        if not profile["standard"]:
+            sources, generated = starter_kit.spa_only_files(preset, auth_profiles.spa_config(profile))
+            changed = []
+            for rel, source in sources.items():
+                (spa / rel).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source, spa / rel)
+                changed.append(f"{spa_dir}/{rel}")
+            for rel, text in generated.items():
+                (spa / rel).parent.mkdir(parents=True, exist_ok=True)
+                (spa / rel).write_text(text, encoding="utf-8")
+                changed.append(f"{spa_dir}/{rel}")
+            wiring = "the backend's sign-in" if profile.get("spa") else "Nesti's default sign-in"
+            return _ok({
+                "variant": "none", "backend": False, "files": changed,
+                "reason": f"{preset.starter_label} in {spa_dir}/ ({len(changed)} file(s)), SPA only, "
+                          f"wired to {wiring}: {auth_profiles.summary(profile)}",
+            })
 
         variant = starter_kit.role_schema(app)
         overlays = starter_kit.backend_overlays(variant)
         files = starter_kit.overlay_files(starter_kit.BACKEND_TEMPLATES, overlays)
         stub = starter_kit.routes_stub(starter_kit.BACKEND_TEMPLATES, overlays)
-        preset = frontend_preset.current()
         spa_files = starter_kit.overlay_files(
             preset.starter_dir, ["base"] if variant == "none" else ["base", "roles"])
         if stub is None:
@@ -1262,6 +1288,7 @@ def tool_starter_kit(repo_path: str, backend_dir: str, spa_dir: str) -> dict:
             changed.append(f"{spa_dir}/{rel}")
         return _ok({
             "variant": variant,
+            "backend": True,
             "files": changed,
             "reason": "; ".join([
                 f"starter kit ({variant} roles): {len(written)} backend file(s), "

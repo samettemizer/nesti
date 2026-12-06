@@ -1019,6 +1019,13 @@ def _facts_section(app_facts: str, scope: str) -> str:
     return f"\n## Application Facts (Laravel Boost, repository HEAD before this change)\n{app_facts.strip()}\n"
 
 
+def _auth_section(auth_profile: str) -> str:
+    """The backend's own authentication (auth_profile.prompt_block); empty for a standard backend."""
+    if not auth_profile:
+        return ""
+    return f"\n## Backend Authentication (repository HEAD before this change)\n{auth_profile.strip()}\n"
+
+
 # ── Public builder functions ───────────────────────────────────────────────────
 
 def build_plan_prompt(
@@ -1035,6 +1042,7 @@ def build_plan_prompt(
     layout: dict,
     domain: dict | None = None,
     app_facts: str = "",
+    auth_profile: str = "",
     plugin_skills: "list[dict] | None" = None,
 ) -> tuple[str, str]:
     """
@@ -1077,6 +1085,9 @@ def build_plan_prompt(
     app_facts:
         Laravel Boost facts (versions, packages, database schema summary) of the
         backend at the cloned HEAD; rendered only outside the frontend scope.
+    auth_profile:
+        auth_profile.prompt_block of the backend's authentication; empty for a
+        standard backend, rendered in every scope otherwise.
     plugin_skills:
         node_plan's snapshot of the enabled plugin skill bindings
         (graph.tools.tool_plugin_skills); the plan-phase ones enter the system
@@ -1122,6 +1133,7 @@ GitLab Issue #{issue_id}: {subject}
 """,
         "repo": repo_section,
         "facts": _facts_section(app_facts, scope),
+        "auth": _auth_section(auth_profile),
         "solutions": solutions_section,
         "catalog": catalog_section,
         "rag": retrieved_section,
@@ -1160,6 +1172,7 @@ def build_code_prompt(
     layout: dict,
     domain: dict | None = None,
     app_facts: str = "",
+    auth_profile: str = "",
     plugin_skills: "list[dict] | None" = None,
 ) -> tuple[str, str]:
     """
@@ -1198,6 +1211,8 @@ def build_code_prompt(
     app_facts:
         Laravel Boost facts (versions, packages, database schema summary) of the
         backend at the cloned HEAD; rendered only outside the frontend scope.
+    auth_profile:
+        The same authentication block as the plan prompt, on every attempt.
     plugin_skills:
         The plan-time snapshot of the enabled plugin skill bindings, the same on
         every attempt; the code-phase ones enter the system prompt verbatim
@@ -1243,6 +1258,7 @@ GitLab Issue #{issue_id}: {subject}
         "rag": retrieved_section,
         "skills": skills_section,
         "facts": _facts_section(app_facts, scope),
+        "auth": _auth_section(auth_profile),
         "cache_break": CACHE_BREAK,
         "repo": repo_section,
         "episodes": episodes_section,
