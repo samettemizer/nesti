@@ -36,13 +36,21 @@ flowchart LR
 
 ---
 
-<p>
-  <a href="https://www.youtube.com/watch?v=ua7AfRvcorw">
-    <img src="./assets/remotion-video-challenge.png" alt="Nesti Remotion video challenge — watch on YouTube" width="512" />
-  </a>
-</p>
+## What do you need?
 
-Use Nesti on its own, or pair it with the [nestiworks](https://github.com/samettemizer/nestiworks/tree/main/laravel) plugin to take on escalated tasks.
+If your team lead only wanted a task *coded* and never asked how it went, the
+[nestiworks](https://github.com/samettemizer/nestiworks/tree/main/laravel)
+plugin would be enough.
+
+But your inner voice says:
+
+> Nobody expects me to deliver in seconds. If smaller, slower models could do
+> the same job instead of large ones, even better. And if each issue kept its
+> own history on GitHub/GitLab, I'd have a place to look when someone asks
+> what happened.
+
+The best part: Nesti keeps that history only for your own work, without ever
+touching your team's real issue tracker (Jira, Redmine, Trello).
 
 ## Issue Intake (GitLab or GitHub Issues)
 
