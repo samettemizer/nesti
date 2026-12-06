@@ -4448,19 +4448,24 @@ if os.path.isfile(_registry_path):
     # without triggers is never selected, a "## " line inside a code fence
     # splits a Qdrant chunk mid-code, and a cited licence file must ship.
     _practice_faults = []
-    for _doc in registry["practices"]["documents"]:
-        _text = (skill_catalog.CATALOG_DIR / _doc["path"]).read_text(encoding="utf-8")
-        if not _doc["triggers"]:
-            _practice_faults.append(f"{_doc['slug']}: no triggers")
+    _mantine = registry.get("mantine", {})
+    _hand_docs = ([(d["slug"], d["path"], d["triggers"]) for d in registry["practices"]["documents"]]
+                  + [(d["slug"], d["path"], d["triggers"]) for d in _mantine.get("practices", [])]
+                  + [(c["slug"], c["path"], c["aliases"])
+                     for c in _mantine.get("components", []) if "url" in c])
+    for _slug, _path, _selectors in _hand_docs:
+        _text = (skill_catalog.CATALOG_DIR / _path).read_text(encoding="utf-8")
+        if not _selectors:
+            _practice_faults.append(f"{_slug}: no triggers")
         _fenced = False
         for _line in _text.splitlines():
             if _line.lstrip().startswith(("```", "~~~")):
                 _fenced = not _fenced
             elif _fenced and _line.startswith("## "):
-                _practice_faults.append(f"{_doc['slug']}: '## ' inside a code fence")
+                _practice_faults.append(f"{_slug}: '## ' inside a code fence")
         for _licence in re.findall(r"^license: .*\((practices/licenses/[^)]+)\)", _text, re.M):
             if not (skill_catalog.CATALOG_DIR / _licence).is_file():
-                _practice_faults.append(f"{_doc['slug']}: missing {_licence}")
+                _practice_faults.append(f"{_slug}: missing {_licence}")
     check(not _practice_faults,
           f"every practice doc is selectable, chunk-safe and ships its licence ({_practice_faults})")
     check({"multiselect", "galleria", "image", "colorpicker", "imagecompare", "scrollpanel",

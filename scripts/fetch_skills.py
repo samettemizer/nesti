@@ -1,24 +1,38 @@
-"""Fetch and vendor the PrimeVue + Laravel skill corpus into ``skills/``.
+"""Fetch and vendor the PrimeVue + Mantine + Laravel skill corpus into ``skills/``.
 
 Produces (paths relative to the output directory, default ``skills/``)::
 
     primevue/<slug>.md          one markdown file per PrimeVue component
     primevue/pages/<slug>.md    the official PrimeVue guide pages
+    mantine/<slug>.md           one markdown file per Mantine component (Props table moved up)
+    mantine/pages/<slug>.md     the Mantine package, guide, theming and styles pages
     laravel/<topic>.md          one markdown file per Laravel documentation topic
     registry.json               machine-readable index consumed by ``skill_catalog.py``
 
 and indexes, without ever writing them, the hand-maintained
-``practices/<slug>.md`` documents.
+``practices/<slug>.md`` and ``practices/react-mantine/<slug>.md`` documents.
 
 The corpus is tracked in git (never ``.gitignore``d). Run once and commit::
 
     python scripts/fetch_skills.py [--out skills] [--laravel-branch 13.x]
-                                   [--only primevue|laravel|practices]
+                                   [--only primevue|mantine|laravel|practices]
 
-``primevue`` and ``laravel`` come over the network. ``practices`` are re-scanned
-from ``skills/practices/`` on every run, so the registry is rewritten whole
-without ever dropping a section; ``--only practices`` is the offline refresh
-after a practice document was edited.
+``primevue``, ``mantine`` and ``laravel`` come over the network. ``practices``
+(and the Mantine pattern/practice rows) are re-scanned from ``skills/practices/``
+on every run, so the registry is rewritten whole without ever dropping a
+section; ``--only practices`` is the offline refresh after a practice document
+was edited.
+
+Mantine vendors the ``core-``, ``form-`` and ``dates-`` component docs plus
+``x-notifications`` and ``x-modals``. The ``hooks-*`` docs are skipped on
+purpose: they are generic React utilities rather than UI (component docs
+already import the hooks they need, e.g. ``core-modal`` uses
+``useDisclosure``); their plain-English aliases ("use toggle", "click
+outside", "media query") would take the few component slots away from real
+components; and about 80 more docs would fill the vector index with
+low-value chunks. Charts, schedule, code-highlight, the other ``x-*``
+extras and the rest of ``styles-``/``q-``/``changelog-`` are skipped as well:
+none is a starter dependency.
 
 Only the standard library and ``requests`` are used — no new dependency.
 """
@@ -35,6 +49,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import requests
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import skill_concepts  # noqa: E402  (repo root on sys.path above)
 
 logger = logging.getLogger(__name__)
 
@@ -95,6 +113,46 @@ EXTRA_ALIASES = {
     "mask": ["inputmask", "input mask"],
     "menu": ["panelmenu", "panel menu"],
 }
+
+# ── Mantine ──────────────────────────────────────────────────────────────────
+_MANTINE_VERSION = "9.9.0"
+MANTINE_INDEX_URL = "https://mantine.dev/llms.txt"
+MANTINE_DOC_PATTERN = "https://mantine.dev/llms/{slug}.md"
+_MANTINE_COMPONENT_PREFIXES = ("core-", "form-", "dates-")
+_MANTINE_EXTRA_SLUGS = ("x-notifications", "x-modals")
+_MANTINE_MIN_SLUGS = 150
+# The head (preamble, optional Usage, Props block) must survive
+# ``skill_catalog._load_document``'s cut at the last "\n## " before 7,000 chars.
+_MANTINE_HEAD_CAP = 6_500
+_MANTINE_LEAD_MAX = 3_000
+_MANTINE_ALIAS_STOPWORDS = {"get started", "getting started", "recipes", "package"}
+_MANTINE_OVERFLOW = "More props (full table at the end of this document): "
+# Package, guide, theming and styles pages, in fetch order; vendored verbatim.
+MANTINE_PAGES = [
+    "core-package",
+    "form-package",
+    "dates-getting-started",
+    "guides-vite",
+    "guides-vitest",
+    "guides-react-router",
+    "guides-typescript",
+    "guides-controlled-vs-uncontrolled",
+    "guides-icons",
+    "guides-8x-to-9x",
+    "theming-mantine-provider",
+    "theming-theme-object",
+    "theming-colors",
+    "theming-color-schemes",
+    "theming-default-props",
+    "theming-typography",
+    "styles-styles-api",
+    "styles-css-modules",
+    "styles-style-props",
+    "styles-responsive",
+    "styles-postcss-preset",
+    "q-portals-testing",
+    "q-combobox-testing",
+]
 
 # ── Laravel ──────────────────────────────────────────────────────────────────
 LARAVEL_SOURCE_PATTERN = "https://raw.githubusercontent.com/laravel/docs/{branch}/{topic}.md"
@@ -176,9 +234,12 @@ LARAVEL_TOPICS = [
 # ── Practices ────────────────────────────────────────────────────────────────
 # ``practices/*.md`` are Nesti-maintained adaptations of upstream engineering
 # skills, edited by hand (CLAUDE.md rule 25) and restricted to what shapes the
-# code Nesti writes: PHP/Laravel, Vue/PrimeVue and the four test layers. This
-# script never writes them; it only indexes their front matter (title, slug,
-# source, triggers) into the registry.
+# code Nesti writes: PHP/Laravel, Vue/PrimeVue and the four test layers.
+# ``practices/react-mantine/*.md`` are their React + Mantine counterparts
+# (``replaces:`` names the original) plus Mantine pattern docs (``kind:
+# pattern``), which register as Mantine components. This script never writes
+# them; it only indexes their front matter (title, slug, source, triggers)
+# into the registry.
 _FRONT_MATTER_FENCE = "---"
 
 
@@ -312,6 +373,248 @@ def fetch_pages(session: requests.Session, out_dir: Path) -> tuple[list[dict], l
     return pages, failures
 
 
+def discover_mantine_slugs(session: requests.Session) -> list[str]:
+    """Collect the core/form/dates component slugs from Mantine's ``llms.txt``, plus the two extras."""
+    response = _fetch(session, MANTINE_INDEX_URL)
+    if response.status_code != 200:
+        logger.error("Mantine index returned HTTP %s", response.status_code)
+        sys.exit(1)
+    found = set(re.findall(r"\(https://mantine\.dev/llms/([a-z0-9-]+)\.md\)", response.text))
+    slugs = sorted(
+        slug for slug in found
+        if slug.startswith(_MANTINE_COMPONENT_PREFIXES) and slug not in MANTINE_PAGES
+    )
+    logger.info("discovered %d Mantine component slugs from llms.txt", len(slugs))
+    missing = [extra for extra in _MANTINE_EXTRA_SLUGS if extra not in found]
+    if len(slugs) < _MANTINE_MIN_SLUGS:
+        logger.error(
+            "only %d Mantine slugs discovered (< %d) — llms.txt changed; refusing to vendor a truncated corpus",
+            len(slugs), _MANTINE_MIN_SLUGS,
+        )
+        sys.exit(1)
+    if missing:
+        logger.error(
+            "Mantine llms.txt no longer lists %s — refusing to vendor a truncated corpus",
+            ", ".join(missing),
+        )
+        sys.exit(1)
+    return slugs + [extra for extra in _MANTINE_EXTRA_SLUGS if extra not in slugs]
+
+
+def _mantine_aliases(slug: str, name: str, claimed: dict[str, str]) -> list[str]:
+    """Slug/name-derived aliases minus stopwords and words a concept claims for another slug.
+
+    ``form-`` slugs keep only the name-derived candidates: their bases
+    (``values``, ``errors``, ``status``) are ordinary English.
+    """
+    named = [name.lower(), camel_split(name).lower()]
+    if slug.startswith("form-"):
+        candidates = named
+    else:
+        base = slug.split("-", 1)[1]
+        candidates = [base.replace("-", " "), base.replace("-", "")] + named
+    kept = [
+        candidate for candidate in candidates
+        if candidate not in _MANTINE_ALIAS_STOPWORDS and claimed.get(candidate, slug) == slug
+    ]
+    return _dedupe(kept + skill_concepts.aliases_for("mantine", slug))
+
+
+def fetch_mantine_components(
+    session: requests.Session, out_dir: Path, slugs: list[str], claimed: dict[str, str]
+) -> tuple[list[dict], list[dict]]:
+    """Fetch, transform and write each Mantine component doc; return ``(components, skipped)``."""
+    components: list[dict] = []
+    skipped: list[dict] = []
+    (out_dir / "mantine").mkdir(parents=True, exist_ok=True)
+    for slug in slugs:
+        response = _fetch(session, MANTINE_DOC_PATTERN.format(slug=slug))
+        size = len(response.content)
+        if response.status_code != 200 or size < _MIN_COMPONENT_BYTES:
+            logger.info("skip Mantine component %s (HTTP %s, %d bytes)", slug, response.status_code, size)
+            skipped.append({"slug": slug, "status": response.status_code, "bytes": size})
+            continue
+        rel = f"mantine/{slug}.md"
+        transformed = transform_mantine_doc(response.text)
+        (out_dir / rel).write_text(transformed, encoding="utf-8")
+        name = _first_heading(response.text) or slug
+        chars = len(transformed.encode("utf-8"))
+        components.append(
+            {
+                "name": name,
+                "slug": slug,
+                "aliases": _mantine_aliases(slug, name, claimed),
+                "path": rel,
+                "chars": chars,
+            }
+        )
+        logger.info("component %-30s -> %s (%d bytes)", slug, rel, chars)
+    return components, skipped
+
+
+def fetch_mantine_pages(session: requests.Session, out_dir: Path) -> tuple[list[dict], list[str]]:
+    """Fetch every Mantine guide page verbatim; return ``(pages, failures)``."""
+    pages: list[dict] = []
+    failures: list[str] = []
+    (out_dir / "mantine" / "pages").mkdir(parents=True, exist_ok=True)
+    for slug in MANTINE_PAGES:
+        response = _fetch(session, MANTINE_DOC_PATTERN.format(slug=slug))
+        if response.status_code != 200:
+            logger.error("Mantine page %s returned HTTP %s", slug, response.status_code)
+            failures.append(f"mantine page {slug} (HTTP {response.status_code})")
+            continue
+        rel = f"mantine/pages/{slug}.md"
+        (out_dir / rel).write_bytes(response.content)
+        title = _first_heading(response.text) or slug.replace("-", " ").title()
+        pages.append({"slug": slug, "title": title, "path": rel, "chars": len(response.content)})
+        logger.info("page %-30s -> %s (%d bytes)", slug, rel, len(response.content))
+    return pages, failures
+
+
+def _is_fence(line: str) -> bool:
+    """True for a line that opens or closes a ``` / ~~~ code fence."""
+    return line.lstrip().startswith(("```", "~~~"))
+
+
+def _split_level2(text: str) -> tuple[str, list[tuple[str, str]]]:
+    """Split ``text`` into the preamble and ``(heading_line, body)`` pairs at unfenced ``## `` lines."""
+    preamble: list[str] = []
+    sections: list[tuple[str, list[str]]] = []
+    fenced = False
+    for line in text.splitlines(keepends=True):
+        if _is_fence(line):
+            fenced = not fenced
+        elif not fenced and line.startswith("## "):
+            sections.append((line, []))
+            continue
+        (sections[-1][1] if sections else preamble).append(line)
+    return "".join(preamble), [(heading, "".join(body)) for heading, body in sections]
+
+
+def _cut_props(body: str) -> tuple[str | None, str]:
+    """Cut the first unfenced ``#### Props`` block (up to the next unfenced ``#### ``) out of ``body``.
+
+    Returns ``(props, remainder)``; ``props`` is ``None`` when there is no block.
+    """
+    lines = body.splitlines(keepends=True)
+    start: int | None = None
+    end = len(lines)
+    fenced = False
+    for index, line in enumerate(lines):
+        if _is_fence(line):
+            fenced = not fenced
+        elif fenced:
+            continue
+        elif start is None and line.strip() == "#### Props":
+            start = index
+        elif start is not None and line.startswith("#### "):
+            end = index
+            break
+    if start is None:
+        return None, body
+    props = "".join(lines[start:end])
+    if not props.endswith("\n"):
+        props += "\n"
+    return props, "".join(lines[:start] + lines[end:])
+
+
+def _overflow_line(names: list[str]) -> str:
+    """The line naming every prop row left out of the head; ``''`` when none is."""
+    return f"\n{_MANTINE_OVERFLOW}{', '.join(names)}\n\n" if names else ""
+
+
+def _fit_props(props: str, budget: int) -> tuple[str, bool]:
+    """Promote ``#### Props`` to ``## Props`` and keep as many rows as fit ``budget`` chars.
+
+    Rows are kept in order while the budget still holds the row plus the
+    overflow line for every later row; a sub-table's title, header and
+    separator are emitted only together with one of its rows. Returns
+    ``(block, trimmed)``.
+    """
+    lines = props.splitlines(keepends=True)
+    kinds: list[str] = []
+    names: list[str] = []
+    table, title = -1, ""
+    for index, line in enumerate(lines):
+        stripped = line.strip()
+        following = lines[index + 1].strip() if index + 1 < len(lines) else ""
+        if index == 0:
+            kinds.append("heading")
+        elif stripped.startswith("**") and stripped.endswith("**") and len(stripped) > 4:
+            kinds.append("title")
+            title = stripped[2:-2].removesuffix(" props")
+        elif stripped.startswith("|") and re.match(r"^\|\s*:?-{3,}", following):
+            kinds.append("header")
+            table += 1
+        elif re.match(r"^\|\s*:?-{3,}", stripped):
+            kinds.append("separator")
+        elif stripped.startswith("|"):
+            kinds.append("row")
+            name = stripped.split("|")[1].strip().strip("`")
+            names.append(f"{title}.{name}" if table >= 1 and title else name)
+        else:
+            kinds.append("text")
+
+    out = ["## Props\n"]
+    used = len(out[0])
+    pending: list[tuple[str, str]] = []
+    emitted = 0
+    trimmed = False
+    for kind, line in zip(kinds[1:], lines[1:]):
+        if kind == "row":
+            cost = sum(len(text) for _, text in pending) + len(line)
+            if used + cost + len(_overflow_line(names[emitted + 1:])) > budget:
+                trimmed = True
+                break
+            out += [text for _, text in pending] + [line]
+            used += cost
+            pending = []
+            emitted += 1
+            continue
+        if kind == "title" or (kind == "header" and any(k == "header" for k, _ in pending)):
+            pending = [(k, text) for k, text in pending if k == "text"]
+        pending.append((kind, line))
+    if not trimmed:
+        out += [text for kind, text in pending if kind == "text"]
+        return "".join(out), False
+    overflow = _overflow_line(names[emitted:])
+    available = budget - used
+    if len(overflow) > available:
+        cut = overflow[: max(available - len(", …\n\n"), 0)].rfind(", ")
+        overflow = (overflow[:cut] if cut > 0 else "\n" + _MANTINE_OVERFLOW.rstrip()) + ", …\n\n"
+    return "".join(out) + overflow, True
+
+
+def transform_mantine_doc(text: str) -> str:
+    """Move a Mantine doc's ``#### Props`` table up, right after the preamble and ``## Usage``.
+
+    Deterministic and idempotent. The head (preamble, Usage when it is short,
+    and the ``## Props`` block) stays within ``_MANTINE_HEAD_CAP`` chars; rows
+    that do not fit are named in one overflow line and the original block is
+    appended at the end. A doc without a Props block, with a fence inside it,
+    or already transformed is returned verbatim; no fence is ever split.
+    """
+    preamble, sections = _split_level2(text)
+    if any(heading.strip() == "## Props" for heading, _ in sections):
+        return text
+    head, body = sections[-1] if sections else ("", "")
+    props, body = _cut_props(body)
+    if props is None or "```" in props or "~~~" in props:
+        return text
+    sections[-1] = (head, body)
+    # Usage joins the head only when another section follows it, so a
+    # "\n## " boundary always closes the head for the catalog's cut.
+    usage = [s for s in sections if s[0].strip() == "## Usage"][:1] if len(sections) > 1 else []
+    lead = preamble + "".join(h + b for h, b in usage)
+    if len(lead) > _MANTINE_LEAD_MAX:
+        usage, lead = [], preamble
+    block, trimmed = _fit_props(props, _MANTINE_HEAD_CAP - len(lead))
+    rest = "".join(h + b for h, b in sections if (h, b) not in usage)
+    if trimmed and rest and not rest.endswith("\n"):
+        rest += "\n"
+    return lead + block + rest + (props if trimmed else "")
+
+
 def fetch_laravel(
     session: requests.Session, out_dir: Path, branch: str
 ) -> tuple[list[dict], list[str]]:
@@ -397,6 +700,58 @@ def scan_practices(out_dir: Path) -> list[dict]:
     return documents
 
 
+def scan_mantine_practices(out_dir: Path, known: set[str]) -> tuple[list[dict], list[dict]]:
+    """Index ``practices/react-mantine/*.md``: ``(pattern component rows, practice rows)``.
+
+    ``kind: pattern`` docs register as Mantine components (aliases from the
+    concept map plus their triggers); every other doc is a practice row whose
+    ``replaces`` names one of the ``known`` top-level practice slugs.
+    """
+    components: list[dict] = []
+    practices: list[dict] = []
+    for path in sorted((out_dir / "practices" / "react-mantine").glob("*.md")):
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError as exc:
+            logger.warning("Mantine practice %s is unreadable: %s", path.name, exc)
+            continue
+        meta, _ = _split_front_matter(text)
+        slug = meta.get("slug") or path.stem
+        title = meta.get("title") or slug.replace("-", " ").title()
+        triggers = _dedupe([part.lower() for part in meta.get("triggers", "").split(",")])
+        rel = f"practices/react-mantine/{path.name}"
+        chars = len(text.encode("utf-8"))
+        if meta.get("kind") == "pattern":
+            components.append(
+                {
+                    "name": title,
+                    "slug": slug,
+                    "aliases": _dedupe(skill_concepts.aliases_for("mantine", slug) + triggers),
+                    "path": rel,
+                    "chars": chars,
+                    "url": meta.get("source", ""),
+                }
+            )
+            continue
+        if not triggers:
+            logger.warning("Mantine practice %s has no triggers and can never be selected", slug)
+        replaces = meta.get("replaces", "")
+        if replaces and replaces not in known:
+            logger.warning("Mantine practice %s replaces unknown practice %r", slug, replaces)
+        practices.append(
+            {
+                "slug": slug,
+                "title": title,
+                "url": meta.get("source", ""),
+                "triggers": triggers,
+                "path": rel,
+                "chars": chars,
+                "replaces": replaces,
+            }
+        )
+    return components, practices
+
+
 def _load_existing(out_dir: Path) -> dict:
     """Return the current ``registry.json`` (used to preserve the untouched half on ``--only`` runs)."""
     registry_path = out_dir / "registry.json"
@@ -410,6 +765,7 @@ def _load_existing(out_dir: Path) -> dict:
 
 def _print_summary(
     primevue_section: dict,
+    mantine_section: dict,
     laravel_section: dict,
     practices_section: dict,
     skipped: list[dict],
@@ -417,13 +773,19 @@ def _print_summary(
     """Print the ``kind`` / ``count`` / ``total KB`` table plus any skipped slugs."""
     components = primevue_section.get("components", [])
     pages = primevue_section.get("pages", [])
+    mantine_components = mantine_section.get("components", [])
+    mantine_pages = mantine_section.get("pages", [])
+    mantine_practices = mantine_section.get("practices", [])
     topics = laravel_section.get("topics", [])
     practices = practices_section.get("documents", [])
     rows = [
         ("primevue components", len(components), sum(c["chars"] for c in components)),
         ("primevue pages", len(pages), sum(p["chars"] for p in pages)),
+        ("mantine components", len(mantine_components), sum(c["chars"] for c in mantine_components)),
+        ("mantine pages", len(mantine_pages), sum(p["chars"] for p in mantine_pages)),
         ("laravel topics", len(topics), sum(t["chars"] for t in topics)),
         ("practice documents", len(practices), sum(p["chars"] for p in practices)),
+        ("mantine practice documents", len(mantine_practices), sum(p["chars"] for p in mantine_practices)),
     ]
     width = max(len(row[0]) for row in rows + [("kind", 0, 0), ("total", 0, 0)])
     total_count = sum(row[1] for row in rows)
@@ -445,12 +807,14 @@ def _print_summary(
 
 def main(argv: list[str] | None = None) -> int:
     """Fetch the corpus, write ``registry.json``, print the summary, return the exit code."""
-    parser = argparse.ArgumentParser(description="Vendor the PrimeVue + Laravel skill corpus into skills/.")
+    parser = argparse.ArgumentParser(
+        description="Vendor the PrimeVue + Mantine + Laravel skill corpus into skills/."
+    )
     parser.add_argument("--out", default="skills", help="output directory (default: skills)")
     parser.add_argument("--laravel-branch", default="13.x", help="Laravel docs branch (default: 13.x)")
     parser.add_argument(
         "--only",
-        choices=["primevue", "laravel", "practices"],
+        choices=["primevue", "mantine", "laravel", "practices"],
         help="refresh only one corpus (practices: offline re-index of the hand-maintained docs)",
     )
     args = parser.parse_args(argv)
@@ -485,6 +849,34 @@ def main(argv: list[str] | None = None) -> int:
             },
         )
 
+    # Always rescanned from disk: practice, pattern and Mantine practice rows are
+    # local, cheap and must survive every --only run, because the registry is
+    # rewritten whole below.
+    practices_section = {"documents": scan_practices(out_dir)}
+    mantine_patterns, mantine_practices = scan_mantine_practices(
+        out_dir, {document["slug"] for document in practices_section["documents"]}
+    )
+    if args.only in (None, "mantine"):
+        mantine_slugs = discover_mantine_slugs(session)
+        mantine_fetched, mantine_skipped = fetch_mantine_components(
+            session, out_dir, mantine_slugs, skill_concepts.claimed("mantine")
+        )
+        skipped += mantine_skipped
+        mantine_pages, mantine_failures = fetch_mantine_pages(session, out_dir)
+        failures += mantine_failures
+    else:
+        previous = existing.get("mantine", {})
+        mantine_fetched = [row for row in previous.get("components", []) if "url" not in row]
+        mantine_pages = previous.get("pages", [])
+    mantine_section = {
+        "framework": "react",
+        "version": _MANTINE_VERSION,
+        "source_pattern": MANTINE_DOC_PATTERN,
+        "components": mantine_fetched + mantine_patterns,
+        "pages": mantine_pages,
+        "practices": mantine_practices,
+    }
+
     if args.only in (None, "laravel"):
         topics, laravel_failures = fetch_laravel(session, out_dir, args.laravel_branch)
         failures += laravel_failures
@@ -503,13 +895,10 @@ def main(argv: list[str] | None = None) -> int:
             },
         )
 
-    # Always rescanned from disk: the section is local, cheap and must survive
-    # every --only run, because the registry is rewritten whole below.
-    practices_section = {"documents": scan_practices(out_dir)}
-
     registry = {
         "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "primevue": primevue_section,
+        "mantine": mantine_section,
         "laravel": laravel_section,
         "practices": practices_section,
     }
@@ -519,7 +908,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     logger.info("wrote %s", registry_path)
 
-    _print_summary(primevue_section, laravel_section, practices_section, skipped)
+    _print_summary(primevue_section, mantine_section, laravel_section, practices_section, skipped)
 
     if failures:
         logger.error("%d fetch failure(s):", len(failures))

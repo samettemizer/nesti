@@ -49,6 +49,7 @@ git_auth.py                  forge-neutral git auth: per-call http.extraHeader e
                              URL / .git/config) + credential redaction of git error text; GitRepoClient:
                              the clone/branch/verified-push flow both repo clients share
 skill_catalog.py             offline corpus selection; skill_loader.py: issue URLs
+skill_concepts.py            neutral UI concept map: PrimeVue/Mantine slugs, Mantine aliases + planner vocabulary
 embedding.py, vector_store.py, semantic_cache.py   vector memory
 reranker.py                  opt-in CPU rerank of retrieved docs (NESTI_RERANKER_ENABLED);
                              deps in requirements-reranker.txt (orchestrator image only)
@@ -78,7 +79,7 @@ scripts/                     oauth.py (`nesti` CLI), nesti (host launcher), fetc
                              (./.venv only, Python 3.9+, requirements-host.txt); every action re-runs scripts/nesti
                              nesti_update.py: host `nesti update [--check]` (Python 3.6+ stdlib) → ff-only to the latest
                              GitHub Release tag, then rebuild/restart/.venv; launcher notice cached in state/update-check.json
-skills/, templates/          vendored doc corpus (primevue/laravel/practices),
+skills/, templates/          vendored doc corpus (primevue/mantine/laravel/practices),
                              bootstrap templates (laravel/, frontend/primevue/{starter,topup}/),
                              frontend/primevue/boost/ SPA discovery skill
 tests/test_graph_smoke.py    offline regression net (.venv/bin/python tests/test_graph_smoke.py)
@@ -189,7 +190,7 @@ test_live_laravel.py         opt-in real-container proof (Docker + network)
     `playwright.config.js` into the SPA (an unmodified earlier Nesti
     `vitest.config.js` is upgraded in place), never `routes/**`. A
     `composer.json` without `artisan` is refused outright.
-25. **`skills/primevue/`, `skills/laravel/` and `skills/registry.json` are
+25. **`skills/primevue/`, `skills/mantine/`, `skills/laravel/` and `skills/registry.json` are
     generated only by `scripts/fetch_skills.py`** and are committed. Never
     hand-edit a vendored document and never fetch documentation at run time:
     `skill_catalog.select_skills` is deterministic and offline.
