@@ -14,7 +14,7 @@ re-run never duplicates points.
 The orchestrator calls ``main([])`` before polling when memory is enabled.
 Run manually after ``scripts/fetch_skills.py`` when the poller is stopped::
 
-    python scripts/index_skills.py [--force] [--recreate] [--only primevue|laravel|practices]
+    python scripts/index_skills.py [--force] [--recreate] [--only primevue|mantine|laravel|practices]
 """
 
 from __future__ import annotations
@@ -201,10 +201,14 @@ def main(argv: list[str] | None = None) -> int:
                         help="re-embed every document, ignoring content hashes")
     parser.add_argument("--recreate", action="store_true",
                         help="drop and recreate the collection first")
-    parser.add_argument("--only", choices=["primevue", "laravel", "practices"],
+    parser.add_argument("--only", choices=["primevue", "mantine", "laravel", "practices"],
                         help="index only one corpus")
     args = parser.parse_args(argv)
     load_dotenv()  # before the singletons below read QDRANT_URL & co.
+    registry_key = frontend_preset.current().registry_key
+    if args.only in ("primevue", "mantine") and args.only != registry_key:
+        print(f"--only {args.only}: NESTI_FRONTEND selects {registry_key}")
+        return 1
 
     memory = get_document_memory()
     embedder = get_embedder()
@@ -228,6 +232,8 @@ def main(argv: list[str] | None = None) -> int:
 
     indexed_hashes = memory.indexed_doc_hashes()
     wanted_paths = {source["doc_path"] for source in sources}
+    # Under --only, a path another corpus still lists (e.g. a pattern stored under practices/) is not stale.
+    registered_paths = {source["doc_path"] for source in iter_sources()} if args.only else wanted_paths
     indexed_docs = skipped = chunk_total = 0
     failures: list[str] = []
 
@@ -268,7 +274,7 @@ def main(argv: list[str] | None = None) -> int:
     # A document that left the registry must not keep answering searches.
     own_prefix = f"{args.only}/" if args.only else ""
     removed = 0
-    for stale in sorted(set(indexed_hashes) - wanted_paths):
+    for stale in sorted(set(indexed_hashes) - registered_paths):
         if own_prefix and not stale.startswith(own_prefix):
             continue
         try:

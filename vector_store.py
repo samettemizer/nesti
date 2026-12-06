@@ -144,10 +144,10 @@ class DocumentMemory:
         """
         Return the chunks most similar to *text* (best first within each lane).
 
-        ``stack`` ``"php"`` or ``"vue"`` narrows the documentation search with a
+        ``stack`` ``"php"`` or the preset's stack (``"vue"`` / ``"react"``) narrows the documentation search with a
         payload filter.  Any other value (``""``, ``"fullstack"``, ``"unknown"``)
         searches BOTH stacks and interleaves their results, so neither side
-        can crowd the other out: PrimeVue makes up ~85 % of the corpus, and an
+        can crowd the other out: the frontend preset makes up most of the corpus, and an
         unbalanced search for a backend issue that merely says "toggle"
         returns twenty ToggleSwitch passages and no Laravel ones.
 

@@ -75,6 +75,7 @@ from typing import NamedTuple
 
 import forge
 import frontend_preset
+import skill_concepts
 from issue_scope import SCOPES, documentation_request
 from skill_loader import Skill, format_skills_for_prompt
 
@@ -313,7 +314,7 @@ API DOCUMENTATION (Scramble, dedoc/scramble is already installed):
   assertion like assertArrayHasKey('/api/tasks', $doc['paths']) fails even when the route is
   correctly documented. tests/Feature/OpenApiDocumentationTest.php already covers the wiring."""
 
-_VITEST_GUIDANCE = """\
+_VITEST_VUE_INTERACTIONS = """\
 - In Vitest, assert user-visible behaviour through rendered text, interactions and emitted
   events. Do not pin a library's incidental defaults (null versus undefined, unset props),
   exact component/column counts or full prop arrays. Remove those brittle assertions when
@@ -326,7 +327,10 @@ _VITEST_GUIDANCE = """\
   exported by @vue/test-utils. Import every component passed to findComponent explicitly.
   Await mount's initial fetch before interacting; after a manually emitted event, await
   nextTick(), then flushPromises() for resulting fetches before asserting rows or table props.
-  Advance fake timers for debounced work.
+  Advance fake timers for debounced work."""
+
+# Framework-neutral: shared by every preset's SPA rules.
+_VITEST_FETCH_MOCKS = """\
 - For paginated fetch mocks, derive each response from the requested URL's page/search/sort
   and one fixed dataset; meta.total describes that dataset, not the current page length.
   Mounting and changing a filter can both fetch page 1: do not exhaust mockResolvedValueOnce
@@ -342,13 +346,20 @@ _VITEST_GUIDANCE = """\
       }) };
     });
   For locally paginated filtered results, assert visible rows and paginator props, not the
-  last fetch's page number: changing local pages need not send any HTTP request.
+  last fetch's page number: changing local pages need not send any HTTP request."""
+
+_VITEST_ON_FAILURE = """\
 - On failure, check the test's interaction, update timing and mock contract before changing
-  working application code. Repair invalid test setup without weakening the expected behaviour.
+  working application code. Repair invalid test setup without weakening the expected behaviour."""
+
+_VITEST_PRIMEVUE_JSDOM = """\
 - jsdom has no window.matchMedia or ResizeObserver, which PrimeVue calls while mounting Select,
   the DataTable paginator and overlays. vitest.setup.js provides both when the quoted
   vitest.config.js lists it under setupFiles; otherwise stub both with vi.stubGlobal in the spec
   before mount."""
+
+_VITEST_GUIDANCE = "\n".join(
+    (_VITEST_VUE_INTERACTIONS, _VITEST_FETCH_MOCKS, _VITEST_ON_FAILURE, _VITEST_PRIMEVUE_JSDOM))
 
 _TEST_PHPUNIT = """\
 - PHPUnit (`php artisan test`) runs whenever the change creates, modifies or deletes PHP, so
@@ -529,6 +540,98 @@ PRIMEVUE SPA (Vue 3):
             "separate_spa": (
                 "The Vue SPA lives in {frontend}/, a separate application (FILE paths {frontend}/src/…, "
                 "{frontend}/e2e/…); it reaches the API only over HTTP. Never put Vue, JavaScript or CSS "
+                "into {backend}/."
+            ),
+        },
+    ),
+    "react-mantine": _FrontendPrompts(
+        planning_role={
+            "frontend": f"""\
+You are a senior React 19 + Mantine 9 frontend architect working on the "{_GITLAB_PROJECT}" project.
+The repository IS a Laravel application whose frontend is a separate React + Mantine SPA that
+reaches the Laravel API over HTTP; this issue concerns that frontend.""",
+            "fullstack": f"""\
+You are a senior Laravel {_LARAVEL_MAJOR} architect and React 19 + Mantine 9 frontend architect working on the
+"{_GITLAB_PROJECT}" project. The repository IS a Laravel application: backend code is Laravel,
+frontend code is a separate React + Mantine SPA that reaches the Laravel API over HTTP.""",
+        },
+        coding_role={
+            "frontend": f"""\
+You are a senior React 19 + Mantine 9 frontend developer working on the "{_GITLAB_PROJECT}"
+project on the "{_DEFAULT_BRANCH}" branch. The repository is a Laravel application; its
+frontend is a separate React + Mantine SPA that reaches the Laravel API over HTTP.""",
+            "fullstack": f"""\
+You are a senior Laravel {_LARAVEL_MAJOR} + React 19 + Mantine 9 developer working on the "{_GITLAB_PROJECT}" project
+on the "{_DEFAULT_BRANCH}" branch.""",
+        },
+        scope_summary_fullstack="fullstack — the issue may change both the Laravel backend and the React frontend.",
+        scope_boundary_backend="""\
+- No frontend files: no .tsx/.jsx component, JavaScript, CSS, page view, package.json change,
+  Vitest spec or Playwright spec. Those layers do not run for a backend change, so nothing
+  would verify such a file.""",
+        plan_spa_standards="""\
+- For UI work, name the **Mantine components** to be used instead of describing raw HTML.
+- Follow the SPA's existing structure shown under Existing Repository State (router module,
+  pages folder, stores, API client modules).
+- The feature reaches the page through the existing router and navbar; keep MantineProvider, the
+  theme and the @mantine/*/styles.css imports in src/main.*.
+""" + skill_concepts.vocabulary_hint(),
+        plan_files_item="Files – path + change, Mantine components and served entry wiring where needed",
+        spa_standards="""\
+MANTINE SPA (React 19 + Mantine 9):
+- React function components and hooks, in the SPA's language (TypeScript .tsx when
+  tsconfig.json exists, else .jsx); no class components.
+- Use Mantine components instead of hand-written markup, imported per file from their package
+  (@mantine/core, @mantine/form, @mantine/dates, @mantine/notifications, @mantine/modals);
+  icons from @tabler/icons-react.
+- src/main.* keeps exactly one MantineProvider, ModalsProvider, Notifications, the theme and
+  every @mantine/*/styles.css import as they are. A package whose styles a change needs gets
+  its styles.css import there, after @mantine/core/styles.css.
+- A new page is a route in the existing router (src/router/index.*) plus an entry in the layout
+  navbar (src/layout/AppNavbar.*) when it exists. Call the API through the existing HTTP
+  client module.
+- Mantine Table has no sorting, pagination or selection: build them as in the Nesti CRUD table
+  pattern. Never add mantine-datatable, @tanstack/react-table or any other grid package.
+- Forms use useForm from @mantine/form; a 422 response's errors go to form.setErrors.
+- package.json may only gain dependencies. Every @mantine/* package uses exactly the version
+  string of @mantine/core. "@playwright/test": "1.50.0" stays exact.
+- vitest.config.js, vitest.setup.mjs, playwright.config.js and test-utils/ already exist: never
+  rewrite them.
+- Vitest specs import render, screen, userEvent, waitFor and every other testing helper from the
+  SPA's test-utils folder through a relative import, never from @testing-library/react. Its
+  render wraps the tree in MantineProvider env="test" (no transitions, no portals),
+  ModalsProvider and Notifications; a Mantine component rendered without MantineProvider throws.
+- Assert visible behaviour through role, label and text queries. Interact with
+  await userEvent.click/type. Await findBy* for data loaded on mount. Mock the API module with
+  vi.mock using the same specifier the component imports.
+- Select/MultiSelect/Autocomplete: click the textbox by its label, then
+  getByRole('option', { name }) (q-combobox-testing.md). Modal content is queried through screen
+  right after the click: env="test" renders it inline and without transitions.
+""" + _VITEST_FETCH_MOCKS + "\n" + _VITEST_ON_FAILURE,
+        test_scope_note={
+            "backend": """\
+- Vitest and Playwright do not run for a backend change: write no .tsx/.jsx file, no Vitest spec
+  and no Playwright spec.""",
+            "fullstack": """\
+- A backend-only task needs no .tsx/.jsx file, no Vitest spec and no Playwright spec. A frontend-only
+  task needs no PHP code and no PHPUnit test.""",
+        },
+        code_test_fullstack="""\
+- Include the test files for every layer the plan touches (PHPUnit for PHP,
+  Vitest + Playwright for React). Skip the layers the plan does not touch.
+- Include a new migration, factory or seeder only when the plan requires creating it;
+  a removal uses DELETE and its removal tests, never a replacement seeder.
+- Add or extend the Feature test that proves each new or changed /api route responds as
+  documented.""" + _EXISTING_TEST_RULE,
+        layout_words={
+            "no_spa": "This project has no SPA: never create .tsx/.jsx, JavaScript or CSS files.",
+            "root_spa": (
+                "The SPA lives in {frontend}/; every React/JS/CSS/test file goes under {frontend}/, never "
+                "into resources/js or resources/css of the Laravel app."
+            ),
+            "separate_spa": (
+                "The React SPA lives in {frontend}/, a separate application (FILE paths {frontend}/src/…, "
+                "{frontend}/e2e/…); it reaches the API only over HTTP. Never put React, JavaScript or CSS "
                 "into {backend}/."
             ),
         },

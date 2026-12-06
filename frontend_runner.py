@@ -3,7 +3,7 @@ frontend_runner.py – runs Vitest and Playwright tests in isolated Docker conta
 
 Works identically to docker_runner.py but targets the frontend sandbox images:
 
-    run_vitest()     → nesti-sandbox-node  (Vitest + Vue Test Utils, no browser)
+    run_vitest()     → nesti-sandbox-node  (Vitest with the SPA's own test libraries, no browser)
     run_playwright() → nesti-sandbox-e2e   (headless Chromium via Playwright)
 
 Both return ``(success, output)``, matching ``DockerRunner.run_tests()``.

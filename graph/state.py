@@ -26,10 +26,10 @@ Design notes
   repository *is*; ``run_phpunit`` says whether the backend layer runs for
   this change.  A frontend-only repository has no composer.json, so forcing
   the PHP layer on it would fail every attempt and end in permanent failure —
-  keeping the flag explicit is what makes Vue-only issues reachable.
+  keeping the flag explicit is what makes frontend-only issues reachable.
   ``run_frontend`` is its counterpart for Vitest → Playwright: it follows
-  the files the change touched, not the mere presence of .vue files, so a
-  backend change in a Vue repository never pays for two Node containers.
+  the files the change touched, not the mere presence of SPA component files,
+  so a backend change in a repository with an SPA never pays for two Node containers.
 
 • flags follow the same "descriptive label vs. routing gate"
   split.  ``is_laravel`` says what the repository *is*; ``run_openapi`` says
@@ -81,9 +81,9 @@ class IssueState(TypedDict, total=False):
     messages: list[dict]               # growing per-issue history (from ConversationStore)
 
     # ── Stack detection ──────────────────────────────────────────
-    has_vue_files: bool                # True if the workspace contains .vue files
-    stack: str                         # "php" | "vue" | "fullstack" | "unknown"
-    run_phpunit: bool                  # PHP layer applies to this change (never for "vue")
+    has_vue_files: bool                # True if the workspace contains the preset's component files
+    stack: str                         # "php" | the preset's stack ("vue" | "react") | "fullstack" | "unknown"
+    run_phpunit: bool                  # PHP layer applies to this change (never for a frontend-only stack)
     run_frontend: bool                 # Vitest + Playwright apply to this change
 
     # ── Laravel detection / bootstrap ────────────────────────────

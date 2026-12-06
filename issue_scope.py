@@ -47,6 +47,8 @@ import logging
 import re
 from dataclasses import dataclass
 
+import frontend_preset
+
 logger = logging.getLogger(__name__)
 
 SCOPES: tuple[str, ...] = ("backend", "frontend", "fullstack")
@@ -121,6 +123,22 @@ _FRONTEND_STRONG = _signals(
     ("Blade", r"\bblade\b"),
     ("browser", r"\bbrowsers?\b"),
 )
+
+# Frontend signals only the active preset's framework earns: "React" is not frontend
+# work for a PrimeVue project's prompts, but it is for a React + Mantine one.
+_PRESET_SIGNALS: dict[str, tuple[tuple[str, re.Pattern[str]], ...]] = {
+    "react-mantine": _signals(
+        ("React", r"(?<![.\w-])react(?:\.js)?\b"),
+        ("Mantine", r"\bmantine\b"),
+        (".tsx/.jsx file", r"\.[jt]sx\b"),
+    ),
+}
+
+
+def _frontend_strong() -> tuple[tuple[str, re.Pattern[str]], ...]:
+    """The strong frontend signals, plus the active frontend preset's own."""
+    return _FRONTEND_STRONG + _PRESET_SIGNALS.get(frontend_preset.current().key, ())
+
 
 _BACKEND_STRONG = _signals(
     (".php file", r"(?<!\.blade)\.php\b"),
@@ -241,7 +259,7 @@ def classify_issue(subject: str, description: str) -> ScopeDecision:
         return ScopeDecision(scope, "explicit", statement="; ".join(stated.values()))
 
     lowered = text.lower()
-    frontend = _matched(_FRONTEND_STRONG, lowered)
+    frontend = _matched(_frontend_strong(), lowered)
     backend = _matched(_BACKEND_STRONG, lowered)
     scope = _from_sides(frontend, backend)
     if scope:

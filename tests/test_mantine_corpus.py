@@ -145,6 +145,9 @@ class RegistryTest(unittest.TestCase):
         known = {d["slug"] for d in REGISTRY["practices"]["documents"]}
         self.assertEqual({p["replaces"] for p in MANTINE["practices"]}, known)
 
+    def test_plain_english_list_is_no_component_alias(self):
+        self.assertEqual([c["slug"] for c in MANTINE["components"] if "list" in c.get("aliases", [])], [])
+
     def test_crud_table_pattern_is_never_truncated(self):
         pattern = next(c for c in MANTINE["components"] if c["slug"] == "nesti-crud-table")
         self.assertLessEqual(pattern["chars"], 7_000)

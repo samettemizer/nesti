@@ -21,8 +21,9 @@ from graph.tools import (
 @app.tool()
 def memory_search_docs(text: str, stack: str = "", limit: int = 6) -> dict:
     """
-    Semantic search over the vendored Laravel / PrimeVue corpus indexed in
-    Qdrant. stack "php" narrows to Laravel docs, "vue" to PrimeVue docs; any
+    Semantic search over the vendored Laravel / frontend-preset corpus indexed in
+    Qdrant. stack "php" narrows to Laravel docs, the preset's stack ("vue" for
+    PrimeVue, "react" for Mantine) to frontend docs; any
     other value searches both stacks, interleaved rank by rank. Returns
     result: [{doc_title, doc_url, doc_path, source, stack, heading, text,
     score}]; [] when the memory layer is unavailable.

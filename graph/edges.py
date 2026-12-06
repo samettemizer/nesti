@@ -14,7 +14,7 @@ Test layering
 Each router skips forward over the layers that do not apply to *this change*
 (the ``run_*`` gates node_detect_stack derives from the files the coder wrote):
 a backend change never starts a Node container even in a repository full of
-.vue files, a frontend-only change never starts a PHP one, and a change that
+SPA component files, a frontend-only change never starts a PHP one, and a change that
 did not touch the API surface never pays for a Scramble export.  Every layer
 shares the same retry budget: ``attempt`` is incremented once per node_code
 run, not once per layer, and every red gate routes to the same escalation node.
@@ -94,9 +94,9 @@ def route_after_detect_stack(state: IssueState) -> str:
     """
     After node_detect_stack:
       - run_phpunit (the change touched PHP, or nothing else applies) → "phpunit_test"
-      - frontend-only change, or a "vue" stack                          → "vitest_test"
+      - frontend-only change, or a frontend-only stack ("vue" / "react")  → "vitest_test"
 
-    The "vue" branch is the whole point of stack detection: a repository with
+    The frontend-only branch is the whole point of stack detection: a repository with
     no composer.json cannot run PHPUnit, and forcing it through that layer
     burned every retry and drove the issue to permanent failure.  run_phpunit
     is True whenever the frontend layers do not run, so an unclassified change

@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-06T14:08:39Z",
+  "generated_at": "2026-12-06T14:35:25Z",
   "primevue": {
     "version": "5.0.1",
     "source_pattern": "https://primevue.dev/llms/components/{slug}.md",
@@ -1572,9 +1572,7 @@
       {
         "name": "List",
         "slug": "core-list",
-        "aliases": [
-          "list"
-        ],
+        "aliases": [],
         "path": "mantine/core-list.md",
         "chars": 6942
       },

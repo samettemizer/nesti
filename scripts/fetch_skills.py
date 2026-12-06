@@ -125,7 +125,8 @@ _MANTINE_MIN_SLUGS = 150
 # ``skill_catalog._load_document``'s cut at the last "\n## " before 7,000 chars.
 _MANTINE_HEAD_CAP = 6_500
 _MANTINE_LEAD_MAX = 3_000
-_MANTINE_ALIAS_STOPWORDS = {"get started", "getting started", "recipes", "package"}
+# Plain-English words, not component requests: "List the tasks…" must not pick core-list.
+_MANTINE_ALIAS_STOPWORDS = {"get started", "getting started", "recipes", "package", "list"}
 _MANTINE_OVERFLOW = "More props (full table at the end of this document): "
 # Package, guide, theming and styles pages, in fetch order; vendored verbatim.
 MANTINE_PAGES = [

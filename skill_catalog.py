@@ -77,10 +77,20 @@ def _frontend_section(registry: dict) -> dict:
 
 
 def effective_practices(registry: dict) -> list[dict]:
-    """The practice documents the active frontend preset selects from, in registry order."""
+    """The practice documents the active frontend preset selects from, in registry order.
+
+    A frontend section with its own ``practices`` puts each one in place of the neutral
+    document its ``replaces`` names; those that replace nothing follow the neutral ones.
+    """
     practices = registry.get("practices") if isinstance(registry, dict) else None
     documents = practices.get("documents") if isinstance(practices, dict) else None
-    return documents if isinstance(documents, list) else []
+    documents = documents if isinstance(documents, list) else []
+    own = _frontend_section(registry).get("practices")
+    if not isinstance(own, list) or not own:
+        return documents
+    replacements = {str(doc.get("replaces")): doc for doc in own if doc.get("replaces")}
+    merged = [replacements.get(str(doc.get("slug")), doc) for doc in documents]
+    return merged + [doc for doc in own if not doc.get("replaces")]
 
 
 def catalog_status() -> dict:
@@ -205,7 +215,7 @@ def select_skills(
 ) -> list[Skill]:
     """Select vendored skill docs relevant to ``text`` (deterministic, offline).
 
-    Component docs (PrimeVue) come first, ranked by earliest alias match offset;
+    Component docs (the frontend preset's) come first, ranked by earliest alias match offset;
     topic docs (Laravel) follow, ranked by distinct-trigger hit count; practice
     docs close the list, ranked the same way and capped hard because they are
     long and generic. Never raises: an empty text, an unavailable registry, or a

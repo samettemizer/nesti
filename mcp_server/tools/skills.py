@@ -55,7 +55,7 @@ def skill_catalog_select(
     max_practice_docs: int = 1,
 ) -> dict:
     """
-    Select vendored frontend-preset (PrimeVue) / Laravel / practice docs matching text from the
+    Select vendored frontend-preset (PrimeVue or Mantine) / Laravel / practice docs matching text from the
     offline corpus. Picks up to max_component_docs component docs,
     max_topic_docs topic docs and max_practice_docs practice docs by
     alias/trigger matching.

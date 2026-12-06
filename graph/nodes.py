@@ -34,10 +34,10 @@ Laravel application; node_detect_stack then runs between node_code and the
 test layers and decides which of them apply to the files the attempt wrote:
 
     PHP touched            → phpunit [→ openapi]
-    frontend touched       → vitest → playwright     (needs Vue in the repo)
+    frontend touched       → vitest → playwright     (needs the preset's SPA in the repo)
     both touched           → phpunit [→ openapi] → vitest → playwright
     neither applies        → phpunit                 (never no-tests)
-    "vue" stack            → vitest → playwright     (phpunit skipped entirely)
+    frontend-only stack    → vitest → playwright     (phpunit skipped entirely)
 
 The optional openapi layer runs when the attempt touched routes/api.php or an
 app/Http/{Controllers,Resources,Requests} file in a Laravel repo that has an
@@ -713,6 +713,17 @@ def _repo_inventory(
         return ""
 
 
+# Per preset: the relative-import pattern of a test file, and the endings tried when resolving
+# a match onto a component file (React imports usually omit the extension).
+_COMPONENT_IMPORTS: dict[str, tuple[re.Pattern[str], tuple[str, ...]]] = {
+    "primevue": (re.compile(r"""from\s*['"](\.[^'"]+\.vue)['"]"""), ("",)),
+    "react-mantine": (
+        re.compile(r"""from\s*['"](\.{1,2}/[^'"]+)['"]"""),
+        ("", ".tsx", ".jsx", ".ts", ".js", "/index.tsx", "/index.jsx"),
+    ),
+}
+
+
 def _inventory_lines(
     root: Path, prefix: str, scope: str, task_text: str, previous_files: list[str] | None,
     dirs: tuple[tuple[str, int], ...], quoted: tuple[tuple[str, str], ...],
@@ -758,10 +769,12 @@ def _inventory_lines(
                 language = Path(name).suffix.lstrip(".")
                 referenced_files.append((path, language))
 
-    suffixes = frontend_preset.current().component_suffixes
+    preset = frontend_preset.current()
+    suffixes = preset.component_suffixes
+    import_re, endings = _COMPONENT_IMPORTS[preset.key]
     targets = {(root / path).resolve() for path, _ in referenced_files if path.endswith(suffixes)}
     e2e_names = {re.sub(r"(?<!^)(?=[A-Z])", "-", path.stem).lower() for path in targets}
-    # shortcut: relative SFC imports; Vite aliases need a resolver for alias-only suites.
+    # shortcut: relative component imports; Vite aliases need a resolver for alias-only suites.
     for relative in test_files if targets else []:
         path = root / relative
         if relative.startswith("e2e/") and path.name.split(".")[0] in e2e_names:
@@ -774,8 +787,8 @@ def _inventory_lines(
                 body = handle.read(_MAX_QUOTED_FILE_CHARS + 1)
         except (OSError, UnicodeDecodeError):
             continue
-        imports = re.findall(r"""from\s*['"](\.[^'"]+\.vue)['"]""", body)
-        if any((path.parent / name).resolve() in targets for name in imports):
+        imports = import_re.findall(body)
+        if any((path.parent / f"{name}{ending}").resolve() in targets for name in imports for ending in endings):
             referenced_files.append((relative, path.suffix.lstrip(".")))
 
     api_context = task_text

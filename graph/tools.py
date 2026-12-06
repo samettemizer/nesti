@@ -572,21 +572,22 @@ def tool_detect_stack(
              "run_openapi": bool}
 
     ``stack`` is one of:
-      "php"       – PHP sources or a Composer project, no .vue files
-      "vue"       – .vue files in the SPA and no PHP in the backend folder
+      "php"       – PHP sources or a Composer project, no SPA component files
+      the preset's stack ("vue" | "react") – the preset's component files
+                    (.vue, or .tsx/.jsx) in the SPA and no PHP in the backend folder
       "fullstack" – both layers present
       "unknown"   – neither detected (empty or non-code change)
 
     ``stack`` describes the repository; the three ``run_*`` gates describe
     *this change* (*written_files*, the paths the last attempt wrote):
 
-    ``run_frontend`` gates Vitest → Playwright: the SPA has Vue and the change
-    touched the SPA folder.  A backend change in a repository that merely
-    contains .vue files never starts two Node containers.
+    ``run_frontend`` gates Vitest → Playwright: the SPA has the preset's
+    component files and the change touched the SPA folder.  A backend change in
+    a repository that merely contains such files never starts two Node containers.
 
     ``run_phpunit`` gates the PHP layer: the change touched the backend folder,
     or the frontend layers do not run — so no change (README-only, a change in
-    a repository without Vue) ever reaches commit untested.
+    a repository without an SPA) ever reaches commit untested.
 
     ``run_openapi`` is the same kind of gate for the Scramble layer and needs
     all three of: a Laravel app (``artisan``), a registered API surface
@@ -736,6 +737,9 @@ def _merge_package_json(repo_path: str) -> list[str]:
         bucket = data.setdefault(section, {})
         for key, value in wanted.items():
             if key not in bucket:
+                # Mantine peers pin each other exactly: an added @mantine/* follows the SPA's @mantine/core.
+                if key.startswith("@mantine/"):
+                    value = data.get("dependencies", {}).get("@mantine/core") or value
                 bucket[key] = value
                 changed.append(f"{section}.{key}")
 
@@ -1821,7 +1825,7 @@ _RUN_ID_ERROR = "run_id must be 1-64 characters from A-Z a-z 0-9 _ -"
 def tool_memory_search_docs(text: str, stack: str = "", limit: int = 6) -> dict:
     """
     Semantic search over the vendored skills/ corpus indexed in Qdrant.
-    stack "php" / the preset's stack ("vue") narrows the search to Laravel /
+    stack "php" / the preset's stack ("vue" or "react") narrows the search to Laravel /
     frontend docs; any other value searches both stacks and interleaves them
     rank by rank, so the frontend-heavy corpus cannot crowd out the Laravel docs.
     result: [{"doc_title", "doc_url", "doc_path", "source", "stack",
