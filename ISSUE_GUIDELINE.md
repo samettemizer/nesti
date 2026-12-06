@@ -1,20 +1,28 @@
 # Issue Writing Guideline
 
-How to write GitLab or GitHub issues that Nesti can turn into a working MR/PR.
+Write the issue the way you would brief a teammate. This is a complete issue:
 
-## Table of Contents
+**Title:**
+```
+Add a Cancel button to the task dialog
+```
+
+**Description:**
+```
+Clicking Cancel should close the dialog without saving.
+```
+
+Add the opt-in label and Nesti plans, codes, tests and opens the MR/PR. You do
+not need to write tests or follow a template: Nesti writes and runs the tests
+itself.
+
+## Contents
 
 1. [Language Rule](#language-rule)
 2. [Labels](#labels)
-3. [Issue Structure](#issue-structure)
-4. [What to Name in Requirements](#what-to-name-in-requirements)
-5. [API Work and the OpenAPI Gate](#api-work-and-the-openapi-gate)
-6. [Frontend Work (PrimeVue 5)](#frontend-work-primevue-5)
-7. [Acceptance Criteria per Layer](#acceptance-criteria-per-layer)
-8. [Skill URLs](#skill-urls)
-9. [New Repo vs. Existing Repo](#new-repo-vs-existing-repo)
-10. [Example Issues](#example-issues)
-11. [Common Mistakes](#common-mistakes)
+3. [Optional Tips](#optional-tips)
+4. [New Repo vs. Existing Repo](#new-repo-vs-existing-repo)
+5. [Example Issues](#example-issues)
 
 ---
 
@@ -54,125 +62,22 @@ Issue numbers are project-scoped (`#7`).
 
 ---
 
-## Issue Structure
+## Optional Tips
 
-### Title
+These help; none are required.
 
-One sentence starting with an action verb (Add, Fix, Implement, Refactor,
-Remove). It becomes the branch slug (`feature/issue-<iid>-<slug>`) and the MR
-title.
-
-- Good: `Add a paginated /api/tasks endpoint backed by a tasks table`,
-  `Fix pagination bug on the products listing page`,
-  `Show the task list with a PrimeVue DataTable component`
-- Bad: `notification` *(too vague)*, `bug fix` *(which bug?)*,
-  `improve the site` *(not actionable)*
-
-### Description
-
-A short, unambiguous request is enough. For larger tasks, use **Context**,
-**Requirements** and **Acceptance Criteria** headings. Scope is detected
-automatically unless you write `Scope: backend`, `Scope: frontend` or
-`Scope: fullstack`.
-
----
-
-## What to Name in Requirements
-
-| Artefact | What to specify |
-|----------|----------------|
-| Migration | Table name, columns, types, indexes, defaults |
-| Model | `$fillable`, `$casts`, relationships |
-| Factory | Which model; Faker conventions if specific |
-| Seeder | How many rows, any constraints |
-| FormRequest | Validation rules (field, rule list) |
-| Controller | Action methods, which routes they serve |
-| API Resource | Fields exposed in the JSON response |
-| Route entry | HTTP verb, URI, controller method |
-| Vue page/component | Path under the SPA's `src/` (e.g. `frontend/src/components/`), and the router path of a new page |
-
-Database changes always get a NEW migration with `up()` and `down()`, written
-with the Schema builder (no raw DDL: tests run on SQLite). Existing migrations
-are never edited.
-
----
-
-## API Work and the OpenAPI Gate
-
-State which `/api` routes are added or changed. The gate fails when any `/api`
-route is missing from the generated OpenAPI document, so make the shapes
-inferable by Scramble:
-
-- **Typed FormRequest rules** for the request body/query parameters.
-- **A JsonResource** for the response shape.
-- **A one-line PHPDoc summary** above each controller method.
-
-Do not ask for a PHPUnit test of the OpenAPI document; Nesti already covers it.
-
----
-
-## Frontend Work (PrimeVue 5)
-
-Name PrimeVue 5 components instead of describing raw HTML:
-
-| Purpose | PrimeVue 5 component |
-|---------|---------------------|
-| Tables | `DataTable` + `Column` |
-| Text input | `InputText` |
-| Dropdowns | `Select` |
-| Date fields | `DatePicker` |
-| Buttons | `Button` |
-| Modals | `Dialog` / `ConfirmDialog` |
-| Feedback | `Toast` / `Message` |
-| File uploads | `FileUpload` |
-| Navigation | `Menubar` / `Breadcrumb` / `Tabs` |
-| Checkboxes | `Checkbox` |
-| Numbers | `InputNumber` |
-| Org charts | `OrganizationChart` |
-
-Old names (`Dropdown`, `Calendar`, `OrgChart`) still resolve, but prefer the
-v5 names (`Select`, `DatePicker`, `OrganizationChart`).
-
-Test layers follow the files the change touches: backend → PHPUnit (+ OpenAPI
-on API changes), SPA → Vitest + Playwright, both → backend and SPA gates,
-neither → PHPUnit.
-Frontend-only issues are fully supported; do not pad them with backend work.
-
-`README.md`, `CHANGELOG.md` and `docs/` change only when the issue names the
-file; adding an endpoint is not such a request.
-
----
-
-## Acceptance Criteria per Layer
-
-| Layer | What to assert | Example |
-|-------|---------------|---------|
-| **PHPUnit** | Feature/Unit: HTTP status, JSON shape, database state, validation errors | `GET /api/tasks` returns 200 with `data` and `meta.per_page = 10` |
-| **OpenAPI** | Routes present in the generated document | Both routes appear in the generated OpenAPI document |
-| **Vitest** | Props, emitted events, computed values, rendered text | The component accepts a `tasks` prop and emits `refresh` |
-| **Playwright** | Observable user behaviour in the browser | Clicking "New task" opens the dialog |
-
-- Omit layers the task does not touch: backend-only issues need no Vitest or
-  Playwright criteria, frontend-only issues no PHPUnit criteria.
-- **E2E runs without the API or a database.** Specs sign in and stub every
-  request through `e2e/support/session.(js|ts)` (`signIn`, `stubApi`), so name
-  the rows a page should show.
-- **Wire into the SPA:** a new page goes into the existing router (and layout
-  menu) and calls the API through the existing HTTP client.
-- **Assert rendered text, props and events,** not PrimeVue's internal DOM: an
-  empty `DataTable` still renders an empty-message row, so assert the message.
-
-Precise criteria produce precise test failures, which give retries useful context.
-
----
-
-## Skill URLs
-
-PrimeVue, Laravel and practice docs are bundled and picked automatically from
-the issue wording; mentioning "DataTable" or "migration" is enough. Paste a URL
-only for docs outside that corpus (a third-party package, an internal spec).
-URLs must be public and text-based; prefer `llms.txt` or `/llms/` pages. A
-failed fetch is skipped and the run continues.
+- Start the title with a verb; it becomes the branch name and the MR/PR title.
+- Name files, routes, pages or domains when you know them.
+- Mention an edge case that matters in a sentence (a 403, an empty title).
+- Say which side stays unchanged ("No backend changes.") or add a
+  `Scope: backend|frontend|fullstack` line; otherwise the scope comes from the wording.
+- Use PrimeVue 5 component names (`DataTable`, `Select`, `DatePicker`,
+  `Dialog`…); the old names `Dropdown`, `Calendar` and `OrgChart` still resolve.
+- Schema changes always get a new migration; existing migrations are never edited.
+- `README.md`, `CHANGELOG.md` and `docs/` change only when the issue names the file.
+- Bundled PrimeVue and Laravel docs are picked automatically. Paste a public,
+  text-based URL (prefer `llms.txt`) only for other docs.
+- One feature per issue.
 
 ---
 
@@ -198,10 +103,9 @@ failed fetch is skipped and the run continues.
 
 ## Example Issues
 
-Use the structured format for detailed requests; a short description is enough
-for simple ones.
+Written the way you would brief a teammate.
 
-### 1. Backend + Database + API (PHPUnit + OpenAPI layers)
+### 1. Backend: storage and API
 
 **Title:**
 ```
@@ -210,20 +114,16 @@ Add task storage and API
 
 **Description:**
 ```
-Add task storage with a new migration: `id`, `title` string, nullable
-`description` text, `is_done` boolean default false, nullable `due_date` date,
-and timestamps. Include `Task` with `$fillable`/`$casts`, `TaskFactory`,
-and `TaskSeeder` creating 15 tasks via Faker.
+We need to store tasks. Please add a `tasks` table (title, optional
+description, a done flag that defaults to false, optional due date) with a
+model, factory and a seeder that creates a handful of sample tasks.
 
-- GET /api/tasks: `TaskResource` collection, 10 per page.
-- POST /api/tasks: `StoreTaskRequest` validates title (required, string, max
-  255), description (nullable string), and due_date (nullable date).
-- PHPUnit: GET returns 200 with data and meta.per_page = 10; POST saves a
-  valid task and returns 422 for an empty title.
-- OpenAPI: both routes are documented.
+Expose them at `GET /api/tasks`, 10 per page, and let clients create one with
+`POST /api/tasks`. The title is required and at most 255 characters; an empty
+title should get a 422 with a validation error. No frontend changes.
 ```
 
-### 2. Frontend Listing (Vitest + Playwright layers)
+### 2. Frontend: listing page
 
 **Title:**
 ```
@@ -232,17 +132,13 @@ Add a searchable task table
 
 **Description:**
 ```
-Show the existing GET /api/tasks on a new `/tasks` page in
-`frontend/src/components/TaskTable.vue`. Use PrimeVue DataTable + Column
-for title, due_date, and is_done, with sorting and client-side search.
-Register the page in the SPA router. No backend changes.
-
-- Vitest: verify columns, the `tasks` prop, and the `refresh` event.
-- Playwright: stub GET /api/tasks with three tasks, then verify visible
-  rows, title sorting, and search without a reload.
+The tasks from `GET /api/tasks` aren't shown anywhere yet. Add a `/tasks` page
+(`frontend/src/components/TaskTable.vue`) that lists them in a PrimeVue
+DataTable with title, due date and done columns. Users should be able to sort
+by title and search without reloading the page. No backend changes.
 ```
 
-### 3. Frontend Form (Vitest + Playwright layers)
+### 3. Frontend: form dialog
 
 **Title:**
 ```
@@ -251,17 +147,15 @@ Add a task creation dialog
 
 **Description:**
 ```
-Add `frontend/src/components/TaskCreateDialog.vue` to the existing task page
-using PrimeVue Dialog, InputText, DatePicker, Button, and Message.
-Submit to the existing POST /api/tasks; no backend changes.
-
-- "New task" opens the dialog; show 422 validation messages inline.
-- On success, emit `created`, close the dialog, and refresh the table.
-- Vitest: verify validation messages and the `created` event.
-- Playwright: verify an empty-title error and a new row after valid submission.
+On the tasks page, a "New task" button should open a dialog
+(`frontend/src/components/TaskCreateDialog.vue`) with title, description and
+due date fields that posts to the existing `POST /api/tasks`. Show validation
+errors, such as an empty title, next to the field. After a successful save,
+close the dialog and refresh the table so the new task shows up.
+No backend changes.
 ```
 
-### 4. Bug Fix (backend only)
+### 4. Backend bug fix
 
 **Title:**
 ```
@@ -270,15 +164,13 @@ Fix coupon discount rounding
 
 **Description:**
 ```
-Applying SAVE10 (10%) to a $19.99 item gives $18.00 instead of $17.99.
-Fix `app/Services/CartService.php` → `applyDiscount()` using cents or bcmath;
-do not change the database schema.
-
-PHPUnit: verify applyDiscount(19.99, 10) = 17.99, (0.00, 10) = 0.00,
-and (5.00, 100) = 0.00.
+Applying SAVE10 (10% off) to a $19.99 item gives $18.00; it should be $17.99.
+The rounding happens in `applyDiscount()` in `app/Services/CartService.php`.
+A $0.00 item and a 100% coupon should still come out at $0.00. Please don't
+change the database schema.
 ```
 
-### 5. Bulk Task Completion (all four test layers)
+### 5. Full stack
 
 **Title:**
 ```
@@ -287,50 +179,18 @@ Add bulk task completion
 
 **Description:**
 ```
-Context:
-Users can create and list their own tasks, but must complete them one at a
-time. The authenticated task API and TaskTable.vue already exist.
+Users can only complete tasks one at a time, which is tedious with a long list.
 
-Requirements:
-- Add POST /api/tasks/complete → TaskController::complete using existing auth.
-  CompleteTasksRequest validates task_ids as a required, nonempty array of
-  distinct integer IDs that exist. Return updated tasks through TaskResource.
-- Only allow the current user's tasks. Reject the entire request with 403
-  if any task belongs to another user; otherwise update all tasks atomically.
-  Already-completed tasks remain unchanged. No schema changes.
-- In frontend/src/components/TaskTable.vue, add PrimeVue DataTable row
-  selection and a "Complete selected" Button, disabled when nothing is
-  selected. Show failures with Message; preserve selection on failure.
-  On success, refresh the table and clear selection.
+Add `POST /api/tasks/complete`, which takes a list of task IDs and marks them
+done in one go. Users may only complete their own tasks: if any ID belongs to
+someone else, reject the whole request with 403 and change nothing. Tasks that
+are already done stay as they are.
 
-Acceptance Criteria:
-- PHPUnit: selected tasks become done; unselected tasks stay unchanged.
-  Invalid IDs return 422, unauthenticated requests return 401, and mixed
-  ownership returns 403 without changing any task. Repeating a valid request
-  succeeds without further changes.
-- OpenAPI: document the new route, task_ids, and response shape.
-- Vitest: verify button state, selection reset, and visible error messages.
-- Playwright: stub the task list and POST /api/tasks/complete, select two
-  rows, complete them, and verify their status changes while an unselected
-  task remains open.
+In `frontend/src/components/TaskTable.vue`, let users select rows and click a
+"Complete selected" button, disabled while nothing is selected. On success,
+refresh the table and clear the selection; on failure, show the error and keep
+the selection.
 ```
-
----
-
-## Common Mistakes
-
-| Mistake | Fix |
-|---------|-----|
-| Generic title (`"bug fix"`, `"feature"`) or ambiguous request | Verb + object title; state the exact change |
-| Missing the opt-in label | Add it; Nesti never sees unlabelled issues |
-| Editing the issue or the lock label during a run | Wait for the result, then fix the issue text |
-| Skill URL behind a login or VPN | Link only public pages |
-| Several unrelated features in one issue | One issue per feature |
-| Expecting README/CHANGELOG updates without asking | Name the file: "Update README.md with …" |
-| Frontend criteria that assume database rows exist | Name the rows the page should show; E2E stubs them |
-| Frontend criteria written as implementation details | Describe observable user behaviour |
-| Changing an existing migration or requiring raw DDL | Ask for a NEW migration; describe the schema |
-| Filing against a non-Laravel PHP repository | Set up Laravel first |
 
 ---
 
