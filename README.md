@@ -29,7 +29,7 @@ flowchart LR
   LLM tiers are off by default (they need strong GPU hardware).
 - Gates run **PHPUnit → OpenAPI → Vitest → Playwright**, chosen by the changed
   files: backend → PHPUnit (+ OpenAPI on API changes), SPA → Vitest +
-  Playwright, neither → PHPUnit.
+  Playwright, both → backend and SPA gates, neither → PHPUnit.
 - A failed gate escalates the coder for up to `MAX_CODE_RETRIES` extra attempts.
 - `README.md`, `CHANGELOG.md` and `docs/` change only when the issue names them.
 
