@@ -113,6 +113,7 @@ docker exec $tty nesti-orchestrator nesti "$@"
 case "${1-} ${2-}" in
   "/arch --json"*) target= ;;
   "/arch "*) if [ -n "$windows" ]; then target=$(cygpath -w -- "$here/state/architecture.html")
+             elif [ "$system" = Darwin ]; then target="$here/state/architecture.html"  # open takes the path; spaces break a file:// URL
              else target="file://$here/state/architecture.html"; fi ;;
   "/stats "*) target="http://127.0.0.1:8790/" ;;
   *) target= ;;

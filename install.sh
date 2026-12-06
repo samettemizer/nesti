@@ -46,8 +46,9 @@ if [ "$YES" -eq 0 ] && [ -t 0 ]; then INTERACTIVE=1; fi
 
 die() { echo "install.sh: $*" >&2; exit 1; }
 
+SYSTEM=$(uname -s)
 WINDOWS=0
-case "$(uname -s)" in
+case "$SYSTEM" in
     MINGW*|MSYS*)
         WINDOWS=1
         # Docker arguments and saved Linux paths must bypass Git Bash conversion; host Python
@@ -61,7 +62,11 @@ esac
 STEP="prerequisites"
 command -v docker >/dev/null 2>&1 || die "Docker is required. Install Docker (Windows: Docker Desktop with the WSL 2 engine) and re-run ./install.sh."
 for bin in git curl; do
-    command -v "$bin" >/dev/null 2>&1 || die "'$bin' is required but not installed."
+    # --version, not command -v: macOS ships a /usr/bin/git stub until the Command Line Tools are installed.
+    "$bin" --version >/dev/null 2>&1 || {
+        [ "$SYSTEM" != Darwin ] || die "'$bin' is required but not usable: install the Xcode Command Line Tools (xcode-select --install) and re-run ./install.sh."
+        die "'$bin' is required but not installed."
+    }
 done
 # Host Python: active venv, then ./.venv, then PATH, then the
 use_python() { [ -n "$1" ] && "$@" -c 'import sys; sys.exit(sys.version_info < (3, 6))' </dev/null >/dev/null 2>&1 && PYTHON=("$@"); }
@@ -70,7 +75,7 @@ find_python() {
         || use_python "$PWD/.venv/Scripts/python.exe" || use_python "$PWD/.venv/bin/python" \
         || use_python python3 || use_python python || use_python py -3
 }
-python_missing() { die "no working Python 3 found (tried \$VIRTUAL_ENV, .venv, python3, python, py -3)$1. Install Python 3 (Windows: https://www.python.org/downloads/) or create .venv; on Windows, turn off the Store 'App execution aliases' for python.exe/python3.exe."; }
+python_missing() { die "no working Python 3 found (tried \$VIRTUAL_ENV, .venv, python3, python, py -3)$1. Install Python 3 (Windows: https://www.python.org/downloads/; macOS: xcode-select --install or https://www.python.org/downloads/macos/) or create .venv; on Windows, turn off the Store 'App execution aliases' for python.exe/python3.exe."; }
 # Installs Python 3 with winget (Windows) or the system package manager (Linux, as root or via sudo).
 install_python() {
     local tool="" candidate sudo="" version=${WINGET_PYTHON_ID#Python.Python.}
@@ -373,11 +378,16 @@ env_set TELEGRAM_CHAT_ID "$REPLY_VALUE"
 github_check() {
     NESTI_GH_TOKEN=$NESTI_GITHUB_TOKEN NESTI_GH_API=$NESTI_GITHUB_API_URL NESTI_GH_REPO=$NESTI_GITHUB_REPOSITORY \
     NESTI_GH_LABEL=$NESTI_GITHUB_ISSUE_LABEL "${PYTHON[@]}" - "$1" <<'PY'
-import json, os, sys, urllib.error, urllib.parse, urllib.request
+import json, os, ssl, sys, urllib.error, urllib.parse, urllib.request
 
 base = os.environ["NESTI_GH_API"]
 repo = os.environ["NESTI_GH_REPO"]
 label = os.environ["NESTI_GH_LABEL"]
+context = None
+if sys.platform == "darwin" and os.path.isfile("/etc/ssl/cert.pem"):
+    # python.org's macOS Python has no CA certificates until "Install Certificates.command" runs: add Apple's.
+    context = ssl.create_default_context()
+    context.load_verify_locations("/etc/ssl/cert.pem")
 
 def call(method, path, body=None, missing_ok=False):
     data = json.dumps(body).encode() if body is not None else None
@@ -385,7 +395,7 @@ def call(method, path, body=None, missing_ok=False):
         "Authorization": "Bearer " + os.environ["NESTI_GH_TOKEN"], "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28", "Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(request, timeout=30) as response:
+        with urllib.request.urlopen(request, timeout=30, context=context) as response:
             return json.load(response)
     except urllib.error.HTTPError as exc:
         if missing_ok and exc.code == 404:
@@ -434,7 +444,14 @@ import json, os, ssl, sys, urllib.error, urllib.parse, urllib.request
 base = os.environ["NESTI_GL_URL"] + "/api/v4"
 project = urllib.parse.quote(os.environ["NESTI_GL_PROJECT"], safe="")
 label = os.environ["NESTI_GL_LABEL"]
-context = ssl._create_unverified_context() if os.environ["NESTI_GL_VERIFY"].lower() == "false" else None
+if os.environ["NESTI_GL_VERIFY"].lower() == "false":
+    context = ssl._create_unverified_context()
+elif sys.platform == "darwin" and os.path.isfile("/etc/ssl/cert.pem"):
+    # python.org's macOS Python has no CA certificates until "Install Certificates.command" runs: add Apple's.
+    context = ssl.create_default_context()
+    context.load_verify_locations("/etc/ssl/cert.pem")
+else:
+    context = None
 
 def call(method, path, body=None):
     data = json.dumps(body).encode() if body is not None else None
@@ -475,8 +492,9 @@ clone_https() {  # <forge url> <user:token> <repository url>
     IFS=. read -r major minor _ <<<"$(git --version | awk '{print $3}')"
     (( major > 2 || (major == 2 && minor >= 31) )) \
         || die "git >= 2.31 is required for token-less HTTPS clone (found $(git --version)); use SSH or upgrade git"
+    # No base64 -w0: macOS's BSD base64 has no -w; tr drops GNU's line wrapping.
     GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.$1/.extraHeader" \
-        GIT_CONFIG_VALUE_0="Authorization: Basic $(printf '%s' "$2" | base64 -w0)" \
+        GIT_CONFIG_VALUE_0="Authorization: Basic $(printf '%s' "$2" | base64 | tr -d '\n')" \
         git clone "$3" "$PROJECT_CHECKOUT"
 }
 if [ -e "$PROJECT_CHECKOUT" ]; then
@@ -637,9 +655,18 @@ if [ "$WINDOWS" -eq 1 ]; then
         fi
     fi
 else
+    PATH_LINE='export PATH="$HOME/.local/bin:$PATH"'
     case ":$PATH:" in
         *":$HOME/.local/bin:"*) ;;
-        *) echo "Warning: $HOME/.local/bin is not on PATH; add it to use 'nesti'." >&2 ;;
+        *) if [ "$SYSTEM" = Darwin ] && [ -e "$LAUNCHER" ] && [[ "${SHELL-}" == */zsh ]] \
+                && yes_no "Add ~/.local/bin to your PATH in ~/.zprofile?" y; then
+               grep -qxF "$PATH_LINE" "$HOME/.zprofile" 2>/dev/null || printf '\n%s\n' "$PATH_LINE" >> "$HOME/.zprofile"
+               echo "Added ~/.local/bin to your PATH in ~/.zprofile; open a new terminal to use 'nesti'."
+           elif [ "$SYSTEM" = Darwin ]; then
+               echo "Warning: $HOME/.local/bin is not on PATH; add this line to your shell profile to use 'nesti': $PATH_LINE" >&2
+           else
+               echo "Warning: $HOME/.local/bin is not on PATH; add it to use 'nesti'." >&2
+           fi ;;
     esac
 fi
 

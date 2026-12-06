@@ -9,6 +9,7 @@ Run:  .venv/bin/python tests/test_update.py
 """
 
 import ast
+import base64
 import contextlib
 import io
 import json
@@ -17,6 +18,7 @@ import pty
 import select
 import shutil
 import subprocess
+import ssl
 import sys
 import tempfile
 import time
@@ -619,6 +621,90 @@ check("PY %s/nesti_plugins.py exists utf8=1 args=install %s/Mehmet Yılmaz /no/s
       "/plugin: native nesti_plugins.py; an existing /... argument becomes native, others stay as typed")
 code, out = terminal([], win_nesti, NESTI_UPDATE_NOTICE_SHOWN="1", **win)
 check("PY %s/nesti_menu.py exists utf8=1 args=" % native_scripts in out, "the menu runs the native nesti_menu.py path")
+
+# ---------------------------------------------------------------------------
+print("\n[12] macOS (simulated Darwin): CA certificates, openers, install.sh with BSD tools and the CLT git stub")
+with mock.patch("urllib.request.urlopen", return_value=io.BytesIO(json.dumps(release).encode())) as opened:
+    nu.fetch_latest(1)
+check(opened.call_args[1]["context"] is None, "other platforms: urllib's default TLS context, unchanged")
+# python.org's macOS Python finds no CA certificates: point OpenSSL's defaults at nothing.
+with mock.patch.object(nu.sys, "platform", "darwin"), \
+        mock.patch.object(nu, "MACOS_CA_FILE", ssl.get_default_verify_paths().openssl_cafile), \
+        mock.patch.dict(os.environ, {"SSL_CERT_FILE": str(BASE / "none.pem"), "SSL_CERT_DIR": str(BASE / "none")}), \
+        mock.patch("urllib.request.urlopen", return_value=io.BytesIO(json.dumps(release).encode())) as opened:
+    nu.fetch_latest(1)
+context = opened.call_args[1]["context"]
+check(context is not None and context.cert_store_stats()["x509_ca"] > 0,
+      "macOS: fetch_latest verifies GitHub against the system root certificates")
+
+mac_root = BASE.resolve() / "Macintosh HD" / "nesti"
+(mac_root / "scripts").mkdir(parents=True)
+shutil.copyfile(REPO / "scripts" / "nesti", mac_root / "scripts" / "nesti")
+shutil.copyfile(REPO / "install.sh", mac_root / "install.sh")
+macbin = BASE / "macbin"
+macbin.mkdir()
+real_base64 = shutil.which("base64")
+for tool, body in (("uname", 'echo Darwin\n'),
+                   ("open", 'echo "OPEN $#:$1"\n'),
+                   ("docker", 'echo "docker $*"\n'),
+                   ("base64", 'case "$1" in -w*) echo "base64: invalid option -- w" >&2; exit 64 ;; esac\n'
+                              'exec "%s" "$@"\n' % real_base64),
+                   ("git", '[ -z "${GIT_STUB-}" ] || exit 1\n'
+                           'case "$1" in --version) echo "git version 2.39.5 (Apple Git-154)" ;;\n'
+                           '  clone) printf "%s" "$GIT_CONFIG_VALUE_0" > "$HEADER_LOG" ;; esac\n')):
+    (macbin / tool).write_text("#!/bin/sh\n" + body)
+    (macbin / tool).chmod(0o755)
+mac = {"PATH": "%s:%s" % (macbin, env["PATH"])}
+mac_nesti = str(mac_root / "scripts" / "nesti")
+result = launcher("/arch", script=mac_nesti, **mac)
+check(result.stdout.splitlines()[-1] == "OPEN 1:%s/state/architecture.html" % mac_root,
+      "/arch opens the page by its path (a space in the checkout path stays intact)")
+result = launcher("/stats", script=mac_nesti, **mac)
+check(result.stdout.splitlines()[-1] == "OPEN 1:http://127.0.0.1:8790/", "/stats opens the live page URL")
+result = launcher("/arch", "--json", script=mac_nesti, **mac)
+check("OPEN" not in result.stdout, "/arch --json opens nothing")
+
+result = subprocess.run(["bash", str(mac_root / "install.sh"), "--yes"], env=dict(env, GIT_STUB="1", **mac),
+                        stdin=subprocess.DEVNULL, capture_output=True, text=True)
+check(result.returncode == 1 and "xcode-select --install" in result.stderr and not (mac_root / ".env").exists(),
+      "install.sh: the Command Line Tools git stub stops the prerequisites with the xcode-select hint")
+
+installer = (REPO / "install.sh").read_text()
+clone_function = installer[installer.index("clone_https() {"):installer.index('if [ -e "$PROJECT_CHECKOUT" ]')]
+credential = "oauth2:" + "glpat-" + "x" * 80  # longer than one 76-column base64 line
+header_log = BASE / "header.txt"
+script = ('set -Eeuo pipefail\ndie() { echo "$*" >&2; exit 1; }\nPROJECT_CHECKOUT=%s\n%s\n'
+          'clone_https https://gitlab.test "$CREDENTIAL" https://gitlab.test/g/p.git\n'
+          % (BASE / "checkout", clone_function))
+result = subprocess.run(["bash", "-c", script], env=dict(env, CREDENTIAL=credential, HEADER_LOG=str(header_log), **mac),
+                        capture_output=True, text=True)
+check(result.returncode == 0 and header_log.read_text()
+      == "Authorization: Basic " + base64.b64encode(credential.encode()).decode(),
+      "install.sh: BSD base64 (no -w) still yields the one-line Basic header for the HTTPS clone")
+
+path_block = installer[installer.index('if [ "$WINDOWS" -eq 1 ]; then\n    # Put the launcher'):installer.index("# --- 10.")]
+yes_no_function = installer[installer.index("yes_no() {"):installer.index("valid_url()")]
+path_script = ('set -Eeuo pipefail\nINTERACTIVE=0 WINDOWS=0\nLAUNCHER="$HOME/.local/bin/nesti"\n'
+               'mkdir -p "$HOME/.local/bin" && touch "$LAUNCHER"\n%s\n%s' % (yes_no_function, path_block))
+path_line = 'export PATH="$HOME/.local/bin:$PATH"'
+
+
+def path_step(home, system, shell):
+    return subprocess.run(["bash", "-c", path_script], capture_output=True, text=True,
+                          env=dict(env, HOME=str(home), SYSTEM=system, SHELL=shell))
+
+
+zsh_home, bash_home, linux_home = BASE / "zsh-home", BASE / "bash-home", BASE / "linux-home"
+runs = [path_step(zsh_home, "Darwin", "/bin/zsh") for _ in range(2)]
+check(all(r.returncode == 0 and "open a new terminal" in r.stdout for r in runs)
+      and (zsh_home / ".zprofile").read_text().splitlines().count(path_line) == 1,
+      "zsh on macOS: ~/.local/bin is added to ~/.zprofile once, however often install.sh runs")
+result = path_step(bash_home, "Darwin", "/bin/bash")
+check(result.returncode == 0 and path_line in result.stderr and not (bash_home / ".zprofile").exists(),
+      "another macOS shell: the exact PATH line is printed, no profile is edited")
+result = path_step(linux_home, "Linux", "/bin/zsh")
+check(result.returncode == 0 and "add it to use 'nesti'" in result.stderr and not (linux_home / ".zprofile").exists(),
+      "Linux keeps the plain warning")
 
 print("\n%s" % ("All checks passed." if not _failures else "%d check(s) FAILED." % _failures))
 _TMP.cleanup()
