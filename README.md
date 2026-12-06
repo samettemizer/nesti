@@ -50,8 +50,8 @@ Write the issue in English and add the opt-in label (`GITLAB_ISSUE_LABEL`, or
 [ISSUE_GUIDELINE.md](ISSUE_GUIDELINE.md) for examples.
 
 Nesti locks the issue with `<label>::in-progress`; add `<label>::pause` to
-pause it. On success it removes the lock and posts the MR/PR link
-(`Closes #<iid>`); after exhausted retries it posts the failure.
+pause it. On success it removes the lock, posts the MR/PR link
+(`Closes #<iid>`) and closes the issue; after exhausted retries it posts the failure.
 
 ## Laravel 13 + PrimeVue 5 Role
 
