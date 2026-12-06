@@ -61,6 +61,12 @@ logger = logging.getLogger("oauth-cli")
 _DEFAULT_REDIS_URL = "redis://nesti-redis:6379/0"
 _OAUTH_PREFIX = "ai-dev:oauth:tokens:"
 _MODEL_PREFIX = "nesti:provider:model:"
+_PRIORITY_KEY = "nesti:provider:priority"
+_INACTIVE_KEY = "nesti:provider:inactive"
+# Every provider that takes part in the priority; unlisted ones follow in this order.
+PRIORITY_PROVIDERS = ("claude", "chatgpt", "antigravity", "openrouter", "deepseek", "anthropic")
+PLATFORM_PROVIDERS = ("openrouter", "deepseek", "anthropic")
+_API_ENABLED_DEFAULTS = {"openrouter": "false", "deepseek": "true", "anthropic": "false"}
 MODEL_ENV_VARS = {"openrouter": "OPENROUTER_MODEL"}
 OPENROUTER_API_BASE = "https://openrouter.ai/api/v1"
 # Cloud Code serves only callers that identify as Antigravity: without
@@ -919,6 +925,43 @@ class TokenStore:
         else:
             self._memory.pop(key, None)
 
+    def get_priority(self) -> str | None:
+        """Read the provider priority saved by `nesti /provider priority`."""
+        return self._redis.get(_PRIORITY_KEY) if self._available else self._memory.get(_PRIORITY_KEY)
+
+    def save_priority(self, value: str) -> None:
+        """Store the provider priority (comma list)."""
+        if self._available:
+            self._redis.set(_PRIORITY_KEY, value)
+        else:
+            self._memory[_PRIORITY_KEY] = value
+
+    def delete_priority(self) -> None:
+        """Remove the saved priority, restoring NESTI_PROVIDER_PRIORITY."""
+        if self._available:
+            self._redis.delete(_PRIORITY_KEY)
+        else:
+            self._memory.pop(_PRIORITY_KEY, None)
+
+    def get_inactive(self) -> set[str]:
+        """Providers switched off with `nesti /provider deactivate`."""
+        raw = self._redis.get(_INACTIVE_KEY) if self._available else self._memory.get(_INACTIVE_KEY)
+        return {name for name in (raw or "").split(",") if name}
+
+    def save_inactive(self, names: set[str]) -> None:
+        """Store the inactive providers; an empty set deletes the key."""
+        if not names:
+            if self._available:
+                self._redis.delete(_INACTIVE_KEY)
+            else:
+                self._memory.pop(_INACTIVE_KEY, None)
+            return
+        value = ",".join(sorted(names))
+        if self._available:
+            self._redis.set(_INACTIVE_KEY, value)
+        else:
+            self._memory[_INACTIVE_KEY] = value
+
 
 def configured_model(store: TokenStore, provider_name: str) -> str:
     """Resolve CLI selection before environment; never guess during a Redis outage."""
@@ -927,6 +970,26 @@ def configured_model(store: TokenStore, provider_name: str) -> str:
     if not store.available:
         raise RuntimeError("Cannot read model selection: Redis is unavailable.")
     return store.get_model(provider_name) or os.environ.get(MODEL_ENV_VARS[provider_name], "").strip()
+
+
+def platform_enabled(name: str) -> bool:
+    """The Platform API's <NAME>_API_ENABLED flag (no key check)."""
+    return os.environ.get(f"{name.upper()}_API_ENABLED", _API_ENABLED_DEFAULTS[name]).strip().lower() == "true"
+
+
+def provider_priority(saved: str | None) -> list[str]:
+    """Saved (else NESTI_PROVIDER_PRIORITY) order first, then every other PRIORITY_PROVIDERS name."""
+    raw = saved or os.environ.get("NESTI_PROVIDER_PRIORITY", "")
+    order: list[str] = []
+    for item in raw.split(","):
+        name = item.strip().lower()
+        if not name or name in order:
+            continue
+        if name not in PRIORITY_PROVIDERS:
+            logger.warning("Unknown provider '%s' in the provider priority – ignored.", name)
+            continue
+        order.append(name)
+    return order + [name for name in PRIORITY_PROVIDERS if name not in order]
 
 
 def fetch_usage(store: TokenStore, name: str, token_data: Dict[str, Any]) -> Dict[str, Any]:
@@ -964,6 +1027,10 @@ def print_help() -> None:
     print("  /provider model <name>                 Show the selected planner/coder model")
     print("  /provider model <name> <model-id>      Persist a model selection (currently: openrouter)")
     print("  /provider model <name> --reset        Restore the environment model setting")
+    print("  /provider priority [--json]            Show the order of authenticated consumers and enabled Platform APIs")
+    print("  /provider priority <a,b,...>           Put these providers first, in this order (next issue)")
+    print("  /provider priority --reset             Restore the NESTI_PROVIDER_PRIORITY order")
+    print("  /provider activate|deactivate <name>   Use or skip a provider without logging out or changing *_API_ENABLED")
     print("  /usage                                 Show consumer quota and OpenRouter API-key USD usage")
     print("  /boost                                 Run Laravel Boost convention discovery and rebuild <NESTI_PROJECT_PATH>/.omp")
     print("  /arch [--json]                         Show the project architecture (host launcher opens the page) or print layout.json")
@@ -1236,6 +1303,85 @@ def _format_usage_line(name: str, usage: Dict[str, Any]) -> str:
     return line
 
 
+def _provider_rows(store: TokenStore) -> list[dict]:
+    """Usable providers in priority order with kind and activation; no secrets."""
+    inactive = store.get_inactive()
+    rows = []
+    for name in provider_priority(store.get_priority()):
+        platform = name in PLATFORM_PROVIDERS
+        if platform:
+            usable = platform_enabled(name) and bool(os.environ.get(f"{name.upper()}_API_KEY", "").strip())
+        else:
+            usable = store.get_token(name) is not None
+        if usable:
+            rows.append({"name": name, "kind": "platform" if platform else "consumer", "active": name not in inactive})
+    return rows
+
+
+def _print_priority(store: TokenStore) -> None:
+    rows = _provider_rows(store)
+    if not rows:
+        print("No authenticated consumer subscription or enabled Platform API. Log in with "
+              "'nesti /provider login <name>' or set <NAME>_API_ENABLED=true and its key in .env.")
+        return
+    print("Provider priority (tried first to last):")
+    for i, row in enumerate(rows, 1):
+        kind = "api" if row["kind"] == "platform" else "consumer"
+        print(f"  {i}. {row['name']} ({kind})" + ("" if row["active"] else "  [inactive]"))
+
+
+def _check_provider(name: str) -> None:
+    if name not in PRIORITY_PROVIDERS:
+        raise ValueError(f"Unknown provider '{name}'. Known: {', '.join(PRIORITY_PROVIDERS)}")
+
+
+def _cmd_provider_priority(store: TokenStore, value: str | None, json_output: bool) -> None:
+    """Show, set (listed names first) or reset the provider priority."""
+    if value is None:
+        if json_output:
+            print(json.dumps(_provider_rows(store)))
+        else:
+            _print_priority(store)
+        return
+    if value == "--reset":
+        store.delete_priority()
+        if store.get_priority() is not None:
+            raise RuntimeError("Priority reset could not be verified.")
+        print("Priority restored from NESTI_PROVIDER_PRIORITY; effective from the next issue.")
+        _print_priority(store)
+        return
+    names = [item.strip().lower() for item in value.split(",") if item.strip()]
+    if not names:
+        raise ValueError("Give providers as a comma list, e.g. claude,openrouter.")
+    seen: set[str] = set()
+    for name in names:
+        _check_provider(name)
+        if name in seen:
+            raise ValueError(f"'{name}' listed twice.")
+        seen.add(name)
+    merged = ",".join(names + [n for n in provider_priority(store.get_priority()) if n not in seen])
+    store.save_priority(merged)
+    if store.get_priority() != merged:
+        raise RuntimeError("Priority could not be verified.")
+    print("Saved; effective from the next issue.")
+    _print_priority(store)
+
+
+def _cmd_provider_active(store: TokenStore, name: str, active: bool) -> None:
+    """Switch a provider on or off without touching login or API flags."""
+    _check_provider(name)
+    inactive = store.get_inactive()
+    if active:
+        inactive.discard(name)
+    else:
+        inactive.add(name)
+    store.save_inactive(inactive)
+    if store.get_inactive() != inactive:
+        raise RuntimeError("Activation could not be verified.")
+    print(f"{name}: {'active' if active else 'inactive'} "
+          "(effective on the next provider call; login and API flags unchanged)")
+
+
 def main() -> None:
     """Dispatch CLI commands; only /boost (and /arch resolving a new layout) call an LLM."""
     if len(sys.argv) < 2:
@@ -1306,6 +1452,21 @@ def main() -> None:
                 if name in RISK_NOTICES:
                     status += " [accepted-risk provider — 'login' prints why]"
                 print(f"  - {name}{status}")
+        elif args[0] == "priority" and (args[1:] in ([], ["--json"]) or len(args) == 2):
+            try:
+                if args[1:] in ([], ["--json"]):
+                    _cmd_provider_priority(store, None, args[1:] == ["--json"])
+                else:
+                    _cmd_provider_priority(store, args[1], False)
+            except (redis.RedisError, ValueError, RuntimeError) as exc:
+                print(f"Error: {exc}")
+                sys.exit(1)
+        elif args[0] in ("activate", "deactivate") and len(args) == 2:
+            try:
+                _cmd_provider_active(store, args[1], args[0] == "activate")
+            except (redis.RedisError, ValueError, RuntimeError) as exc:
+                print(f"Error: {exc}")
+                sys.exit(1)
         elif args[0] == "model" and len(args) in (2, 3):
             try:
                 _cmd_provider_model(store, args[1], args[2] if len(args) == 3 else None)

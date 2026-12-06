@@ -362,9 +362,9 @@ class EnvAtBuild(FakeRunner):
 migrate_root = BASE / "migrate"
 migrate_root.mkdir()
 env_file = migrate_root / ".env"
-env_file.write_bytes(b"# chatgpt-plus\r\nNESTI_CONSUMER_PRIORITY=claude, chatgpt-plus ,copilot\r\nOTHER=chatgpt-plus\r\n")
+env_file.write_bytes(b"# chatgpt-plus\r\nNESTI_PROVIDER_PRIORITY=claude, chatgpt-plus ,copilot\r\nOTHER=chatgpt-plus\r\n")
 env_file.chmod(0o600)
-migrated = b"# chatgpt-plus\r\nNESTI_CONSUMER_PRIORITY=claude, chatgpt ,copilot\r\nOTHER=chatgpt-plus\r\n"
+migrated = b"# chatgpt-plus\r\nNESTI_PROVIDER_PRIORITY=claude, chatgpt ,copilot\r\nOTHER=chatgpt-plus\r\n"
 code, out, err, runner, _ = run_main(migrate_root, ["apply", "v0.5.3", "v0.6.0"], runner=EnvAtBuild())
 check(code == 0 and env_file.read_bytes() == migrated and runner.env_at_build == migrated
       and env_file.stat().st_mode & 0o777 == 0o600 and "Renamed chatgpt-plus to chatgpt" in out,
@@ -373,18 +373,28 @@ code, out, err, runner, _ = run_main(migrate_root, ["apply", "v0.5.3", "v0.6.0"]
 check(code == 0 and env_file.read_bytes() == migrated and "Renamed" not in out and runner.argvs()[-1] == rename_token,
       "second apply: .env unchanged; the Redis move (RENAMENX, a no-op once moved) runs again")
 for before, after, label in (
-        (b"NESTI_CONSUMER_PRIORITY=chatgpt-plus,claude,chatgpt\n", b"NESTI_CONSUMER_PRIORITY=claude,chatgpt\n",
+        (b"NESTI_PROVIDER_PRIORITY=chatgpt-plus,claude,chatgpt\n", b"NESTI_PROVIDER_PRIORITY=claude,chatgpt\n",
          "chatgpt already listed: old item dropped, no duplicate"),
-        (b'X=1\nNESTI_CONSUMER_PRIORITY="claude,ChatGPT-Plus"', b'X=1\nNESTI_CONSUMER_PRIORITY="claude,chatgpt"',
+        (b'X=1\nNESTI_PROVIDER_PRIORITY="claude,ChatGPT-Plus"', b'X=1\nNESTI_PROVIDER_PRIORITY="claude,chatgpt"',
          "quoted value without a final newline: quotes kept"),
-        (b"NESTI_CONSUMER_PRIORITY=claude,chatgpt-plusx\nMY_NESTI_CONSUMER_PRIORITY=chatgpt-plus\n", None,
+        (b"NESTI_PROVIDER_PRIORITY=claude,chatgpt-plusx\nMY_NESTI_PROVIDER_PRIORITY=chatgpt-plus\n", None,
          "exact list item and key only: no change"),
-        (b"NESTI_CONSUMER_PRIORITY=claude,copilot\n", None, "no chatgpt-plus: no change")):
+        (b"NESTI_PROVIDER_PRIORITY=claude,copilot\n", None, "no chatgpt-plus: no change")):
     env_file.write_bytes(before)
     changed = nu.migrate_env(str(migrate_root))
-    check(changed == (after is not None) and env_file.read_bytes() == (after or before), label)
+    check(bool(changed) == (after is not None) and env_file.read_bytes() == (after or before), label)
+for before, after, label in (
+        (b"NESTI_FORGE=github\nGITLAB_ISSUE_LABEL=a\nNESTI_GITHUB_ISSUE_LABEL=b\r\nNESTI_CONSUMER_PRIORITY=claude\n",
+         b"NESTI_FORGE=github\nNESTI_ISSUE_LABEL=b\r\nNESTI_PROVIDER_PRIORITY=claude\n",
+         "GitHub forge: its label moves to NESTI_ISSUE_LABEL, the other is dropped, the priority key is renamed"),
+        (b"GITLAB_ISSUE_LABEL=x\n", b"NESTI_ISSUE_LABEL=x\n", "no NESTI_FORGE: the GitLab label moves"),
+        (b"NESTI_ISSUE_LABEL=y\nGITLAB_ISSUE_LABEL=x\n", b"NESTI_ISSUE_LABEL=y\n",
+         "an existing NESTI_ISSUE_LABEL wins; the old key is dropped")):
+    env_file.write_bytes(before)
+    check(nu.migrate_env(str(migrate_root)) and env_file.read_bytes() == after, label)
+    check(nu.migrate_env(str(migrate_root)) == [] and env_file.read_bytes() == after, label + " (second run: no change)")
 env_file.unlink()
-check(nu.migrate_env(str(migrate_root)) is False and not env_file.exists(), "missing .env: no-op, not created")
+check(nu.migrate_env(str(migrate_root)) == [] and not env_file.exists(), "missing .env: no-op, not created")
 
 check(rename_token in runner.argvs() and runner.argvs().index(rename_token) > runner.argvs().index(
     ["docker", "exec", "nesti-orchestrator", "nesti", "/provider"]), "Redis login move runs after the orchestrator answers")

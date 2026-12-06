@@ -24,9 +24,10 @@ flowchart LR
     D -->|Retry| C
 ```
 
-- Providers: Consumer Subscriptions first, then OpenRouter (or other platform
-  gateway APIs). Paid APIs need explicit [configuration](#configuration); local
-  LLM tiers are off by default (they need strong GPU hardware).
+- Providers: subscriptions and paid APIs in your own order
+  (`nesti /provider priority`). Paid APIs need
+  [configuration](#configuration); local LLM tiers are off by default (they
+  need strong GPU hardware).
 - Gates run **PHPUnit → OpenAPI → Vitest → Playwright**, chosen by the changed
   files: backend → PHPUnit (+ OpenAPI on API changes), SPA → Vitest +
   Playwright, both → backend and SPA gates, neither → PHPUnit.
@@ -35,18 +36,26 @@ flowchart LR
 
 ---
 
-<p>
-  <a href="https://www.youtube.com/watch?v=ua7AfRvcorw">
-    <img src="./assets/remotion-video-challenge.png" alt="Nesti Remotion video challenge — watch on YouTube" width="512" />
-  </a>
-</p>
+## What do you need?
 
-Use Nesti on its own, or pair it with the [nestiworks](https://github.com/samettemizer/nestiworks/tree/main/laravel) plugin to take on escalated tasks.
+If your team lead only wanted a task *coded* and never asked how it went, the
+[nestiworks](https://github.com/samettemizer/nestiworks/tree/main/laravel)
+plugin would be enough.
+
+But your inner voice says:
+
+> Nobody expects me to deliver in seconds. If smaller, slower models could do
+> the same job instead of large ones, even better. And if each issue kept its
+> own history on GitHub/GitLab, I'd have a place to look when someone asks
+> what happened.
+
+The best part: Nesti keeps that history only for your own work, without ever
+touching your team's real issue tracker (Jira, Redmine, Trello).
 
 ## Issue Intake (GitLab or GitHub Issues)
 
-Write the issue in English and add the opt-in label (`GITLAB_ISSUE_LABEL`, or
-`NESTI_GITHUB_ISSUE_LABEL` on GitHub; default `nesti`). See
+Write the issue in English and add the opt-in label (`NESTI_ISSUE_LABEL`,
+default `nesti`). See
 [ISSUE_GUIDELINE.md](ISSUE_GUIDELINE.md) for examples.
 
 Nesti locks the issue with `<label>::in-progress`; add `<label>::pause` to
@@ -192,7 +201,8 @@ subscription bills, and an unpriced model is not proof of zero cost.*
 
 ## Consumer Subscriptions & Quota
 
-Supported providers: `openrouter`, `claude`, `antigravity`, `chatgpt`. On test
+Supported providers: `openrouter`, `claude`, `antigravity`, `chatgpt`. Reorder or
+switch them off in the `nesti` menu (Provider priority). On test
 failures Nesti checks quota and sends low-capacity Telegram warnings when configured.
 
 <table>
@@ -231,7 +241,7 @@ See [`.env.example`](.env.example):
 - Required: `GITLAB_URL`, `GITLAB_TOKEN`, `GITLAB_PROJECT_PATH` (with
   `NESTI_FORGE=github`: `NESTI_GITHUB_REPOSITORY`, `NESTI_GITHUB_TOKEN`) and
   at least one usable LLM provider.
-- `NESTI_CONSUMER_PRIORITY` orders subscriptions.
+- `NESTI_PROVIDER_PRIORITY` sets the initial provider order.
 - Paid APIs need both `*_API_ENABLED=true` and their API key; a disabled flag
   prevents billing even with a key set.
 - Recreate the containers after editing `.env`.

@@ -956,7 +956,7 @@ def node_setup(state: IssueState) -> dict:
     """
     Lock the issue (status → in-progress), then create the tempdir workspace,
     clone the repo, resolve its layout and create the branch.
-    Put the coder chain back on its head tier: ``_llm`` lives for the whole
+    Re-read the provider priority and put the coder chain back on its head tier: ``_llm`` lives for the whole
     loop process, and one issue's escalations must not start the next one.
 
     Only a verified claim continues: the lock refuses an issue that stopped
@@ -971,7 +971,7 @@ def node_setup(state: IssueState) -> dict:
     logger.debug("→ node_setup")
     issue_id = state["issue_id"]
     subject = state.get("subject", f"issue-{issue_id}")
-    _llm.reset_coder_tier()
+    _llm.apply_provider_priority()
 
     # Lock first so no other worker grabs the issue during the clone.
     lock = tool_issue_set_status(issue_id, "in_progress")

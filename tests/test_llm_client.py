@@ -240,6 +240,7 @@ class ProviderBoundaryTests(unittest.TestCase):
                 class Provider:
                     available = True
                     caches_user_prefix = False
+                    provider_key = ""
                     label = name = "offline test provider"
 
                     def __init__(self, fail):

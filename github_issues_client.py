@@ -110,7 +110,7 @@ class GitHubIssuesClient:
         self.base_url = api_url()
         self.project_path = forge.path()
         self.issue_label = (
-            os.environ.get("NESTI_GITHUB_ISSUE_LABEL", _DEFAULT_ISSUE_LABEL).strip()
+            os.environ.get("NESTI_ISSUE_LABEL", _DEFAULT_ISSUE_LABEL).strip()
             or _DEFAULT_ISSUE_LABEL
         )
         self.in_progress_label = f"{self.issue_label}{_IN_PROGRESS_SUFFIX}"

@@ -35,8 +35,8 @@ otherwise, but output quality drops significantly.
 
 ## Labels
 
-- **Opt in:** add the label set by `GITLAB_ISSUE_LABEL` (GitHub:
-  `NESTI_GITHUB_ISSUE_LABEL`; default `nesti`). Unlabelled issues are never touched.
+- **Opt in:** add the label set by `NESTI_ISSUE_LABEL`
+  (default `nesti`). Unlabelled issues are never touched.
 - **Lock:** Nesti adds `<label>::in-progress` while it works; do not add or
   remove it by hand. The issue text is read at pickup, so later edits are
   ignored by the running job.

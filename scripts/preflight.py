@@ -5,7 +5,7 @@ scripts/preflight.py – verify every external dependency before a live run.
 Prints one line per check and exits non-zero on the first HARD failure, so a
 live run is never started against a half-configured environment.  Checks are
 ordered cheapest-first: configuration, then the forge's (GitLab or GitHub)
-issues, then its repository, then a consumer-first LLM probe, then the local
+issues, then its repository, then an LLM probe in provider-priority order, then the local
 Docker/corpus state.
 
 Usage:
@@ -33,6 +33,7 @@ load_dotenv()
 
 import skill_catalog  # noqa: E402  (after load_dotenv, like the orchestrator)
 import forge  # noqa: E402
+from scripts.oauth import PLATFORM_PROVIDERS, platform_enabled  # noqa: E402
 
 _REQUEST_TIMEOUT = 15
 _PLACEHOLDER_MARKERS = ("your_", "_here", "changeme", "xxx")
@@ -104,18 +105,18 @@ def check_configuration() -> None:
         shown = value if name.endswith(("URL", "PATH", "PROJECT_ID", "REPOSITORY")) else f"set ({len(value)} chars)"
         _ok(name, shown)
 
-    for provider, default in (("OPENROUTER", "false"), ("DEEPSEEK", "true"), ("ANTHROPIC", "false")):
-        if os.environ.get(f"{provider}_API_ENABLED", default).strip().lower() != "true":
-            _ok(f"{provider} API", "disabled")
+    for provider in PLATFORM_PROVIDERS:
+        if not platform_enabled(provider):
+            _ok(f"{provider.upper()} API", "disabled")
             continue
-        key_name = f"{provider}_API_KEY"
+        key_name = f"{provider.upper()}_API_KEY"
         key = os.environ.get(key_name, "").strip()
         if not key:
             _warn(key_name, "absent; this API tier will be skipped")
             continue
         if _is_placeholder(key):
             _fail(key_name, "enabled API still has a placeholder key")
-        _ok(key_name, "configured; used only after consumer and local tiers")
+        _ok(key_name, "configured; order set by the provider priority")
 
 
 
@@ -414,7 +415,7 @@ def check_vector_memory() -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--skip-llm", action="store_true",
-                        help="skip the consumer-first inference probe (may use a billed fallback)")
+                        help="skip the inference probe (may use a billed Platform API)")
     parser.add_argument("--skip-docker", action="store_true",
                         help="skip the Docker daemon and sandbox-image checks")
     args = parser.parse_args()

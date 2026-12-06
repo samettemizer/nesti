@@ -26,7 +26,7 @@ labels:
 A pending issue whose latest trusted failed-run marker matches its current
 title, description and target-branch HEAD is skipped: nothing changed since.
 
-``<label>`` comes from GITLAB_ISSUE_LABEL (default "nesti"), so Nesti never
+``<label>`` comes from NESTI_ISSUE_LABEL (default "nesti"), so Nesti never
 touches an issue a human opened for discussion: intake is opt-in.
 
 Scoped labels (the ``::`` form) are mutually exclusive within their scope in
@@ -71,7 +71,7 @@ class GitLabIssuesClient:
         self.token = os.environ["GITLAB_TOKEN"]
         self.project_path = forge.path()
         self.issue_label = (
-            os.environ.get("GITLAB_ISSUE_LABEL", _DEFAULT_ISSUE_LABEL).strip()
+            os.environ.get("NESTI_ISSUE_LABEL", _DEFAULT_ISSUE_LABEL).strip()
             or _DEFAULT_ISSUE_LABEL
         )
         self.in_progress_label = f"{self.issue_label}{_IN_PROGRESS_SUFFIX}"

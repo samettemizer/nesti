@@ -208,7 +208,7 @@ def tool_issue_list_pending() -> dict:
     List pending issues for the configured project, oldest first.
     result: list of issue dicts (possibly empty).
 
-    Pending means: open, carrying the opt-in GITLAB_ISSUE_LABEL and carrying
+    Pending means: open, carrying the opt-in NESTI_ISSUE_LABEL and carrying
     neither the ``<label>::in-progress`` lock nor the ``<label>::pause`` hold.
     """
     try:

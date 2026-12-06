@@ -1,9 +1,9 @@
 # Nesti – Claude Project Rules
 
 Nesti is an autonomous orchestrator: a developer opens an English GitLab issue
-with the opt-in label (`GITLAB_ISSUE_LABEL`, default `nesti`) and the LangGraph
+with the opt-in label (`NESTI_ISSUE_LABEL`, default `nesti`) and the LangGraph
 pipeline drives it to a **Laravel 13 + PrimeVue 5** Merge Request — planning and
-coding through a consumer-first LLM cascade, then gating on PHPUnit → OpenAPI →
+coding through an operator-ordered LLM cascade, then gating on PHPUnit → OpenAPI →
 Vitest → Playwright in ephemeral Docker sandboxes. `nesti-mcp` exposes the same
 tool layer to MCP clients alongside the orchestrator and makes no LLM calls. An
 issue may be backend, frontend or both; Nesti is not a PHP-only orchestrator.
@@ -203,17 +203,24 @@ test_live_laravel.py         opt-in real-container proof (Docker + network)
     provider has no quota API, and `node_on_layer_failure`'s quota check
     depends on that honesty to avoid firing (or missing) alerts off
     fabricated numbers.
-27. **Consumer subscriptions are consumed before any per-token API.** The
-    consumer tier is the head of both chains; `DEEPSEEK_API_KEY` /
-    `ANTHROPIC_API_KEY` are the overflow. Never re-order the chains so a
-    billed API runs while a logged-in subscription is still usable, and
-    never put OAuth-token handling back into `AnthropicLLMClient` — that
-    made the API-key tier unreachable whenever a `claude` session existed.
+27. **The provider order is the operator's, never Nesti's.** Both chains
+    follow one provider priority: the order saved by `nesti /provider
+    priority` (Redis `nesti:provider:priority`), else
+    `NESTI_PROVIDER_PRIORITY`, with unlisted providers appended in
+    `scripts/oauth.PRIORITY_PROVIDERS` order; enabled local Ollama tiers
+    follow the list. Consumer subscriptions and Platform APIs are peers —
+    never hard-code a subscriptions-first or API-first order. A provider switched
+    off with `nesti /provider deactivate` (`nesti:provider:inactive`) is
+    skipped without a logout or an `*_API_ENABLED` change. Never put
+    OAuth-token handling back into `AnthropicLLMClient` — that made the
+    API-key tier unreachable whenever a `claude` session existed.
 28. **Provider availability is re-checked before every attempt.** Build the
     consumer clients unconditionally and let `available` decide; snapshotting
     login state at construction strands `nesti /provider login|logout` behind
     a container restart, because `graph/nodes.py` holds one module-level
-    `LLMClient`.
+    `LLMClient`. The priority is re-read at the start of every issue
+    (`LLMClient.apply_provider_priority()` in `node_setup`); activation is
+    re-checked before every attempt.
 29. **The task scope shapes prompts only — never a test gate.** Layers follow
     the files the change touched (`run_phpunit` / `run_openapi` /
     `run_frontend`), not the repository and not the scope. An uncertain scope
@@ -353,6 +360,7 @@ test_live_laravel.py         opt-in real-container proof (Docker + network)
 | MCP clients (stdio) | `mcp_server/server.py` | tools registered at import; served via `app.run_stdio_async()` |
 | `skill_loader.py` | callers | `load_skills(issue)` never raises, returns `list[Skill]` |
 | `telegram_notifier.py` | callers | `notify(msg)` never raises |
+| `llm_client.py` | `scripts/oauth.py` | `provider_priority(saved)` → every `PRIORITY_PROVIDERS` name, saved/env order first; `TokenStore.get_inactive()` → `set[str]` |
 | `graph/tools.py` | `scripts/oauth.py` | `TokenStore` — degrades to in-memory on a Redis outage, never raises; `fetch_usage(store, name, token_data)` renews + persists credentials before `get_usage()` |
 | `graph/nodes.py` | `graph/tools.py` | `tool_quota_check()` → `{"success": bool, "result": {<provider>: {"remaining": int\|None, ...}}}` |
 | `llm_client.py` | `scripts/oauth.py` | `PROVIDERS[key].fresh_credentials(token_data)` → usable `token_data`; caller persists it when it differs |

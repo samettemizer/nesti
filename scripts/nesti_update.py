@@ -45,7 +45,11 @@ UNKNOWN_VERSION = ("cannot determine the installed version: no vX.Y.Z release ta
                    "(run 'git fetch --tags' in %s, or reinstall Nesti with 'git clone')")
 # One-time move of the ChatGPT subscription from its old provider name chatgpt-plus to chatgpt.
 LEGACY_CHATGPT, CHATGPT = b"chatgpt-plus", b"chatgpt"
-PRIORITY_RE = re.compile(br"(NESTI_CONSUMER_PRIORITY=)(.*?)(\r?\n?)")
+PRIORITY_RE = re.compile(br"(NESTI_(?:CONSUMER|PROVIDER)_PRIORITY=)(.*?)(\r?\n?)")
+# Old setting names in .env move to the current ones once.
+LEGACY_PRIORITY_KEY, PRIORITY_KEY = b"NESTI_CONSUMER_PRIORITY=", b"NESTI_PROVIDER_PRIORITY="
+LABEL_KEY = b"NESTI_ISSUE_LABEL="
+LEGACY_LABEL_KEYS = ((b"gitlab", b"GITLAB_ISSUE_LABEL="), (b"github", b"NESTI_GITHUB_ISSUE_LABEL="))
 RENAME_TOKEN = ("import os, redis\n"
                 "r = redis.from_url(os.environ.get('REDIS_URL', 'redis://nesti-redis:6379/0'))\n"
                 "if r.exists('ai-dev:oauth:tokens:chatgpt-plus'):\n"
@@ -352,17 +356,8 @@ def update(root: str) -> int:
                             installed or "unknown", latest], cwd=root)
 
 
-def migrate_env(root: str) -> bool:
-    """Rename chatgpt-plus to chatgpt in .env's NESTI_CONSUMER_PRIORITY (dropped when chatgpt is listed).
-
-    Only that list item changes; every other byte stays. True when .env was rewritten.
-    """
-    path = os.path.join(root, ".env")
-    try:
-        with open(path, "rb") as handle:
-            lines = handle.read().splitlines(True)
-    except FileNotFoundError:
-        return False
+def _rename_chatgpt(lines: List[bytes]) -> bool:
+    """Rename chatgpt-plus to chatgpt in the priority list (dropped when chatgpt is listed)."""
     changed = False
     for index, line in enumerate(lines):
         match = PRIORITY_RE.fullmatch(line)
@@ -385,10 +380,62 @@ def migrate_env(root: str) -> bool:
         inner = b",".join(kept)
         lines[index] = match.group(1) + (value[:1] + inner + value[-1:] if quoted else inner) + match.group(3)
         changed = True
-    if changed:
+    return changed
+
+
+def migrate_env(root: str) -> List[str]:
+    """Move .env's old setting names to the current ones; values and every other byte stay.
+
+    NESTI_CONSUMER_PRIORITY becomes NESTI_PROVIDER_PRIORITY (chatgpt-plus → chatgpt in it), and the
+    forge's GITLAB_ISSUE_LABEL / NESTI_GITHUB_ISSUE_LABEL becomes NESTI_ISSUE_LABEL. Returns one
+    message per change; [] when .env is missing or already current.
+    """
+    path = os.path.join(root, ".env")
+    try:
+        with open(path, "rb") as handle:
+            lines = handle.read().splitlines(True)
+    except FileNotFoundError:
+        return []
+    messages = []
+    renamed = any(line.startswith(PRIORITY_KEY) for line in lines)
+    removed = False
+    for index in reversed([i for i, line in enumerate(lines) if line.startswith(LEGACY_PRIORITY_KEY)]):
+        if not renamed and not any(line.startswith(LEGACY_PRIORITY_KEY) for line in lines[:index]):
+            lines[index] = PRIORITY_KEY + lines[index][len(LEGACY_PRIORITY_KEY):]
+            messages.insert(0, "Renamed NESTI_CONSUMER_PRIORITY to NESTI_PROVIDER_PRIORITY (.env).")
+        else:
+            del lines[index]
+            removed = True
+    if removed:
+        messages.append("Removed NESTI_CONSUMER_PRIORITY (.env).")
+    if _rename_chatgpt(lines):
+        messages.append("Renamed chatgpt-plus to chatgpt in NESTI_PROVIDER_PRIORITY (.env).")
+    forge = next((line[len(b"NESTI_FORGE="):] for line in lines if line.startswith(b"NESTI_FORGE=")), b"")
+    forge = forge.strip().strip(b"\"'").lower()
+    forge = forge if forge == b"github" else b"gitlab"
+    if not any(line.startswith(LABEL_KEY) for line in lines):
+        legacy = dict(LEGACY_LABEL_KEYS)[forge]
+        for index, line in enumerate(lines):
+            if line.startswith(legacy):
+                lines[index] = LABEL_KEY + line[len(legacy):]
+                messages.append("Moved %s to NESTI_ISSUE_LABEL (.env)." % legacy[:-1].decode())
+                break
+    for _, legacy in LEGACY_LABEL_KEYS:
+        kept = [line for line in lines if not line.startswith(legacy)]
+        if len(kept) != len(lines):
+            lines = kept
+            messages.append("Removed %s (.env)." % legacy[:-1].decode())
+    if messages:
         with open(path, "wb") as handle:  # in place: keeps the file's mode and owner
             handle.write(b"".join(lines))
-    return changed
+    return messages
+
+
+def _migrate_env_command(root: str) -> int:
+    """`nesti_update.py migrate-env` (install.sh): move old .env setting names, print what changed."""
+    for message in migrate_env(root):
+        _say(message)
+    return EXIT_OK
 
 
 def migrate_redis(root: str) -> None:
@@ -402,8 +449,8 @@ def migrate_redis(root: str) -> None:
 def apply(root: str, old: str, new: str) -> int:
     """Rebuild and restart the containers, wait for the orchestrator, refresh .venv (install.sh steps 6, 7, 9)."""
     compose = compose_command(root)
-    if migrate_env(root):
-        _say("Renamed chatgpt-plus to chatgpt in NESTI_CONSUMER_PRIORITY (.env).")
+    for message in migrate_env(root):
+        _say(message)
     retry = "The code is already at %s; after fixing the cause run: %s build && %s up -d" % (
         new, " ".join(compose), " ".join(compose))
     steps = (("Rebuilding containers (this can take a few minutes) ...", compose + ["build"]),
@@ -463,6 +510,8 @@ def main(argv: Optional[List[str]] = None, root: str = ROOT) -> int:
         except Exception:
             pass
         return EXIT_OK
+    if argv == ["migrate-env"]:
+        return _guarded(lambda: _migrate_env_command(root))
     if argv[:1] == ["apply"] and len(argv) == 3:
         return _guarded(lambda: apply(root, argv[1], argv[2]))
     import argparse
