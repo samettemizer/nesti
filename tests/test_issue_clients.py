@@ -27,11 +27,10 @@ import requests
 os.environ["GITLAB_URL"] = "https://gitlab.test"
 os.environ["GITLAB_TOKEN"] = "t"
 os.environ["GITLAB_PROJECT_PATH"] = "ai/hello-world"
-os.environ["GITLAB_ISSUE_LABEL"] = "nesti"
+os.environ["NESTI_ISSUE_LABEL"] = "nesti"
 os.environ["NESTI_GITHUB_REPOSITORY"] = "acme/shop"
 os.environ["NESTI_GITHUB_TOKEN"] = "t"
 os.environ["NESTI_GITHUB_API_URL"] = "https://api.github.test"
-os.environ["NESTI_GITHUB_ISSUE_LABEL"] = "nesti"
 os.environ["REDIS_URL"] = "redis://127.0.0.1:1/0"
 os.environ.pop("NESTI_FORGE", None)
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "WARNING"))

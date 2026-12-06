@@ -1453,6 +1453,7 @@ from llm_client import LLMClient  # noqa: E402
 
 class _StubCoder:
     caches_user_prefix = False
+    provider_key = ""
 
     def __init__(self, name, available=True, fail=False):
         self.name, self.label, self.available, self.fail = name, name, available, fail
@@ -1491,9 +1492,10 @@ except RuntimeError:
 check(_exhausted and _chain.current_coder_name == "none (all exhausted)",
       "every reachable coder failed → exhausted")
 _a.fail = False
-_chain.reset_coder_tier()
+_chain._providers = {"claude": _a, "chatgpt": _b, "antigravity": _c, "openrouter": _d}
+_chain.apply_provider_priority()
 check(_chain.current_coder_name == "A" and _chain.generate_code("s", "u") == "code from A",
-      "reset_coder_tier puts the next issue back on the head of the chain")
+      "apply_provider_priority puts the next issue back on the head of the chain")
 
 # The loop process keeps one LLMClient: a new issue must not inherit the
 # previous issue's exhausted chain (observed live: attempt 1 of the next issue
@@ -1506,6 +1508,36 @@ check(f["mr_url"] == "https://gitlab.example/mr/1220"
       and nodes._llm.current_coder_name != "none (all exhausted)",
       "node_setup resets the coder chain at the start of every issue")
 
+# The provider priority, not a hard-coded tier, orders the chain; activation is read per attempt.
+from unittest.mock import patch as _patch  # noqa: E402
+import scripts.oauth as _prio_oauth  # noqa: E402
+
+
+class _DictRedis(dict):
+    def set(self, key, value):
+        self[key] = value
+
+    def delete(self, key):
+        return self.pop(key, None) is not None
+
+
+_prio_store = _prio_oauth.TokenStore.__new__(_prio_oauth.TokenStore)
+_prio_store._available, _prio_store._memory, _prio_store._redis = True, {}, _DictRedis()
+_pa, _pb = _StubCoder("A"), _StubCoder("B")
+_pa.provider_key, _pb.provider_key = "claude", "openrouter"
+with _patch.dict(os.environ, {"NESTI_PROVIDER_PRIORITY": "openrouter,claude"}), \
+        _patch("llm_client._token_store", return_value=_prio_store):
+    _prio_chain = LLMClient.__new__(LLMClient)
+    _prio_chain._providers = {"claude": _pa, "openrouter": _pb}
+    _prio_chain._hermes = _prio_chain._qwen = _StubCoder("local", available=False)
+    _prio_chain._api_failed_coders = set()
+    _prio_chain.apply_provider_priority()
+    check(_prio_chain.generate_code("s", "u") == "code from B",
+          "NESTI_PROVIDER_PRIORITY puts a Platform API ahead of a subscription")
+    _prio_store.save_inactive({"openrouter"})
+    check(_prio_chain.generate_code("s", "u") == "code from A",
+          "a deactivated provider is skipped on the next call without reapplying the priority")
+
 # Paid APIs must never be contacted when disabled, including below-floor
 # fallback; flags are evaluated again on an already-constructed chain.
 from unittest.mock import patch  # noqa: E402
@@ -1516,7 +1548,7 @@ with patch.dict(os.environ, {
     "ANTHROPIC_API_KEY": "anthropic-test-key",
     "DEEPSEEK_API_ENABLED": "false",
     "ANTHROPIC_API_ENABLED": "false",
-}), patch("llm_client.build_consumer_clients", return_value=[_StubCoder("Consumer")]), \
+}), patch.dict("llm_client._PROVIDER_CLIENTS", {"claude": lambda: _StubCoder("Consumer")}), \
         patch("llm_client.requests.post") as _deep_http, \
         patch("llm_client.anthropic.Anthropic") as _anthropic_sdk:
     _deep_http.return_value.json.return_value = {
@@ -1623,7 +1655,7 @@ with patch.dict(os.environ, {
 }), patch("scripts.oauth.redis.from_url", return_value=_model_redis), \
         patch("scripts.oauth.requests.get") as _catalog_http, \
         patch("llm_client.requests.post") as _model_http, \
-        patch("llm_client.build_consumer_clients", return_value=[_StubCoder("Consumer")]):
+        patch.dict("llm_client._PROVIDER_CLIENTS", {"claude": lambda: _StubCoder("Consumer")}):
     _catalog_http.return_value.json.return_value = {"data": _catalog}
     _store_for_models = _oauth.TokenStore()
     _store_for_models.save_token("claude", {"access_token": "subscription"})
@@ -1712,7 +1744,7 @@ with patch.dict(os.environ, {
             return response
 
         _model_http.side_effect = _openrouter_failure
-        _openrouter_chain.reset_coder_tier()
+        _openrouter_chain.apply_provider_priority()
         _openrouter_chain.generate_code("s", "u")
         check(_openrouter_chain.last_coder_attribution()["provider"] == "DeepSeek"
               and _transport_urls == [
@@ -2026,7 +2058,7 @@ print("\n── Scenario 12d: GitLabIssuesClient intake ──")
 os.environ["GITLAB_URL"] = "https://gitlab.test"
 os.environ["GITLAB_TOKEN"] = "t"
 os.environ["GITLAB_PROJECT_PATH"] = "ai/hello-world"
-os.environ["GITLAB_ISSUE_LABEL"] = "nesti"
+os.environ["NESTI_ISSUE_LABEL"] = "nesti"
 import gitlab_issues_client as gic  # noqa: E402
 
 

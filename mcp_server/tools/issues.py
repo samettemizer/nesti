@@ -31,8 +31,7 @@ def issue_get(issue_id: int) -> dict:
 def issue_list_pending() -> dict:
     """
     List the pending issues in the client's GitLab or GitHub project, oldest first.
-    Pending means the issue is open, carries the opt-in label (GITLAB_ISSUE_LABEL /
-    NESTI_GITHUB_ISSUE_LABEL) and
+    Pending means the issue is open, carries the opt-in label (NESTI_ISSUE_LABEL) and
     carries neither the "<label>::in-progress" lock nor the "<label>::pause"
     hold.
     """

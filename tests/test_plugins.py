@@ -1165,6 +1165,15 @@ with mock.patch.object(nm, "_metadata", return_value=providers), \
     check("openrouter (Authenticated)" in titles
           and models.call_args == mock.call(ui, "openrouter") and not action.called,
           "provider picker opens model browser but defers consumer changes")
+priority_rows = [{"name": "claude", "kind": "consumer", "active": True},
+                 {"name": "openrouter", "kind": "platform", "active": True}]
+for replies, expected in (([1, -1, None], ["/provider", "priority", "openrouter,claude"]),
+                          ([0, "toggle", None], ["/provider", "deactivate", "claude"])):
+    with mock.patch.object(nm, "_metadata", return_value=priority_rows) as rows_call, \
+            mock.patch.object(nm, "_ask", side_effect=replies), mock.patch.object(nm, "_run") as action:
+        nm._priority_menu(MenuUI())
+    check(action.call_args_list == [mock.call(expected)] and rows_call.call_args == mock.call(["/provider", "priority"]),
+          "the priority menu moves a provider or toggles it through the CLI")
 for outcome in (OSError("no docker"), subprocess.TimeoutExpired("docker", 10)):
     with mock.patch.object(nm.subprocess, "run", side_effect=outcome):
         check(not nm._orchestrator_running(), "unavailable Docker disables container actions")

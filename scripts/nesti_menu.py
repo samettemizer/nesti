@@ -120,7 +120,7 @@ def _models_menu(q, name: str) -> None:
         else:
             print("".join(label for _, label in _badges(selected, configured)) + _model_title(selected))
             print("Catalog prices are indicative; routed provider pricing may differ.")
-            print("Selecting a model affects subsequent OpenRouter calls; API enable flags and consumer priority stay unchanged.")
+            print("Selecting a model affects subsequent OpenRouter calls; API enable flags and provider priority stay unchanged.")
             action = _ask(q.select("Model details", choices=["Use this model for Nesti", "Back"]))
             if action is None:
                 return
@@ -147,6 +147,38 @@ def _provider_menu(q) -> None:
             _models_menu(q, selected["name"])
         else:
             print("Consumer account changes here are deferred; existing login/logout commands are unchanged.")
+
+
+def _priority_menu(q) -> None:
+    while True:
+        rows = _metadata(["/provider", "priority"])
+        if rows is None:
+            return
+        if not rows:
+            print("No authenticated consumer subscription or enabled Platform API yet "
+                  "(log in under 'Log in to a provider').")
+            return
+        choices = [q.Choice("%d. %s (%s) — %s" % (i + 1, row["name"], "api" if row["kind"] == "platform" else "consumer",
+                                                 "active" if row["active"] else "inactive"), value=i)
+                   for i, row in enumerate(rows)]
+        i = _ask(q.select("Provider priority (first is tried first)", choices=choices + [q.Choice("Back", value="back")]))
+        if i is None or i == "back":
+            return
+        row = rows[i]
+        action = _ask(q.select(row["name"], choices=[
+            q.Choice("Move up", value=-1, disabled="Already first" if i == 0 else None),
+            q.Choice("Move down", value=1, disabled="Already last" if i == len(rows) - 1 else None),
+            q.Choice("Deactivate" if row["active"] else "Activate", value="toggle"),
+            q.Choice("Back", value="back"),
+        ]))
+        if action is None or action == "back":
+            continue
+        if action == "toggle":
+            _run(["/provider", "deactivate" if row["active"] else "activate", row["name"]])
+        else:
+            names = [r["name"] for r in rows]
+            names[i], names[i + action] = names[i + action], names[i]
+            _run(["/provider", "priority", ",".join(names)])
 
 
 def _ask(question):
@@ -209,7 +241,8 @@ def main() -> int:
                     title += "  error: " + entry["error"]
                 choices.append(q.Choice(title, value=entry))
             for heading, actions in (
-                ("Providers", [("Provider status", "/provider"), ("Log in to a provider", "login"),
+                ("Providers", [("Provider status", "/provider"), ("Provider priority", "priority"),
+                               ("Log in to a provider", "login"),
                                ("Log out of a provider", "logout"), ("Usage and quota", "/usage")]),
                 ("Project", [("Statistics page", "/stats"), ("Architecture page", "/arch"),
                              ("Rebuild conventions (Laravel Boost; calls an LLM)", "/boost")]),
@@ -225,6 +258,8 @@ def main() -> int:
                 _plugin_menu(q, selected)
             elif selected == "/provider":
                 _provider_menu(q)
+            elif selected == "priority":
+                _priority_menu(q)
             elif selected in ("login", "logout"):
                 consumers = _consumers()
                 if consumers is None:

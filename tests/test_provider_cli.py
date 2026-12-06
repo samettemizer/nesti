@@ -17,6 +17,8 @@ sys.path.insert(0, str(REPO))
 
 from scripts import oauth
 
+REAL_TOKEN_STORE = oauth.TokenStore
+
 
 class ProviderCLITest(unittest.TestCase):
     def setUp(self):
@@ -48,6 +50,42 @@ class ProviderCLITest(unittest.TestCase):
             except SystemExit as exc:
                 code = exc.code
         return code, out.getvalue(), err.getvalue()
+
+    def test_priority_and_activation_persist_and_validate(self):
+        class DictRedis(dict):
+            def set(self, key, value):
+                self[key] = value
+
+            def delete(self, key):
+                return self.pop(key, None) is not None
+
+        store = REAL_TOKEN_STORE.__new__(REAL_TOKEN_STORE)
+        store._available, store._memory, store._redis = True, {}, DictRedis()
+        store.save_token("claude", {"access_token": "a"})
+        store.save_token("chatgpt", {"access_token": "b"})
+        env = {"ANTHROPIC_API_ENABLED": "true", "ANTHROPIC_API_KEY": "k", "OPENROUTER_API_ENABLED": "true",
+               "DEEPSEEK_API_KEY": "", "NESTI_PROVIDER_PRIORITY": "claude,chatgpt,openrouter,anthropic"}
+        with patch.dict(os.environ, env), patch.object(oauth, "TokenStore", return_value=store):
+            def rows():
+                code, out, _ = self.cli("/provider", "priority", "--json")
+                self.assertEqual(code, 0)
+                return json.loads(out)
+
+            self.assertEqual([(r["name"], r["kind"], r["active"]) for r in rows()], [
+                ("claude", "consumer", True), ("chatgpt", "consumer", True),
+                ("openrouter", "platform", True), ("anthropic", "platform", True)])
+            self.assertEqual(self.cli("/provider", "priority", "anthropic,claude")[0], 0)
+            self.assertEqual([r["name"] for r in rows()], ["anthropic", "claude", "chatgpt", "openrouter"])
+            self.assertEqual(self.cli("/provider", "deactivate", "chatgpt")[0], 0)
+            self.assertEqual({r["name"]: r["active"] for r in rows()}["chatgpt"], False)
+            saved = store.get_priority()
+            for bad in ("bogus", "claude,claude"):
+                code, out, _ = self.cli("/provider", "priority", bad)
+                self.assertEqual(code, 1)
+                self.assertIn("Error:", out)
+            self.assertEqual(store.get_priority(), saved)
+            self.assertEqual(self.cli("/provider", "priority", "--reset")[0], 0)
+            self.assertEqual([r["name"] for r in rows()], ["claude", "chatgpt", "openrouter", "anthropic"])
 
     def test_antigravity_login_without_client_fails_cleanly(self):
         with patch.object(oauth.AntigravityProvider, "_CLIENT_ID", ""), \
@@ -236,6 +274,7 @@ class AntigravityUsageTest(unittest.TestCase):
         })
         self.assertEqual([w["label"] for w in usage["windows"]], ["Antigravity Gemini Pro"])
         self.assertAlmostEqual(usage["windows"][0]["used_percent"], 40)
+
 
 if __name__ == "__main__":
     unittest.main()

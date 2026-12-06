@@ -3,14 +3,13 @@ llm_client.py – provider cascade for planning and code generation.
 
 Provider roles
 ──────────────
-  Consumer   │   → subscriptions authenticated with `nesti /provider login`
-  (first)    │     (Claude Pro/Max, ChatGPT, Antigravity).
-             │     Flat-rate capacity that is already paid for, so it is
-             │     spent before anything that bills per token or per call.
-  Local      │   → Ollama (Hermes-3 planner / Qwen3 coder), when enabled.
-  Paid API   │   → OpenRouter, DeepSeek, then Anthropic (ANTHROPIC_API_KEY)
-             │     as the last resort — reached only once every consumer
-             │     session in the chain has failed or is logged out.
+  Priority   │   → one operator-chosen order (`nesti /provider priority`,
+             │     else NESTI_PROVIDER_PRIORITY) over consumer subscriptions
+             │     (Claude Pro/Max, ChatGPT, Antigravity; `nesti /provider
+             │     login`) and Platform APIs (OpenRouter, DeepSeek, Anthropic)
+             │     as peers.
+  Local      │   → Ollama (Hermes-3 planner / Qwen3 coder), when enabled,
+             │     after the whole priority list.
 
 Cascade rules
 ─────────────
@@ -38,6 +37,7 @@ import requests
 from prompt_builder import CACHE_BREAK
 from scripts.oauth import (
     ANTIGRAVITY_CLOUD_CODE_BASE, ANTIGRAVITY_USER_AGENT, OPENROUTER_API_BASE, PROVIDERS, TokenStore, configured_model,
+    platform_enabled, provider_priority,
 )
 import stats
 from telegram_notifier import notify as telegram_notify
@@ -174,6 +174,8 @@ class BaseLLMClient(ABC):
     model: str = ""
     # True when the provider turns prompt_builder.CACHE_BREAK into a prompt-cache breakpoint.
     caches_user_prefix: bool = False
+    # Name in the provider priority (scripts/oauth.PRIORITY_PROVIDERS); "" for local Ollama tiers.
+    provider_key: str = ""
 
     @property
     def label(self) -> str:
@@ -352,6 +354,7 @@ class OpenRouterLLMClient(BaseLLMClient):
     """OpenRouter paid API with a live, shared planner/coder model selection."""
 
     name = "OpenRouter"
+    provider_key = "openrouter"
 
     def __init__(self) -> None:
         self.api_key: str = os.environ.get("OPENROUTER_API_KEY", "").strip()
@@ -359,10 +362,7 @@ class OpenRouterLLMClient(BaseLLMClient):
 
     @property
     def available(self) -> bool:
-        return (
-            os.environ.get("OPENROUTER_API_ENABLED", "false").strip().lower() == "true"
-            and bool(self.api_key)
-        )
+        return platform_enabled(self.provider_key) and bool(self.api_key)
 
     def _call(
         self,
@@ -432,9 +432,10 @@ class OpenRouterLLMClient(BaseLLMClient):
 
 
 class DeepSeekLLMClient(BaseLLMClient):
-    """DeepSeek API – mid-tier paid fallback for both planning and coding."""
+    """DeepSeek API – per-token Platform API for both planning and coding."""
 
     name = "DeepSeek"
+    provider_key = "deepseek"
     _API_BASE = "https://api.deepseek.com/v1"
 
     def __init__(self) -> None:
@@ -444,10 +445,7 @@ class DeepSeekLLMClient(BaseLLMClient):
 
     @property
     def available(self) -> bool:
-        return (
-            os.environ.get("DEEPSEEK_API_ENABLED", "true").strip().lower() == "true"
-            and bool(self.api_key)
-        )
+        return platform_enabled(self.provider_key) and bool(self.api_key)
 
     def _call(
         self,
@@ -516,16 +514,15 @@ class DeepSeekLLMClient(BaseLLMClient):
 
 class AnthropicLLMClient(BaseLLMClient):
     """
-    Claude Sonnet over ANTHROPIC_API_KEY – the last-resort *paid* tier.
+    Claude Sonnet over ANTHROPIC_API_KEY – a per-token Platform API.
 
     A Claude Pro/Max subscription is deliberately NOT handled here: it is a
-    separate, higher-priority tier (ClaudeConsumerClient) because Anthropic
-    accepts a consumer OAuth token only in a different request shape, and
-    because flat-rate capacity that is already paid for must be spent before
-    a per-token bill is opened.
+    separate provider (ClaudeConsumerClient) because Anthropic accepts a
+    consumer OAuth token only in a different request shape.
     """
 
     name = "Claude Sonnet (API key)"
+    provider_key = "anthropic"
     caches_user_prefix = True
 
     def __init__(self) -> None:
@@ -534,10 +531,7 @@ class AnthropicLLMClient(BaseLLMClient):
 
     @property
     def available(self) -> bool:
-        return (
-            os.environ.get("ANTHROPIC_API_ENABLED", "false").strip().lower() == "true"
-            and bool(self.api_key)
-        )
+        return platform_enabled(self.provider_key) and bool(self.api_key)
 
     def _call(
         self,
@@ -629,6 +623,18 @@ def _token_store() -> TokenStore:
     return _TOKEN_STORE
 
 
+def _ready(provider: BaseLLMClient) -> bool:
+    """Available, and not switched off with `nesti /provider deactivate`."""
+    if not provider.available:
+        return False
+    if not provider.provider_key:
+        return True
+    try:
+        return provider.provider_key not in _token_store().get_inactive()
+    except Exception:  # pylint: disable=broad-except
+        return True  # unreadable activation state = degraded store: nothing deactivated
+
+
 class _ConsumerLLMBase(BaseLLMClient):
     """
     Shared plumbing for a provider paid for by a consumer subscription.
@@ -640,7 +646,6 @@ class _ConsumerLLMBase(BaseLLMClient):
     """
 
     billing = "consumer subscription"
-    provider_key: str = ""
 
     def __init__(self) -> None:
         self.timeout: int = int(os.environ.get("NESTI_CONSUMER_TIMEOUT", "600"))
@@ -995,39 +1000,12 @@ class AntigravityConsumerClient(_ConsumerLLMBase):
         return text
 
 
-# Consumption order of the consumer tier. Overridable because which
-# subscription should burn first is an operator decision (quota safety, see
-# node_on_layer_failure), not a property of the code.
-_CONSUMER_CLIENTS: dict[str, type[_ConsumerLLMBase]] = {
-    "claude": ClaudeConsumerClient,
-    "chatgpt": ChatGPTConsumerClient,
-    "antigravity": AntigravityConsumerClient,
+# One client class per priority name; the order comes from provider_priority().
+_PROVIDER_CLIENTS: dict[str, type[BaseLLMClient]] = {
+    "claude": ClaudeConsumerClient, "chatgpt": ChatGPTConsumerClient,
+    "antigravity": AntigravityConsumerClient, "openrouter": OpenRouterLLMClient,
+    "deepseek": DeepSeekLLMClient, "anthropic": AnthropicLLMClient,
 }
-_DEFAULT_CONSUMER_PRIORITY = "claude,chatgpt,antigravity"
-
-
-def build_consumer_clients() -> list[_ConsumerLLMBase]:
-    """Consumer tier in consumption order (`NESTI_CONSUMER_PRIORITY`).
-
-    Every known provider is instantiated whether or not it is logged in;
-    `available` decides per attempt, so a login that happens while the
-    orchestrator loop is running is picked up on the next call.
-    """
-    raw = os.environ.get("NESTI_CONSUMER_PRIORITY", _DEFAULT_CONSUMER_PRIORITY)
-    clients: list[_ConsumerLLMBase] = []
-    seen: set[str] = set()
-    for key in (part.strip().lower() for part in raw.split(",")):
-        if not key or key in seen:
-            continue
-        client_cls = _CONSUMER_CLIENTS.get(key)
-        if client_cls is None:
-            logger.warning(
-                "Unknown consumer provider '%s' in NESTI_CONSUMER_PRIORITY – ignored.", key
-            )
-            continue
-        seen.add(key)
-        clients.append(client_cls())
-    return clients
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1036,16 +1014,13 @@ def build_consumer_clients() -> list[_ConsumerLLMBase]:
 
 class LLMClient:
     """
-    Unified LLM client with a consumer-first cascading fallback.
+    Unified LLM client with an operator-ordered cascading fallback.
 
     Chain order (planners and coders alike):
-        0..n  consumer subscriptions, in NESTI_CONSUMER_PRIORITY order —
-              already paid for, so they are spent first and one failing
-              subscription simply hands over to the next one;
-        then  the local Ollama tier, when enabled;
-        then  OpenRouter, DeepSeek, then the Anthropic API key — per-token billed
-              channels, reached only when every consumer session ahead of
-              them is logged out or failing.
+        0..n  the provider priority (`nesti /provider priority`, else
+              NESTI_PROVIDER_PRIORITY): consumer subscriptions and Platform
+              APIs as peers, one failing provider handing over to the next;
+        then  the local Ollama tier, when enabled.
 
     Coding cascade (hybrid):
         • API / timeout errors  → immediate cascade within the same attempt.
@@ -1062,72 +1037,35 @@ class LLMClient:
           first.  Escalation passed over them for output quality, not because
           they are down, and a weaker answer beats abandoning the attempt
           while a reachable coder was never asked.
-        – reset_coder_tier() clears the floor and that failure record at the
-          start of every issue (graph/nodes.py keeps one LLMClient per loop).
+        – apply_provider_priority() re-reads the order and clears the floor and
+          that failure record at the start of every issue (graph/nodes.py
+          keeps one LLMClient per loop).
 
-    Unavailable tiers are skipped at attempt time, never removed: a consumer
-    session logged in (or out) while the loop runs changes the next call.
+    Unavailable or deactivated tiers are skipped at attempt time, never
+    removed: a login, logout or `nesti /provider deactivate` while the loop
+    runs changes the next call.
 
     Telegram notifications are sent on every failure and tier escalation.
     """
 
     def __init__(self) -> None:
-        # Share the consumer and paid clients across both chains.
-        consumers = build_consumer_clients()
-        hermes = HermesLLMClient()
-        qwen = QwenLLMClient()
-        openrouter = OpenRouterLLMClient()
-        deepseek = DeepSeekLLMClient()
-        claude = AnthropicLLMClient()
-
-        # ── Planner chain: consumers → Hermes-3 → OpenRouter → DeepSeek → Claude API ──
-        self._planners: list[BaseLLMClient] = [*consumers]
-        if hermes.available:
-            self._planners.append(hermes)
-        # else:
-        #     logger.warning(
-        #         "Hermes-3 not enabled (HERMES3_LLM_URL / HERMES3_LLM_MODEL missing) "
-        #         "– excluded from planner chain."
-        #     )
-        # Keep paid tiers even when disabled: available is re-checked before
-        # every call, so a flag change cannot strand a constructed client.
-        self._planners.extend((openrouter, deepseek, claude))
-
-        # ── Coder chain: consumers → Qwen → OpenRouter → DeepSeek → Claude API ──
-        self._coders: list[BaseLLMClient] = [*consumers]
-        if qwen.available:
-            self._coders.append(qwen)
-        # else:
-        #    logger.warning(
-        #         "Qwen3 not enabled (LOCAL_LLM_URL / LOCAL_LLM_MODEL missing) "
-        #         "– excluded from coder chain."
-        #     )
-        self._coders.extend((openrouter, deepseek, claude))
-
+        # One client per priority name, shared across both chains.
+        self._providers: dict[str, BaseLLMClient] = {name: cls() for name, cls in _PROVIDER_CLIENTS.items()}
+        self._hermes = HermesLLMClient()
+        self._qwen = QwenLLMClient()
+        self._planners: list[BaseLLMClient] = []
+        self._coders: list[BaseLLMClient] = []
         # Minimum coder tier; raised by escalate_coder() after test failures
         self._min_coder_tier: int = 0
         # Tiers that raised an API error during the current issue; never
-        # retried (not even as a fallback) until reset_coder_tier().
+        # retried (not even as a fallback) until apply_provider_priority().
         self._api_failed_coders: set[int] = set()
-
         # Provider that last answered successfully. The pipeline logs and the
         # Merge Request body attribute the work to it, so it must be the
         # provider that actually served the call, not the chain head.
         self._last_planner: BaseLLMClient | None = None
         self._last_coder: BaseLLMClient | None = None
-
-        logger.info(
-            "LLM chains ready – Planners: [%s] | Coders: [%s]",
-            ", ".join(p.name for p in self._planners),
-            ", ".join(c.name for c in self._coders),
-        )
-        logger.info(
-            "Consumer tier: %s",
-            ", ".join(
-                f"{c.name}{'' if c.available else ' (no session)'}" for c in consumers
-            )
-            or "none configured",
-        )
+        self.apply_provider_priority()
 
     # ── Planning ──────────────────────────────────────────────────────────────
 
@@ -1147,7 +1085,7 @@ class LLMClient:
         last_exc: Exception | None = None
 
         for idx, provider in enumerate(self._planners):
-            if not provider.available:
+            if not _ready(provider):
                 logger.debug("Planner %s skipped – unavailable.", provider.name)
                 continue
             try:
@@ -1278,28 +1216,37 @@ class LLMClient:
             old_name,
         )
 
-    def reset_coder_tier(self) -> None:
+    def apply_provider_priority(self) -> None:
         """
-        Put the coder floor back on the head of the chain for a new issue.
+        Rebuild both chains from the provider priority and put the coder floor
+        back on the head of the chain for a new issue.
 
-        ``graph/nodes.py`` holds one module-level LLMClient for the whole
-        ``--loop`` process, so without a reset the escalations and API-failure
-        advances of one issue carry over to every later one — and an issue
-        that escalated past the last tier leaves the next issue starting at
-        "none (all exhausted)", failing it without a single coder call.
+        The priority (saved by `nesti /provider priority`, else
+        NESTI_PROVIDER_PRIORITY) is re-read per issue, so the floor's indices
+        always refer to the current order; activation is re-checked per
+        attempt. ``graph/nodes.py`` holds one module-level LLMClient for the
+        whole ``--loop`` process, so without this the escalations of one issue
+        would carry over to every later one.
         """
-        if not self._min_coder_tier and not self._api_failed_coders:
-            return
-        old_name = self.current_coder_name
+        try:
+            saved = _token_store().get_priority()
+        except Exception as exc:  # pylint: disable=broad-except
+            logger.warning("Provider priority unreadable (%s) – using NESTI_PROVIDER_PRIORITY.", exc)
+            saved = None
+        ordered = [self._providers[n] for n in provider_priority(saved) if n in self._providers]
+        self._planners = ordered + ([self._hermes] if self._hermes.available else [])
+        self._coders = ordered + ([self._qwen] if self._qwen.available else [])
         self._min_coder_tier = 0
         self._api_failed_coders.clear()
         logger.info(
-            "Coder tier reset for the next issue: %s → %s", old_name, self.current_coder_name
+            "Provider priority – Planners: [%s] | Coders: [%s]",
+            ", ".join(f"{p.name}{'' if _ready(p) else ' (unavailable)'}" for p in self._planners),
+            ", ".join(f"{c.name}{'' if _ready(c) else ' (unavailable)'}" for c in self._coders),
         )
 
     def _usable_coder(self, idx: int) -> bool:
         """Configured/logged in, and no API failure during the current issue."""
-        return self._coders[idx].available and idx not in self._api_failed_coders
+        return _ready(self._coders[idx]) and idx not in self._api_failed_coders
 
     def _coder_order(self) -> list[int]:
         """Tiers generate_code() tries: the floor upward, then below it, strongest first."""

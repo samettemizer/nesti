@@ -38,7 +38,6 @@ done
 
 cd "$(dirname "$(readlink -f "$0")")"
 ENV_FILE=.env
-CONSUMERS="claude chatgpt antigravity"
 # winget package installed when Python 3 is missing on Windows; bump the version here.
 WINGET_PYTHON_ID=Python.Python.3.13
 INTERACTIVE=0
@@ -238,22 +237,14 @@ valid_path() {
     [ ! -L "$path" ] || { echo "  must not be a symlink" >&2; return 1; }
     [ ! -e "$path" ] || [ -d "$path" ] || { echo "  exists and is not a directory" >&2; return 1; }
 }
-valid_consumers() {
-    local name seen=" "
-    [ -n "$1" ] || return 1
-    IFS=, read -r -a names <<<"$1"
-    for name in "${names[@]}"; do
-        [[ " $CONSUMERS " == *" $name "* ]] || { echo "  unknown consumer '$name' (choose from: $CONSUMERS)" >&2; return 1; }
-        [[ "$seen" != *" $name "* ]] || { echo "  '$name' listed twice" >&2; return 1; }
-        seen="$seen$name "
-    done
-}
 
 if [ ! -f "$ENV_FILE" ]; then
     cp .env.example "$ENV_FILE"
     echo "Created .env from .env.example."
 fi
 chmod 600 "$ENV_FILE"
+# Old setting names move to the current ones before their values become defaults (nesti update does the same).
+"${PYTHON[@]}" scripts/nesti_update.py migrate-env
 
 # --- 3. Prompts ----------------------------------------------------------------
 STEP="prompts"
@@ -271,11 +262,8 @@ if [ "$NESTI_FORGE" = github ]; then
     NESTI_GITHUB_REPOSITORY=$REPLY_VALUE
     ask NESTI_GITHUB_DEFAULT_BRANCH "Default branch" valid_nonempty
     NESTI_GITHUB_DEFAULT_BRANCH=$REPLY_VALUE
-    ask NESTI_GITHUB_ISSUE_LABEL "Opt-in issue label" valid_nonempty
-    NESTI_GITHUB_ISSUE_LABEL=$REPLY_VALUE
     REPO_PATH=$NESTI_GITHUB_REPOSITORY
     PROJECT_URL="$NESTI_GITHUB_URL/$NESTI_GITHUB_REPOSITORY"
-    ISSUE_LABEL=$NESTI_GITHUB_ISSUE_LABEL
 else
     FORGE_NAME=GitLab
     ask GITLAB_URL "GitLab URL (e.g. https://gitlab.com or https://gitlab.yourdomain.com)" valid_url
@@ -286,12 +274,11 @@ else
     GITLAB_PROJECT_PATH=$REPLY_VALUE
     ask GITLAB_DEFAULT_BRANCH "Default branch" valid_nonempty
     GITLAB_DEFAULT_BRANCH=$REPLY_VALUE
-    ask GITLAB_ISSUE_LABEL "Opt-in issue label" valid_nonempty
-    GITLAB_ISSUE_LABEL=$REPLY_VALUE
     REPO_PATH=$GITLAB_PROJECT_PATH
     PROJECT_URL="$GITLAB_URL/$GITLAB_PROJECT_PATH"
-    ISSUE_LABEL=$GITLAB_ISSUE_LABEL
 fi
+ask NESTI_ISSUE_LABEL "Opt-in issue label" valid_nonempty
+NESTI_ISSUE_LABEL=$REPLY_VALUE
 
 PROJECT_NAME=${REPO_PATH##*/}
 if [ -z "${NESTI_PROJECT_PATH-}" ]; then
@@ -313,8 +300,6 @@ if [ "$WINDOWS" -eq 1 ]; then
     NESTI_PROJECT_PATH="/run/desktop/mnt/host/${project_drive,,}${PROJECT_CHECKOUT:2}"
 fi
 export NESTI_PROJECT_PATH
-ask NESTI_CONSUMER_PRIORITY "Consumer subscriptions priority" valid_consumers
-NESTI_CONSUMER_PRIORITY=$REPLY_VALUE
 if [ "$INTERACTIVE" -eq 1 ]; then
     cat <<'EOF'
 What will you use Nesti for?
@@ -326,6 +311,17 @@ fi
 ask NESTI_APP_MODE "Choose 1 or 2" valid_app_mode
 NESTI_APP_MODE=$(app_mode_value "$REPLY_VALUE")
 
+# Providers: y/N each. Order and active/inactive are changed later in the nesti menu.
+PRIORITY_NOW=$(default_for NESTI_PROVIDER_PRIORITY | tr -d '[:space:]')
+SELECTED="" SELECTED_CONSUMERS=""
+for name in claude chatgpt; do
+    def=n
+    case ",$PRIORITY_NOW," in *",$name,"*) def=y ;; esac
+    if yes_no "Use your $name subscription (consumer; login follows once the containers run)?" "$def"; then
+        SELECTED="$SELECTED $name" SELECTED_CONSUMERS="$SELECTED_CONSUMERS $name"
+    fi
+done
+
 env_set NESTI_FORGE "$NESTI_FORGE"
 if [ "$NESTI_FORGE" = github ]; then
     env_set NESTI_GITHUB_URL "$NESTI_GITHUB_URL"
@@ -333,13 +329,11 @@ if [ "$NESTI_FORGE" = github ]; then
     env_set NESTI_GITHUB_TOKEN "$NESTI_GITHUB_TOKEN"
     env_set NESTI_GITHUB_REPOSITORY "$NESTI_GITHUB_REPOSITORY"
     env_set NESTI_GITHUB_DEFAULT_BRANCH "$NESTI_GITHUB_DEFAULT_BRANCH"
-    env_set NESTI_GITHUB_ISSUE_LABEL "$NESTI_GITHUB_ISSUE_LABEL"
 else
     env_set GITLAB_URL "$GITLAB_URL"
     env_set GITLAB_TOKEN "$GITLAB_TOKEN"
     env_set GITLAB_PROJECT_PATH "$GITLAB_PROJECT_PATH"
     env_set GITLAB_DEFAULT_BRANCH "$GITLAB_DEFAULT_BRANCH"
-    env_set GITLAB_ISSUE_LABEL "$GITLAB_ISSUE_LABEL"
     GITLAB_HOST=$("${PYTHON[@]}" -c 'import sys, urllib.parse; print(urllib.parse.urlsplit(sys.argv[1]).hostname, end="")' "$GITLAB_URL")
     GITLAB_REPO_HTTPS="$GITLAB_URL/$GITLAB_PROJECT_PATH.git"
     GITLAB_REPO_SSH="git@$GITLAB_HOST:$GITLAB_PROJECT_PATH.git"
@@ -347,29 +341,47 @@ else
     env_set GITLAB_REPO_SSH "$GITLAB_REPO_SSH"
 fi
 env_set NESTI_PROJECT_PATH "$NESTI_PROJECT_PATH"
-env_set NESTI_CONSUMER_PRIORITY "$NESTI_CONSUMER_PRIORITY"
+env_set NESTI_ISSUE_LABEL "$NESTI_ISSUE_LABEL"
 env_set NESTI_APP_MODE "$NESTI_APP_MODE"
 
-for api in OPENROUTER ANTHROPIC DEEPSEEK; do
-    enabled=$(default_for "${api}_API_ENABLED")
+for api in OPENROUTER ANTHROPIC; do
+    case $api in OPENROUTER) name=openrouter ;; ANTHROPIC) name=anthropic ;; esac
     def=n
-    [ "$enabled" = true ] && def=y
-    if yes_no "Enable the ${api} Platform API (billed per token)?" "$def"; then
-        ask_secret "${api}_API_KEY" "${api} API key" required
+    [ "$(default_for "${api}_API_ENABLED")" = true ] && def=y
+    if yes_no "Use the $name Platform API (billed per token)?" "$def"; then
+        ask_secret "${api}_API_KEY" "$name API key" required
         env_set "${api}_API_KEY" "$REPLY_VALUE"
         if [ "$api" = OPENROUTER ]; then
             ask OPENROUTER_MODEL "OpenRouter model" valid_nonempty
             env_set OPENROUTER_MODEL "$REPLY_VALUE"
         fi
         env_set "${api}_API_ENABLED" true
+        SELECTED="$SELECTED $name"
     else
         env_set "${api}_API_ENABLED" false
     fi
 done
+# Kept: current entries still chosen (antigravity and deepseek are not asked), then new picks in question order.
+NESTI_PROVIDER_PRIORITY=""
+for name in $(printf '%s' "$PRIORITY_NOW" | tr ',' ' ') $SELECTED; do
+    case " antigravity deepseek $SELECTED " in *" $name "*) ;; *) continue ;; esac
+    case ",$NESTI_PROVIDER_PRIORITY," in *",$name,"*) continue ;; esac
+    NESTI_PROVIDER_PRIORITY="${NESTI_PROVIDER_PRIORITY:+$NESTI_PROVIDER_PRIORITY,}$name"
+done
+env_set NESTI_PROVIDER_PRIORITY "$NESTI_PROVIDER_PRIORITY"
 
-ask_secret TELEGRAM_BOT_TOKEN "Telegram bot token (optional)"
+if [ "$INTERACTIVE" -eq 1 ]; then
+    cat <<'EOF'
+Telegram alerts (optional). With a bot token and a chat id, Nesti posts run alerts to that
+chat: an LLM provider failed or the coder was escalated, a subscription's quota is low, or an
+issue failed (planning, tests, push). Nesti only sends; it never reads the chat.
+Leave both empty to turn alerts off. Token: create a bot with @BotFather.
+Chat id: add the bot to your chat, then ask @userinfobot.
+EOF
+fi
+ask_secret TELEGRAM_BOT_TOKEN "Telegram bot token (for run alerts; Enter skips)"
 env_set TELEGRAM_BOT_TOKEN "$REPLY_VALUE"
-ask TELEGRAM_CHAT_ID "Telegram chat id (optional)"
+ask TELEGRAM_CHAT_ID "Telegram chat id (where the alerts go; Enter skips)"
 env_set TELEGRAM_CHAT_ID "$REPLY_VALUE"
 
 # --- 4. Forge check ------------------------------------------------------------
@@ -377,7 +389,7 @@ env_set TELEGRAM_CHAT_ID "$REPLY_VALUE"
 # labels creates the three intake labels when missing.
 github_check() {
     NESTI_GH_TOKEN=$NESTI_GITHUB_TOKEN NESTI_GH_API=$NESTI_GITHUB_API_URL NESTI_GH_REPO=$NESTI_GITHUB_REPOSITORY \
-    NESTI_GH_LABEL=$NESTI_GITHUB_ISSUE_LABEL "${PYTHON[@]}" - "$1" <<'PY'
+    NESTI_GH_LABEL=$NESTI_ISSUE_LABEL "${PYTHON[@]}" - "$1" <<'PY'
 import json, os, ssl, sys, urllib.error, urllib.parse, urllib.request
 
 base = os.environ["NESTI_GH_API"]
@@ -437,7 +449,7 @@ if [ "$NESTI_FORGE" = github ]; then
 else
     STEP="GitLab check"
     NESTI_GL_TOKEN=$GITLAB_TOKEN NESTI_GL_URL=$GITLAB_URL NESTI_GL_PROJECT=$GITLAB_PROJECT_PATH \
-    NESTI_GL_LABEL=$GITLAB_ISSUE_LABEL NESTI_GL_VERIFY=$(default_for GITLAB_SSL_VERIFY) \
+    NESTI_GL_LABEL=$NESTI_ISSUE_LABEL NESTI_GL_VERIFY=$(default_for GITLAB_SSL_VERIFY) \
     "${PYTHON[@]}" - <<'PY' || die "GitLab check failed."
 import json, os, ssl, sys, urllib.error, urllib.parse, urllib.request
 
@@ -548,18 +560,18 @@ fi
 # --- 8. Providers --------------------------------------------------------------
 STEP="providers"
 authenticated() { grep -qE "^[[:space:]]*- $1 \(Authenticated\)" <<<"$PROVIDERS"; }
-IFS=, read -r -a wanted <<<"$NESTI_CONSUMER_PRIORITY"
-for name in "${wanted[@]}"; do
+for name in $SELECTED_CONSUMERS; do
     authenticated "$name" && continue
-    if [ "$INTERACTIVE" -eq 1 ] && yes_no "Log in to $name now?" y; then
-        docker exec -it nesti-orchestrator nesti /provider login "$name" || echo "  Login for $name did not finish."
+    if [ "$INTERACTIVE" -eq 1 ]; then
+        docker exec -it nesti-orchestrator nesti /provider login "$name" \
+            || echo "  Login for $name did not finish; retry with: nesti /provider login $name"
     else
         echo "Log in later: docker exec -it nesti-orchestrator nesti /provider login $name"
     fi
 done
 PROVIDERS=$(docker exec nesti-orchestrator nesti /provider 2>/dev/null || true)
 AUTHED=""
-for name in "${wanted[@]}"; do
+for name in $SELECTED_CONSUMERS; do
     if authenticated "$name"; then AUTHED="${AUTHED:+$AUTHED, }$name"; fi
 done
 if [ -z "$AUTHED" ] && ! grep -qE '^(DEEPSEEK|ANTHROPIC|OPENROUTER)_API_ENABLED=true$' "$ENV_FILE"; then
@@ -684,12 +696,13 @@ Nesti is installed.
   Project:   $PROJECT_URL
   Checkout:  $PROJECT_CHECKOUT
   Mount:     $NESTI_PROJECT_PATH
-  Label:     $ISSUE_LABEL
+  Label:     $NESTI_ISSUE_LABEL
   Providers: ${AUTHED:-none authenticated}
 
 Next steps:
   - interactive menu: nesti
-  - open an issue on the project with the '$ISSUE_LABEL' label
+  - provider order, active/inactive: nesti (menu: Provider priority) or nesti /provider priority
+  - open an issue on the project with the '$NESTI_ISSUE_LABEL' label
   - follow the run: ${COMPOSE[*]} logs -f nesti-orchestrator
   - usage statistics: nesti /stats
   - architecture view: nesti /arch
