@@ -10,7 +10,9 @@ issue may be backend, frontend or both; Nesti is not a PHP-only orchestrator.
 
 Area references live in `.omp/rules/` (kept out of the repository) and are
 listed in the rulebook: read `rule://<name>` before changing files its globs
-name. User-facing overview: `README.md`.
+name. User-facing overview: `README.md`. `ISSUE_GUIDELINE.md` is the human
+guide (natural-language examples); the agent-facing issue-writing contract
+lives in the `issue_create` MCP tool description.
 
 ---
 
