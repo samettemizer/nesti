@@ -592,8 +592,8 @@ def tool_detect_stack(
     ``run_openapi`` is the same kind of gate for the Scramble layer and needs
     all three of: a Laravel app (``artisan``), a registered API surface
     (``routes/api.php``), and a change that actually touched that surface.
-    Exporting the document for a pure .vue or migration change would only add
-    a slow container to every attempt.
+    Exporting the document for a change to SPA component files or migrations
+    only would add a slow container to every attempt.
 
     Omitting *written_files* (MCP callers) yields the conservative answer for
     all three gates: every layer the repository supports runs.
@@ -601,8 +601,9 @@ def tool_detect_stack(
     *backend_dir* is the Laravel folder ("." = root); *frontend_dir* the SPA
     folder ("" = no SPA). A frontend inside the Laravel app is refused.
 
-    Detection is automatic; set NESTI_STACK to php / vue / fullstack to pin the
-    *stack* when a repository's layout misleads the scan.  NESTI_STACK never
+    Detection is automatic; set NESTI_STACK to php / the active preset's stack
+    (vue or react) / fullstack to pin the *stack* when a repository's layout
+    misleads the scan.  NESTI_STACK never
     pins the Laravel markers: those are two cheap is_file() checks that cannot
     be misled.
     """

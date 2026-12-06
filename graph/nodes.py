@@ -1200,12 +1200,12 @@ def node_bootstrap(state: IssueState) -> dict:
 
     The frontend follows the install-time mode, never the issue text; exactly
     one ``STARTER:`` line records the decision:
-      - ``spa``: an existing Vue SPA is kept; without one, the Sakai starter kit
-        fills the absent conventional folder (``frontend/``, or ``.frontend/``
-        beside a root app); a conventional folder that is not a Vue SPA is never
+      - ``spa``: an existing SPA of the active preset is kept; without one, the
+        preset's starter kit fills the absent conventional folder (``frontend/``, or
+        ``.frontend/`` beside a root app); a conventional folder that is not such an SPA is never
         touched and the run is backend-only.
       - ``api``: no starter kit, and an existing SPA is ignored for the run.
-    When the frontend is unavailable (``api``, or that non-Vue folder) and the
+    When the frontend is unavailable (``api``, or that other folder) and the
     issue asks for a user interface, ``frontend_note`` tells the MR and the
     closing note that only the backend part was implemented; a frontend-only
     issue instead gets one note and a pause (one ``FRONTEND:`` line) and goes
