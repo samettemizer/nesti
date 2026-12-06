@@ -61,6 +61,19 @@ def issue_create(title: str, description: str) -> dict:
     Create one GitLab or GitHub issue WITHOUT any label, so Nesti ignores it until it is
     handed off. Title and description must be non-blank.
     Returns id, web_url and labels (empty).
+
+    Issue-writing contract (Nesti reads the whole text as free prose):
+    - Write in English.
+    - Title starts with a verb and states the outcome.
+    - Description in plain prose: the problem or desired behaviour, with
+      concrete expected values and edge cases stated as sentences.
+    - Name the files, routes or pages involved (this steers the scope); on a
+      domain-split backend, name the owning domain to avoid the domain question.
+    - For one-sided work say "No backend changes." or "No frontend changes.",
+      or add one line naming the side, e.g. `Scope: backend` (backend,
+      frontend or fullstack).
+    - Do not list test commands or per-layer test lines; Nesti writes the tests.
+    - One issue = one MR/PR-sized change.
     """
     return tool_issue_create(title, description)
 
@@ -83,7 +96,8 @@ def issue_handoff(issue_id: int, report: str) -> dict:
     Transfer an open, unlabelled issue to Nesti: append
     "## Third attempt (OMP team, advised) — rejected" followed by the report to
     the description and add the opt-in label, verified by
-    read-back. Nesti owns the issue afterwards.
+    read-back. Nesti owns the issue afterwards. Write the report in the same
+    plain-English style as the issue_create issue-writing contract.
     """
     return tool_issue_handoff(issue_id, report)
 
