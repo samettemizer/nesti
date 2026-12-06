@@ -1,0 +1,1418 @@
+[
+  {
+    "doc_path": "primevue/accordion.md",
+    "doc_title": "Accordion",
+    "doc_url": "https://primevue.dev/llms/components/accordion.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/animateonscroll.md",
+    "doc_title": "AnimateOnScroll",
+    "doc_url": "https://primevue.dev/llms/components/animateonscroll.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/autocomplete.md",
+    "doc_title": "AutoComplete",
+    "doc_url": "https://primevue.dev/llms/components/autocomplete.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/avatar.md",
+    "doc_title": "Avatar",
+    "doc_url": "https://primevue.dev/llms/components/avatar.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/badge.md",
+    "doc_title": "Badge",
+    "doc_url": "https://primevue.dev/llms/components/badge.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/blockui.md",
+    "doc_title": "BlockUI",
+    "doc_url": "https://primevue.dev/llms/components/blockui.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/breadcrumb.md",
+    "doc_title": "Breadcrumb",
+    "doc_url": "https://primevue.dev/llms/components/breadcrumb.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/button.md",
+    "doc_title": "Button",
+    "doc_url": "https://primevue.dev/llms/components/button.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/card.md",
+    "doc_title": "Card",
+    "doc_url": "https://primevue.dev/llms/components/card.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/carousel.md",
+    "doc_title": "Carousel",
+    "doc_url": "https://primevue.dev/llms/components/carousel.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/cascadeselect.md",
+    "doc_title": "CascadeSelect",
+    "doc_url": "https://primevue.dev/llms/components/cascadeselect.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/checkbox.md",
+    "doc_title": "Checkbox",
+    "doc_url": "https://primevue.dev/llms/components/checkbox.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/chip.md",
+    "doc_title": "Chip",
+    "doc_url": "https://primevue.dev/llms/components/chip.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/commandmenu.md",
+    "doc_title": "CommandMenu",
+    "doc_url": "https://primevue.dev/llms/components/commandmenu.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/compare.md",
+    "doc_title": "Compare",
+    "doc_url": "https://primevue.dev/llms/components/compare.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/confirmdialog.md",
+    "doc_title": "ConfirmDialog",
+    "doc_url": "https://primevue.dev/llms/components/confirmdialog.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/confirmpopup.md",
+    "doc_title": "ConfirmPopup",
+    "doc_url": "https://primevue.dev/llms/components/confirmpopup.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/contextmenu.md",
+    "doc_title": "ContextMenu",
+    "doc_url": "https://primevue.dev/llms/components/contextmenu.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/datatable.md",
+    "doc_title": "DataTable",
+    "doc_url": "https://primevue.dev/llms/components/datatable.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/dataview.md",
+    "doc_title": "DataView",
+    "doc_url": "https://primevue.dev/llms/components/dataview.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/datepicker.md",
+    "doc_title": "DatePicker",
+    "doc_url": "https://primevue.dev/llms/components/datepicker.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/deferredcontent.md",
+    "doc_title": "DeferredContent",
+    "doc_url": "https://primevue.dev/llms/components/deferredcontent.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/dialog.md",
+    "doc_title": "Dialog",
+    "doc_url": "https://primevue.dev/llms/components/dialog.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/divider.md",
+    "doc_title": "Divider",
+    "doc_url": "https://primevue.dev/llms/components/divider.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/dock.md",
+    "doc_title": "Dock",
+    "doc_url": "https://primevue.dev/llms/components/dock.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/drawer.md",
+    "doc_title": "Drawer",
+    "doc_url": "https://primevue.dev/llms/components/drawer.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/dynamicdialog.md",
+    "doc_title": "Dynamic Dialog",
+    "doc_url": "https://primevue.dev/llms/components/dynamicdialog.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/fieldset.md",
+    "doc_title": "Fieldset",
+    "doc_url": "https://primevue.dev/llms/components/fieldset.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/fileupload.md",
+    "doc_title": "FileUpload",
+    "doc_url": "https://primevue.dev/llms/components/fileupload.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/floatlabel.md",
+    "doc_title": "FloatLabel",
+    "doc_url": "https://primevue.dev/llms/components/floatlabel.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/fluid.md",
+    "doc_title": "Fluid",
+    "doc_url": "https://primevue.dev/llms/components/fluid.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/focustrap.md",
+    "doc_title": "Focus Trap",
+    "doc_url": "https://primevue.dev/llms/components/focustrap.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/gallery.md",
+    "doc_title": "Gallery",
+    "doc_url": "https://primevue.dev/llms/components/gallery.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/iconfield.md",
+    "doc_title": "IconField",
+    "doc_url": "https://primevue.dev/llms/components/iconfield.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/iftalabel.md",
+    "doc_title": "IftaLabel",
+    "doc_url": "https://primevue.dev/llms/components/iftalabel.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/inplace.md",
+    "doc_title": "Inplace",
+    "doc_url": "https://primevue.dev/llms/components/inplace.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/inputcolor.md",
+    "doc_title": "InputColor",
+    "doc_url": "https://primevue.dev/llms/components/inputcolor.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/inputgroup.md",
+    "doc_title": "InputGroup",
+    "doc_url": "https://primevue.dev/llms/components/inputgroup.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/inputnumber.md",
+    "doc_title": "InputNumber",
+    "doc_url": "https://primevue.dev/llms/components/inputnumber.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/inputotp.md",
+    "doc_title": "InputOtp",
+    "doc_url": "https://primevue.dev/llms/components/inputotp.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/inputpassword.md",
+    "doc_title": "InputPassword",
+    "doc_url": "https://primevue.dev/llms/components/inputpassword.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/inputtags.md",
+    "doc_title": "InputTags",
+    "doc_url": "https://primevue.dev/llms/components/inputtags.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/inputtext.md",
+    "doc_title": "InputText",
+    "doc_url": "https://primevue.dev/llms/components/inputtext.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/keyfilter.md",
+    "doc_title": "KeyFilter",
+    "doc_url": "https://primevue.dev/llms/components/keyfilter.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/knob.md",
+    "doc_title": "Knob",
+    "doc_url": "https://primevue.dev/llms/components/knob.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/label.md",
+    "doc_title": "Label",
+    "doc_url": "https://primevue.dev/llms/components/label.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/listbox.md",
+    "doc_title": "Listbox",
+    "doc_url": "https://primevue.dev/llms/components/listbox.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/mask.md",
+    "doc_title": "Mask",
+    "doc_url": "https://primevue.dev/llms/components/mask.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/megamenu.md",
+    "doc_title": "MegaMenu",
+    "doc_url": "https://primevue.dev/llms/components/megamenu.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/menu.md",
+    "doc_title": "Menu",
+    "doc_url": "https://primevue.dev/llms/components/menu.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/menubar.md",
+    "doc_title": "Menubar",
+    "doc_url": "https://primevue.dev/llms/components/menubar.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/message.md",
+    "doc_title": "Message",
+    "doc_url": "https://primevue.dev/llms/components/message.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/metergroup.md",
+    "doc_title": "MeterGroup",
+    "doc_url": "https://primevue.dev/llms/components/metergroup.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/orderlist.md",
+    "doc_title": "OrderList",
+    "doc_url": "https://primevue.dev/llms/components/orderlist.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/organizationchart.md",
+    "doc_title": "OrganizationChart",
+    "doc_url": "https://primevue.dev/llms/components/organizationchart.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/paginator.md",
+    "doc_title": "Paginator",
+    "doc_url": "https://primevue.dev/llms/components/paginator.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/panel.md",
+    "doc_title": "Panel",
+    "doc_url": "https://primevue.dev/llms/components/panel.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/picklist.md",
+    "doc_title": "PickList",
+    "doc_url": "https://primevue.dev/llms/components/picklist.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/popover.md",
+    "doc_title": "Popover",
+    "doc_url": "https://primevue.dev/llms/components/popover.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/progressbar.md",
+    "doc_title": "ProgressBar",
+    "doc_url": "https://primevue.dev/llms/components/progressbar.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/progressspinner.md",
+    "doc_title": "ProgressSpinner",
+    "doc_url": "https://primevue.dev/llms/components/progressspinner.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/radiobutton.md",
+    "doc_title": "RadioButton",
+    "doc_url": "https://primevue.dev/llms/components/radiobutton.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/rating.md",
+    "doc_title": "Rating",
+    "doc_url": "https://primevue.dev/llms/components/rating.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/ripple.md",
+    "doc_title": "Ripple",
+    "doc_url": "https://primevue.dev/llms/components/ripple.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/scrollarea.md",
+    "doc_title": "ScrollArea",
+    "doc_url": "https://primevue.dev/llms/components/scrollarea.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/scrolltop.md",
+    "doc_title": "ScrollTop",
+    "doc_url": "https://primevue.dev/llms/components/scrolltop.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/select.md",
+    "doc_title": "Select",
+    "doc_url": "https://primevue.dev/llms/components/select.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/selectbutton.md",
+    "doc_title": "SelectButton",
+    "doc_url": "https://primevue.dev/llms/components/selectbutton.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/sidebar.md",
+    "doc_title": "Sidebar",
+    "doc_url": "https://primevue.dev/llms/components/sidebar.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/skeleton.md",
+    "doc_title": "Skeleton",
+    "doc_url": "https://primevue.dev/llms/components/skeleton.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/slider.md",
+    "doc_title": "Slider",
+    "doc_url": "https://primevue.dev/llms/components/slider.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/speeddial.md",
+    "doc_title": "Speed Dial",
+    "doc_url": "https://primevue.dev/llms/components/speeddial.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/splitbutton.md",
+    "doc_title": "SplitButton",
+    "doc_url": "https://primevue.dev/llms/components/splitbutton.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/splitter.md",
+    "doc_title": "Splitter",
+    "doc_url": "https://primevue.dev/llms/components/splitter.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/stepper.md",
+    "doc_title": "Stepper",
+    "doc_url": "https://primevue.dev/llms/components/stepper.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/styleclass.md",
+    "doc_title": "StyleClass",
+    "doc_url": "https://primevue.dev/llms/components/styleclass.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/tabs.md",
+    "doc_title": "Tabs",
+    "doc_url": "https://primevue.dev/llms/components/tabs.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/tag.md",
+    "doc_title": "Tag",
+    "doc_url": "https://primevue.dev/llms/components/tag.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/terminal.md",
+    "doc_title": "Terminal",
+    "doc_url": "https://primevue.dev/llms/components/terminal.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/textarea.md",
+    "doc_title": "Textarea",
+    "doc_url": "https://primevue.dev/llms/components/textarea.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/tieredmenu.md",
+    "doc_title": "TieredMenu",
+    "doc_url": "https://primevue.dev/llms/components/tieredmenu.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/timeline.md",
+    "doc_title": "Timeline",
+    "doc_url": "https://primevue.dev/llms/components/timeline.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/toast.md",
+    "doc_title": "Toast",
+    "doc_url": "https://primevue.dev/llms/components/toast.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/togglebutton.md",
+    "doc_title": "ToggleButton",
+    "doc_url": "https://primevue.dev/llms/components/togglebutton.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/toggleswitch.md",
+    "doc_title": "ToggleSwitch",
+    "doc_url": "https://primevue.dev/llms/components/toggleswitch.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/toolbar.md",
+    "doc_title": "Toolbar",
+    "doc_url": "https://primevue.dev/llms/components/toolbar.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/tooltip.md",
+    "doc_title": "Tooltip",
+    "doc_url": "https://primevue.dev/llms/components/tooltip.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/tree.md",
+    "doc_title": "Tree",
+    "doc_url": "https://primevue.dev/llms/components/tree.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/treeselect.md",
+    "doc_title": "TreeSelect",
+    "doc_url": "https://primevue.dev/llms/components/treeselect.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/treetable.md",
+    "doc_title": "TreeTable",
+    "doc_url": "https://primevue.dev/llms/components/treetable.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/virtualscroller.md",
+    "doc_title": "VirtualScroller",
+    "doc_url": "https://primevue.dev/llms/components/virtualscroller.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/chart.md",
+    "doc_title": "Chart",
+    "doc_url": "https://primevue.dev/llms/components/chart.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/pages/installation.md",
+    "doc_title": "Installation",
+    "doc_url": "https://primevue.dev/llms/components/installation.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/pages/vite.md",
+    "doc_title": "Vite",
+    "doc_url": "https://primevue.dev/llms/components/vite.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/pages/configuration.md",
+    "doc_title": "Configuration",
+    "doc_url": "https://primevue.dev/llms/components/configuration.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/pages/plugin.md",
+    "doc_title": "Plugin",
+    "doc_url": "https://primevue.dev/llms/components/plugin.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/pages/autoimport.md",
+    "doc_title": "Autoimport",
+    "doc_url": "https://primevue.dev/llms/components/autoimport.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/pages/passthrough.md",
+    "doc_title": "Passthrough",
+    "doc_url": "https://primevue.dev/llms/components/passthrough.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/pages/theming/styled.md",
+    "doc_title": "Theming/Styled",
+    "doc_url": "https://primevue.dev/llms/components/theming/styled.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/pages/theming/unstyled.md",
+    "doc_title": "Theming/Unstyled",
+    "doc_url": "https://primevue.dev/llms/components/theming/unstyled.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/pages/tailwind.md",
+    "doc_title": "Tailwind",
+    "doc_url": "https://primevue.dev/llms/components/tailwind.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/pages/icons.md",
+    "doc_title": "Icons",
+    "doc_url": "https://primevue.dev/llms/components/icons.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/pages/customicons.md",
+    "doc_title": "Customicons",
+    "doc_url": "https://primevue.dev/llms/components/customicons.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/pages/guides/accessibility.md",
+    "doc_title": "Guides/Accessibility",
+    "doc_url": "https://primevue.dev/llms/components/guides/accessibility.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/pages/guides/animations.md",
+    "doc_title": "Guides/Animations",
+    "doc_url": "https://primevue.dev/llms/components/guides/animations.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/pages/guides/rtl.md",
+    "doc_title": "Guides/Rtl",
+    "doc_url": "https://primevue.dev/llms/components/guides/rtl.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "primevue/pages/migration/v5.md",
+    "doc_title": "Migration/V5",
+    "doc_url": "https://primevue.dev/llms/components/migration/v5.md",
+    "source": "primevue",
+    "stack": "vue",
+    "version": "5.0.1"
+  },
+  {
+    "doc_path": "laravel/migrations.md",
+    "doc_title": "Database: Migrations",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/migrations.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/seeding.md",
+    "doc_title": "Database: Seeding",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/seeding.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/eloquent-factories.md",
+    "doc_title": "Eloquent: Factories",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/eloquent-factories.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/eloquent.md",
+    "doc_title": "Eloquent: Getting Started",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/eloquent.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/eloquent-relationships.md",
+    "doc_title": "Eloquent: Relationships",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/eloquent-relationships.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/eloquent-resources.md",
+    "doc_title": "Eloquent: API Resources",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/eloquent-resources.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/eloquent-mutators.md",
+    "doc_title": "Eloquent: Mutators & Casting",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/eloquent-mutators.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/validation.md",
+    "doc_title": "Validation",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/validation.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/controllers.md",
+    "doc_title": "Controllers",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/controllers.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/routing.md",
+    "doc_title": "Routing",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/routing.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/requests.md",
+    "doc_title": "HTTP Requests",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/requests.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/responses.md",
+    "doc_title": "HTTP Responses",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/responses.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/middleware.md",
+    "doc_title": "Middleware",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/middleware.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/authentication.md",
+    "doc_title": "Authentication",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/authentication.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/authorization.md",
+    "doc_title": "Authorization",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/authorization.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/sanctum.md",
+    "doc_title": "Laravel Sanctum",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/sanctum.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/testing.md",
+    "doc_title": "Testing: Getting Started",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/testing.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/database-testing.md",
+    "doc_title": "Database Testing",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/database-testing.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/http-tests.md",
+    "doc_title": "HTTP Tests",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/http-tests.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/artisan.md",
+    "doc_title": "Artisan Console",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/artisan.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/vite.md",
+    "doc_title": "Asset Bundling (Vite)",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/vite.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/structure.md",
+    "doc_title": "Directory Structure",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/structure.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/blade.md",
+    "doc_title": "Blade Templates",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/blade.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/database.md",
+    "doc_title": "Database: Getting Started",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/database.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/queries.md",
+    "doc_title": "Database: Query Builder",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/queries.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/pagination.md",
+    "doc_title": "Database: Pagination",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/pagination.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/eloquent-collections.md",
+    "doc_title": "Eloquent: Collections",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/eloquent-collections.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/eloquent-serialization.md",
+    "doc_title": "Eloquent: Serialization",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/eloquent-serialization.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/collections.md",
+    "doc_title": "Collections",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/collections.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/errors.md",
+    "doc_title": "Error Handling",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/errors.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/filesystem.md",
+    "doc_title": "File Storage",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/filesystem.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/cache.md",
+    "doc_title": "Cache",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/cache.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/queues.md",
+    "doc_title": "Queues",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/queues.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/events.md",
+    "doc_title": "Events",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/events.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/notifications.md",
+    "doc_title": "Notifications",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/notifications.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/mail.md",
+    "doc_title": "Mail",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/mail.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/localization.md",
+    "doc_title": "Localization",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/localization.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/session.md",
+    "doc_title": "HTTP Session",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/session.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/csrf.md",
+    "doc_title": "CSRF Protection",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/csrf.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/passwords.md",
+    "doc_title": "Resetting Passwords",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/passwords.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/verification.md",
+    "doc_title": "Email Verification",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/verification.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/hashing.md",
+    "doc_title": "Hashing",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/hashing.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/encryption.md",
+    "doc_title": "Encryption",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/encryption.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/rate-limiting.md",
+    "doc_title": "Rate Limiting",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/rate-limiting.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/http-client.md",
+    "doc_title": "HTTP Client",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/http-client.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/scheduling.md",
+    "doc_title": "Task Scheduling",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/scheduling.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/container.md",
+    "doc_title": "Service Container",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/container.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/providers.md",
+    "doc_title": "Service Providers",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/providers.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/facades.md",
+    "doc_title": "Facades",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/facades.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/contracts.md",
+    "doc_title": "Contracts",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/contracts.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/configuration.md",
+    "doc_title": "Configuration",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/configuration.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/views.md",
+    "doc_title": "Views",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/views.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/frontend.md",
+    "doc_title": "Frontend",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/frontend.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/strings.md",
+    "doc_title": "Strings",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/strings.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/helpers.md",
+    "doc_title": "Helpers",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/helpers.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/mocking.md",
+    "doc_title": "Mocking",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/mocking.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/console-tests.md",
+    "doc_title": "Console Tests",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/console-tests.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/urls.md",
+    "doc_title": "URL Generation",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/urls.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/broadcasting.md",
+    "doc_title": "Broadcasting",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/broadcasting.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/redis.md",
+    "doc_title": "Redis",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/redis.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/logging.md",
+    "doc_title": "Logging",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/logging.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/scout.md",
+    "doc_title": "Laravel Scout",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/scout.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/socialite.md",
+    "doc_title": "Laravel Socialite",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/socialite.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/images.md",
+    "doc_title": "Image Manipulation",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/images.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/precognition.md",
+    "doc_title": "Precognition",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/precognition.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "laravel/ai-sdk.md",
+    "doc_title": "Laravel AI SDK",
+    "doc_url": "https://raw.githubusercontent.com/laravel/docs/13.x/ai-sdk.md",
+    "source": "laravel",
+    "stack": "php",
+    "version": "13.x"
+  },
+  {
+    "doc_path": "practices/frontend-design.md",
+    "doc_title": "Frontend Visual Design",
+    "doc_url": "nesti://skills/practices/frontend-design.md",
+    "source": "practice",
+    "stack": "practice",
+    "version": ""
+  },
+  {
+    "doc_path": "practices/minimalist-ui.md",
+    "doc_title": "Minimalist UI Direction",
+    "doc_url": "nesti://skills/practices/minimalist-ui.md",
+    "source": "practice",
+    "stack": "practice",
+    "version": ""
+  },
+  {
+    "doc_path": "practices/senior-security.md",
+    "doc_title": "Application Security Engineering",
+    "doc_url": "nesti://skills/practices/senior-security.md",
+    "source": "practice",
+    "stack": "practice",
+    "version": ""
+  },
+  {
+    "doc_path": "practices/tdd.md",
+    "doc_title": "Test-Driven Development",
+    "doc_url": "nesti://skills/practices/tdd.md",
+    "source": "practice",
+    "stack": "practice",
+    "version": ""
+  }
+]

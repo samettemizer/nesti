@@ -1,0 +1,992 @@
+{
+  "version": "5.0.1",
+  "source_pattern": "https://primevue.dev/llms/components/{slug}.md",
+  "components": [
+    {
+      "name": "Accordion",
+      "slug": "accordion",
+      "aliases": [
+        "accordion"
+      ],
+      "path": "primevue/accordion.md",
+      "chars": 31610
+    },
+    {
+      "name": "AnimateOnScroll",
+      "slug": "animateonscroll",
+      "aliases": [
+        "animateonscroll",
+        "animate on scroll"
+      ],
+      "path": "primevue/animateonscroll.md",
+      "chars": 10305
+    },
+    {
+      "name": "AutoComplete",
+      "slug": "autocomplete",
+      "aliases": [
+        "autocomplete",
+        "auto complete"
+      ],
+      "path": "primevue/autocomplete.md",
+      "chars": 43385
+    },
+    {
+      "name": "Avatar",
+      "slug": "avatar",
+      "aliases": [
+        "avatar"
+      ],
+      "path": "primevue/avatar.md",
+      "chars": 11456
+    },
+    {
+      "name": "Badge",
+      "slug": "badge",
+      "aliases": [
+        "badge"
+      ],
+      "path": "primevue/badge.md",
+      "chars": 7322
+    },
+    {
+      "name": "BlockUI",
+      "slug": "blockui",
+      "aliases": [
+        "blockui",
+        "block ui"
+      ],
+      "path": "primevue/blockui.md",
+      "chars": 3378
+    },
+    {
+      "name": "Breadcrumb",
+      "slug": "breadcrumb",
+      "aliases": [
+        "breadcrumb"
+      ],
+      "path": "primevue/breadcrumb.md",
+      "chars": 9907
+    },
+    {
+      "name": "Button",
+      "slug": "button",
+      "aliases": [
+        "button"
+      ],
+      "path": "primevue/button.md",
+      "chars": 50276
+    },
+    {
+      "name": "Card",
+      "slug": "card",
+      "aliases": [
+        "card"
+      ],
+      "path": "primevue/card.md",
+      "chars": 8560
+    },
+    {
+      "name": "Carousel",
+      "slug": "carousel",
+      "aliases": [
+        "carousel"
+      ],
+      "path": "primevue/carousel.md",
+      "chars": 26062
+    },
+    {
+      "name": "CascadeSelect",
+      "slug": "cascadeselect",
+      "aliases": [
+        "cascadeselect",
+        "cascade select"
+      ],
+      "path": "primevue/cascadeselect.md",
+      "chars": 48350
+    },
+    {
+      "name": "Checkbox",
+      "slug": "checkbox",
+      "aliases": [
+        "checkbox"
+      ],
+      "path": "primevue/checkbox.md",
+      "chars": 15318
+    },
+    {
+      "name": "Chip",
+      "slug": "chip",
+      "aliases": [
+        "chip"
+      ],
+      "path": "primevue/chip.md",
+      "chars": 7649
+    },
+    {
+      "name": "CommandMenu",
+      "slug": "commandmenu",
+      "aliases": [
+        "commandmenu",
+        "command menu"
+      ],
+      "path": "primevue/commandmenu.md",
+      "chars": 32874
+    },
+    {
+      "name": "Compare",
+      "slug": "compare",
+      "aliases": [
+        "compare",
+        "imagecompare",
+        "image compare"
+      ],
+      "path": "primevue/compare.md",
+      "chars": 18698
+    },
+    {
+      "name": "ConfirmDialog",
+      "slug": "confirmdialog",
+      "aliases": [
+        "confirmdialog",
+        "confirm dialog"
+      ],
+      "path": "primevue/confirmdialog.md",
+      "chars": 13498
+    },
+    {
+      "name": "ConfirmPopup",
+      "slug": "confirmpopup",
+      "aliases": [
+        "confirmpopup",
+        "confirm popup"
+      ],
+      "path": "primevue/confirmpopup.md",
+      "chars": 10209
+    },
+    {
+      "name": "ContextMenu",
+      "slug": "contextmenu",
+      "aliases": [
+        "contextmenu",
+        "context menu"
+      ],
+      "path": "primevue/contextmenu.md",
+      "chars": 22424
+    },
+    {
+      "name": "DataTable",
+      "slug": "datatable",
+      "aliases": [
+        "datatable",
+        "data table"
+      ],
+      "path": "primevue/datatable.md",
+      "chars": 223837
+    },
+    {
+      "name": "DataView",
+      "slug": "dataview",
+      "aliases": [
+        "dataview",
+        "data view"
+      ],
+      "path": "primevue/dataview.md",
+      "chars": 29840
+    },
+    {
+      "name": "DatePicker",
+      "slug": "datepicker",
+      "aliases": [
+        "datepicker",
+        "date picker",
+        "calendar"
+      ],
+      "path": "primevue/datepicker.md",
+      "chars": 45878
+    },
+    {
+      "name": "DeferredContent",
+      "slug": "deferredcontent",
+      "aliases": [
+        "deferredcontent",
+        "deferred content"
+      ],
+      "path": "primevue/deferredcontent.md",
+      "chars": 3205
+    },
+    {
+      "name": "Dialog",
+      "slug": "dialog",
+      "aliases": [
+        "dialog"
+      ],
+      "path": "primevue/dialog.md",
+      "chars": 35192
+    },
+    {
+      "name": "Divider",
+      "slug": "divider",
+      "aliases": [
+        "divider"
+      ],
+      "path": "primevue/divider.md",
+      "chars": 5835
+    },
+    {
+      "name": "Dock",
+      "slug": "dock",
+      "aliases": [
+        "dock"
+      ],
+      "path": "primevue/dock.md",
+      "chars": 16494
+    },
+    {
+      "name": "Drawer",
+      "slug": "drawer",
+      "aliases": [
+        "drawer",
+        "sidebar panel"
+      ],
+      "path": "primevue/drawer.md",
+      "chars": 26387
+    },
+    {
+      "name": "Dynamic Dialog",
+      "slug": "dynamicdialog",
+      "aliases": [
+        "dynamicdialog",
+        "dynamic dialog"
+      ],
+      "path": "primevue/dynamicdialog.md",
+      "chars": 9634
+    },
+    {
+      "name": "Fieldset",
+      "slug": "fieldset",
+      "aliases": [
+        "fieldset"
+      ],
+      "path": "primevue/fieldset.md",
+      "chars": 12230
+    },
+    {
+      "name": "FileUpload",
+      "slug": "fileupload",
+      "aliases": [
+        "fileupload",
+        "file upload"
+      ],
+      "path": "primevue/fileupload.md",
+      "chars": 21157
+    },
+    {
+      "name": "FloatLabel",
+      "slug": "floatlabel",
+      "aliases": [
+        "floatlabel",
+        "float label"
+      ],
+      "path": "primevue/floatlabel.md",
+      "chars": 4844
+    },
+    {
+      "name": "Fluid",
+      "slug": "fluid",
+      "aliases": [
+        "fluid"
+      ],
+      "path": "primevue/fluid.md",
+      "chars": 3077
+    },
+    {
+      "name": "Focus Trap",
+      "slug": "focustrap",
+      "aliases": [
+        "focustrap",
+        "focus trap"
+      ],
+      "path": "primevue/focustrap.md",
+      "chars": 1912
+    },
+    {
+      "name": "Gallery",
+      "slug": "gallery",
+      "aliases": [
+        "gallery",
+        "galleria"
+      ],
+      "path": "primevue/gallery.md",
+      "chars": 37417
+    },
+    {
+      "name": "IconField",
+      "slug": "iconfield",
+      "aliases": [
+        "iconfield",
+        "icon field"
+      ],
+      "path": "primevue/iconfield.md",
+      "chars": 8557
+    },
+    {
+      "name": "IftaLabel",
+      "slug": "iftalabel",
+      "aliases": [
+        "iftalabel",
+        "ifta label"
+      ],
+      "path": "primevue/iftalabel.md",
+      "chars": 2742
+    },
+    {
+      "name": "Inplace",
+      "slug": "inplace",
+      "aliases": [
+        "inplace"
+      ],
+      "path": "primevue/inplace.md",
+      "chars": 7257
+    },
+    {
+      "name": "InputColor",
+      "slug": "inputcolor",
+      "aliases": [
+        "inputcolor",
+        "input color",
+        "colorpicker",
+        "color picker"
+      ],
+      "path": "primevue/inputcolor.md",
+      "chars": 37797
+    },
+    {
+      "name": "InputGroup",
+      "slug": "inputgroup",
+      "aliases": [
+        "inputgroup",
+        "input group"
+      ],
+      "path": "primevue/inputgroup.md",
+      "chars": 9950
+    },
+    {
+      "name": "InputNumber",
+      "slug": "inputnumber",
+      "aliases": [
+        "inputnumber",
+        "input number"
+      ],
+      "path": "primevue/inputnumber.md",
+      "chars": 22368
+    },
+    {
+      "name": "InputOtp",
+      "slug": "inputotp",
+      "aliases": [
+        "inputotp",
+        "input otp"
+      ],
+      "path": "primevue/inputotp.md",
+      "chars": 9642
+    },
+    {
+      "name": "InputPassword",
+      "slug": "inputpassword",
+      "aliases": [
+        "inputpassword",
+        "input password",
+        "password field"
+      ],
+      "path": "primevue/inputpassword.md",
+      "chars": 30049
+    },
+    {
+      "name": "InputTags",
+      "slug": "inputtags",
+      "aliases": [
+        "inputtags",
+        "input tags"
+      ],
+      "path": "primevue/inputtags.md",
+      "chars": 16364
+    },
+    {
+      "name": "InputText",
+      "slug": "inputtext",
+      "aliases": [
+        "inputtext",
+        "input text"
+      ],
+      "path": "primevue/inputtext.md",
+      "chars": 24482
+    },
+    {
+      "name": "KeyFilter",
+      "slug": "keyfilter",
+      "aliases": [
+        "keyfilter",
+        "key filter"
+      ],
+      "path": "primevue/keyfilter.md",
+      "chars": 3823
+    },
+    {
+      "name": "Knob",
+      "slug": "knob",
+      "aliases": [
+        "knob"
+      ],
+      "path": "primevue/knob.md",
+      "chars": 9278
+    },
+    {
+      "name": "Label",
+      "slug": "label",
+      "aliases": [
+        "label"
+      ],
+      "path": "primevue/label.md",
+      "chars": 4991
+    },
+    {
+      "name": "Listbox",
+      "slug": "listbox",
+      "aliases": [
+        "listbox"
+      ],
+      "path": "primevue/listbox.md",
+      "chars": 28778
+    },
+    {
+      "name": "Mask",
+      "slug": "mask",
+      "aliases": [
+        "mask",
+        "inputmask",
+        "input mask"
+      ],
+      "path": "primevue/mask.md",
+      "chars": 6133
+    },
+    {
+      "name": "MegaMenu",
+      "slug": "megamenu",
+      "aliases": [
+        "megamenu",
+        "mega menu"
+      ],
+      "path": "primevue/megamenu.md",
+      "chars": 26551
+    },
+    {
+      "name": "Menu",
+      "slug": "menu",
+      "aliases": [
+        "menu",
+        "panelmenu",
+        "panel menu"
+      ],
+      "path": "primevue/menu.md",
+      "chars": 25621
+    },
+    {
+      "name": "Menubar",
+      "slug": "menubar",
+      "aliases": [
+        "menubar"
+      ],
+      "path": "primevue/menubar.md",
+      "chars": 20919
+    },
+    {
+      "name": "Message",
+      "slug": "message",
+      "aliases": [
+        "message"
+      ],
+      "path": "primevue/message.md",
+      "chars": 22321
+    },
+    {
+      "name": "MeterGroup",
+      "slug": "metergroup",
+      "aliases": [
+        "metergroup",
+        "meter group"
+      ],
+      "path": "primevue/metergroup.md",
+      "chars": 10951
+    },
+    {
+      "name": "OrderList",
+      "slug": "orderlist",
+      "aliases": [
+        "orderlist",
+        "order list"
+      ],
+      "path": "primevue/orderlist.md",
+      "chars": 11449
+    },
+    {
+      "name": "OrganizationChart",
+      "slug": "organizationchart",
+      "aliases": [
+        "organizationchart",
+        "organization chart",
+        "orgchart",
+        "org chart"
+      ],
+      "path": "primevue/organizationchart.md",
+      "chars": 18220
+    },
+    {
+      "name": "Paginator",
+      "slug": "paginator",
+      "aliases": [
+        "paginator"
+      ],
+      "path": "primevue/paginator.md",
+      "chars": 13328
+    },
+    {
+      "name": "Panel",
+      "slug": "panel",
+      "aliases": [
+        "panel"
+      ],
+      "path": "primevue/panel.md",
+      "chars": 14957
+    },
+    {
+      "name": "PickList",
+      "slug": "picklist",
+      "aliases": [
+        "picklist",
+        "pick list"
+      ],
+      "path": "primevue/picklist.md",
+      "chars": 15976
+    },
+    {
+      "name": "Popover",
+      "slug": "popover",
+      "aliases": [
+        "popover"
+      ],
+      "path": "primevue/popover.md",
+      "chars": 6753
+    },
+    {
+      "name": "ProgressBar",
+      "slug": "progressbar",
+      "aliases": [
+        "progressbar",
+        "progress bar"
+      ],
+      "path": "primevue/progressbar.md",
+      "chars": 8132
+    },
+    {
+      "name": "ProgressSpinner",
+      "slug": "progressspinner",
+      "aliases": [
+        "progressspinner",
+        "progress spinner"
+      ],
+      "path": "primevue/progressspinner.md",
+      "chars": 3672
+    },
+    {
+      "name": "RadioButton",
+      "slug": "radiobutton",
+      "aliases": [
+        "radiobutton",
+        "radio button"
+      ],
+      "path": "primevue/radiobutton.md",
+      "chars": 17605
+    },
+    {
+      "name": "Rating",
+      "slug": "rating",
+      "aliases": [
+        "rating"
+      ],
+      "path": "primevue/rating.md",
+      "chars": 10099
+    },
+    {
+      "name": "Ripple",
+      "slug": "ripple",
+      "aliases": [
+        "ripple"
+      ],
+      "path": "primevue/ripple.md",
+      "chars": 2381
+    },
+    {
+      "name": "ScrollArea",
+      "slug": "scrollarea",
+      "aliases": [
+        "scrollarea",
+        "scroll area",
+        "scrollpanel",
+        "scroll panel"
+      ],
+      "path": "primevue/scrollarea.md",
+      "chars": 28458
+    },
+    {
+      "name": "ScrollTop",
+      "slug": "scrolltop",
+      "aliases": [
+        "scrolltop",
+        "scroll top"
+      ],
+      "path": "primevue/scrolltop.md",
+      "chars": 4058
+    },
+    {
+      "name": "Select",
+      "slug": "select",
+      "aliases": [
+        "select",
+        "dropdown",
+        "multiselect",
+        "multi select"
+      ],
+      "path": "primevue/select.md",
+      "chars": 56078
+    },
+    {
+      "name": "SelectButton",
+      "slug": "selectbutton",
+      "aliases": [
+        "selectbutton",
+        "select button"
+      ],
+      "path": "primevue/selectbutton.md",
+      "chars": 9106
+    },
+    {
+      "name": "Sidebar",
+      "slug": "sidebar",
+      "aliases": [
+        "sidebar"
+      ],
+      "path": "primevue/sidebar.md",
+      "chars": 112171
+    },
+    {
+      "name": "Skeleton",
+      "slug": "skeleton",
+      "aliases": [
+        "skeleton"
+      ],
+      "path": "primevue/skeleton.md",
+      "chars": 10430
+    },
+    {
+      "name": "Slider",
+      "slug": "slider",
+      "aliases": [
+        "slider"
+      ],
+      "path": "primevue/slider.md",
+      "chars": 15851
+    },
+    {
+      "name": "Speed Dial",
+      "slug": "speeddial",
+      "aliases": [
+        "speeddial",
+        "speed dial"
+      ],
+      "path": "primevue/speeddial.md",
+      "chars": 16820
+    },
+    {
+      "name": "SplitButton",
+      "slug": "splitbutton",
+      "aliases": [
+        "splitbutton",
+        "split button"
+      ],
+      "path": "primevue/splitbutton.md",
+      "chars": 26720
+    },
+    {
+      "name": "Splitter",
+      "slug": "splitter",
+      "aliases": [
+        "splitter"
+      ],
+      "path": "primevue/splitter.md",
+      "chars": 21456
+    },
+    {
+      "name": "Stepper",
+      "slug": "stepper",
+      "aliases": [
+        "stepper"
+      ],
+      "path": "primevue/stepper.md",
+      "chars": 26713
+    },
+    {
+      "name": "StyleClass",
+      "slug": "styleclass",
+      "aliases": [
+        "styleclass",
+        "style class"
+      ],
+      "path": "primevue/styleclass.md",
+      "chars": 10313
+    },
+    {
+      "name": "Tabs",
+      "slug": "tabs",
+      "aliases": [
+        "tabs"
+      ],
+      "path": "primevue/tabs.md",
+      "chars": 27597
+    },
+    {
+      "name": "Tag",
+      "slug": "tag",
+      "aliases": [
+        "tag"
+      ],
+      "path": "primevue/tag.md",
+      "chars": 6255
+    },
+    {
+      "name": "Terminal",
+      "slug": "terminal",
+      "aliases": [
+        "terminal"
+      ],
+      "path": "primevue/terminal.md",
+      "chars": 5173
+    },
+    {
+      "name": "Textarea",
+      "slug": "textarea",
+      "aliases": [
+        "textarea"
+      ],
+      "path": "primevue/textarea.md",
+      "chars": 22764
+    },
+    {
+      "name": "TieredMenu",
+      "slug": "tieredmenu",
+      "aliases": [
+        "tieredmenu",
+        "tiered menu"
+      ],
+      "path": "primevue/tieredmenu.md",
+      "chars": 20462
+    },
+    {
+      "name": "Timeline",
+      "slug": "timeline",
+      "aliases": [
+        "timeline"
+      ],
+      "path": "primevue/timeline.md",
+      "chars": 21073
+    },
+    {
+      "name": "Toast",
+      "slug": "toast",
+      "aliases": [
+        "toast",
+        "notification"
+      ],
+      "path": "primevue/toast.md",
+      "chars": 23828
+    },
+    {
+      "name": "ToggleButton",
+      "slug": "togglebutton",
+      "aliases": [
+        "togglebutton",
+        "toggle button"
+      ],
+      "path": "primevue/togglebutton.md",
+      "chars": 11345
+    },
+    {
+      "name": "ToggleSwitch",
+      "slug": "toggleswitch",
+      "aliases": [
+        "toggleswitch",
+        "toggle switch"
+      ],
+      "path": "primevue/toggleswitch.md",
+      "chars": 11078
+    },
+    {
+      "name": "Toolbar",
+      "slug": "toolbar",
+      "aliases": [
+        "toolbar"
+      ],
+      "path": "primevue/toolbar.md",
+      "chars": 5343
+    },
+    {
+      "name": "Tooltip",
+      "slug": "tooltip",
+      "aliases": [
+        "tooltip"
+      ],
+      "path": "primevue/tooltip.md",
+      "chars": 7659
+    },
+    {
+      "name": "Tree",
+      "slug": "tree",
+      "aliases": [
+        "tree"
+      ],
+      "path": "primevue/tree.md",
+      "chars": 39032
+    },
+    {
+      "name": "TreeSelect",
+      "slug": "treeselect",
+      "aliases": [
+        "treeselect",
+        "tree select"
+      ],
+      "path": "primevue/treeselect.md",
+      "chars": 28149
+    },
+    {
+      "name": "TreeTable",
+      "slug": "treetable",
+      "aliases": [
+        "treetable",
+        "tree table"
+      ],
+      "path": "primevue/treetable.md",
+      "chars": 102032
+    },
+    {
+      "name": "VirtualScroller",
+      "slug": "virtualscroller",
+      "aliases": [
+        "virtualscroller",
+        "virtual scroller"
+      ],
+      "path": "primevue/virtualscroller.md",
+      "chars": 12704
+    },
+    {
+      "name": "Chart",
+      "slug": "chart",
+      "aliases": [
+        "chart"
+      ],
+      "path": "primevue/chart.md",
+      "chars": 29497
+    }
+  ],
+  "pages": [
+    {
+      "slug": "installation",
+      "title": "Installation",
+      "path": "primevue/pages/installation.md",
+      "chars": 94
+    },
+    {
+      "slug": "vite",
+      "title": "Install PrimeVue with Vite",
+      "path": "primevue/pages/vite.md",
+      "chars": 2150
+    },
+    {
+      "slug": "configuration",
+      "title": "Configuration",
+      "path": "primevue/pages/configuration.md",
+      "chars": 8480
+    },
+    {
+      "slug": "plugin",
+      "title": "PrimeVue Plugin",
+      "path": "primevue/pages/plugin.md",
+      "chars": 5812
+    },
+    {
+      "slug": "autoimport",
+      "title": "Auto Import",
+      "path": "primevue/pages/autoimport.md",
+      "chars": 1092
+    },
+    {
+      "slug": "passthrough",
+      "title": "Pass Through",
+      "path": "primevue/pages/passthrough.md",
+      "chars": 6728
+    },
+    {
+      "slug": "theming/styled",
+      "title": "Styled Mode",
+      "path": "primevue/pages/theming/styled.md",
+      "chars": 19781
+    },
+    {
+      "slug": "theming/unstyled",
+      "title": "Unstyled Mode",
+      "path": "primevue/pages/theming/unstyled.md",
+      "chars": 2683
+    },
+    {
+      "slug": "tailwind",
+      "title": "Tailwind CSS",
+      "path": "primevue/pages/tailwind.md",
+      "chars": 16701
+    },
+    {
+      "slug": "icons",
+      "title": "Icons",
+      "path": "primevue/pages/icons.md",
+      "chars": 3380
+    },
+    {
+      "slug": "customicons",
+      "title": "Custom Icons",
+      "path": "primevue/pages/customicons.md",
+      "chars": 1411
+    },
+    {
+      "slug": "guides/accessibility",
+      "title": "Accessibility",
+      "path": "primevue/pages/guides/accessibility.md",
+      "chars": 4990
+    },
+    {
+      "slug": "guides/animations",
+      "title": "Animations",
+      "path": "primevue/pages/guides/animations.md",
+      "chars": 5293
+    },
+    {
+      "slug": "guides/rtl",
+      "title": "RTL Support",
+      "path": "primevue/pages/guides/rtl.md",
+      "chars": 494
+    },
+    {
+      "slug": "migration/v5",
+      "title": "Migration to v5",
+      "path": "primevue/pages/migration/v5.md",
+      "chars": 6213
+    }
+  ]
+}

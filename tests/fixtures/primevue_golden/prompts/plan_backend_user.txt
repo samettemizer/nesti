@@ -1,0 +1,52 @@
+## Task
+GitLab Issue #42: Show overdue tasks
+
+### Description
+Add GET /api/tasks/overdue and a page that lists the overdue tasks in a table.
+
+## Existing Repository State
+- webservice/app/Models/: Task.php
+
+## Application Facts (Laravel Boost, repository HEAD before this change)
+Laravel 13.1.0, PHP 8.4; tables: tasks (id, title, due_at, done).
+
+## Past Nesti Experience (similar issues already merged)
+These are for reference only — the task below is authoritative. Reuse the
+approach where it fits; do not copy file paths or names that this issue does
+not ask for.
+### Issue #7: Show done tasks  (similarity 0.91, MR https://gitlab.test/acme/shop/-/merge_requests/3)
+SCOPE: fullstack
+1. Add the done endpoint.
+2. Add the done tasks page.
+
+## Reference Documentation (Laravel 13)
+### Skill: DataTable
+Source: https://primevue.org/datatable
+
+DataTable displays data in tabular format.
+
+---
+
+### Skill: Routing
+Source: https://laravel.com/docs/13.x/routing
+
+Routes are defined in route files.
+
+---
+
+
+## Retrieved Reference Snippets (semantic search over the vendored corpus)
+### Select — Usage
+Source: https://primevue.org/select
+Select is used as a controlled component.
+
+## Required Plan Structure
+Task scope: backend (frontend signals: Vue; backend signals: new endpoint).
+Line 1 of the plan, alone: SCOPE: backend — or SCOPE: fullstack when the issue cannot be solved without frontend changes (say why under Constraints).
+Then a numbered implementation plan covering:
+1. Behaviour – the observable change in one sentence
+2. Files – path + change; name database/schema and API contract changes only when needed
+3. Tests – file + behaviour asserted (PHPUnit; OpenAPI for changed /api routes)
+4. Constraints – compatibility, risks, ambiguities, skipped work and checks not performed
+
+Write the plan now. No code, no preamble.

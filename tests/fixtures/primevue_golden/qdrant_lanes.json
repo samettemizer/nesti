@@ -1,0 +1,76 @@
+{
+  "": {
+    "queried": [
+      [
+        "php",
+        6
+      ],
+      [
+        "vue",
+        6
+      ],
+      [
+        "practice",
+        1
+      ]
+    ],
+    "merged": [
+      "php",
+      "vue",
+      "practice"
+    ]
+  },
+  "php": {
+    "queried": [
+      [
+        "php",
+        6
+      ],
+      [
+        "practice",
+        1
+      ]
+    ],
+    "merged": [
+      "php",
+      "practice"
+    ]
+  },
+  "vue": {
+    "queried": [
+      [
+        "vue",
+        6
+      ],
+      [
+        "practice",
+        1
+      ]
+    ],
+    "merged": [
+      "vue",
+      "practice"
+    ]
+  },
+  "fullstack": {
+    "queried": [
+      [
+        "php",
+        6
+      ],
+      [
+        "vue",
+        6
+      ],
+      [
+        "practice",
+        1
+      ]
+    ],
+    "merged": [
+      "php",
+      "vue",
+      "practice"
+    ]
+  }
+}

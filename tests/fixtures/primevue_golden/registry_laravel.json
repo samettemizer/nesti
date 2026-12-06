@@ -1,0 +1,862 @@
+{
+  "branch": "13.x",
+  "source_pattern": "https://raw.githubusercontent.com/laravel/docs/{branch}/{topic}.md",
+  "topics": [
+    {
+      "topic": "migrations",
+      "title": "Database: Migrations",
+      "triggers": [
+        "migration",
+        "migrate",
+        "schema",
+        "column",
+        "new table",
+        "index",
+        "foreign key"
+      ],
+      "path": "laravel/migrations.md",
+      "chars": 61045,
+      "branch": "13.x"
+    },
+    {
+      "topic": "seeding",
+      "title": "Database: Seeding",
+      "triggers": [
+        "seed",
+        "seeder",
+        "sample data",
+        "demo data"
+      ],
+      "path": "laravel/seeding.md",
+      "chars": 5552,
+      "branch": "13.x"
+    },
+    {
+      "topic": "eloquent-factories",
+      "title": "Eloquent: Factories",
+      "triggers": [
+        "factory",
+        "faker",
+        "fake data",
+        "test data"
+      ],
+      "path": "laravel/eloquent-factories.md",
+      "chars": 22802,
+      "branch": "13.x"
+    },
+    {
+      "topic": "eloquent",
+      "title": "Eloquent: Getting Started",
+      "triggers": [
+        "model",
+        "eloquent",
+        "soft delete",
+        "casts",
+        "query scope"
+      ],
+      "path": "laravel/eloquent.md",
+      "chars": 69904,
+      "branch": "13.x"
+    },
+    {
+      "topic": "eloquent-relationships",
+      "title": "Eloquent: Relationships",
+      "triggers": [
+        "relationship",
+        "hasmany",
+        "belongsto",
+        "belongstomany",
+        "hasone",
+        "pivot"
+      ],
+      "path": "laravel/eloquent-relationships.md",
+      "chars": 98483,
+      "branch": "13.x"
+    },
+    {
+      "topic": "eloquent-resources",
+      "title": "Eloquent: API Resources",
+      "triggers": [
+        "api resource",
+        "jsonresource",
+        "resource collection",
+        "transform response"
+      ],
+      "path": "laravel/eloquent-resources.md",
+      "chars": 42921,
+      "branch": "13.x"
+    },
+    {
+      "topic": "eloquent-mutators",
+      "title": "Eloquent: Mutators & Casting",
+      "triggers": [
+        "accessor",
+        "mutator",
+        "attribute cast",
+        "appends"
+      ],
+      "path": "laravel/eloquent-mutators.md",
+      "chars": 37350,
+      "branch": "13.x"
+    },
+    {
+      "topic": "validation",
+      "title": "Validation",
+      "triggers": [
+        "validate",
+        "validation",
+        "rules",
+        "formrequest",
+        "form request"
+      ],
+      "path": "laravel/validation.md",
+      "chars": 114380,
+      "branch": "13.x"
+    },
+    {
+      "topic": "controllers",
+      "title": "Controllers",
+      "triggers": [
+        "controller",
+        "crud",
+        "resource controller"
+      ],
+      "path": "laravel/controllers.md",
+      "chars": 29933,
+      "branch": "13.x"
+    },
+    {
+      "topic": "routing",
+      "title": "Routing",
+      "triggers": [
+        "route",
+        "endpoint",
+        "api route",
+        "route model binding"
+      ],
+      "path": "laravel/routing.md",
+      "chars": 40714,
+      "branch": "13.x"
+    },
+    {
+      "topic": "requests",
+      "title": "HTTP Requests",
+      "triggers": [
+        "request input",
+        "query parameter",
+        "uploaded file"
+      ],
+      "path": "laravel/requests.md",
+      "chars": 33511,
+      "branch": "13.x"
+    },
+    {
+      "topic": "responses",
+      "title": "HTTP Responses",
+      "triggers": [
+        "response",
+        "json response",
+        "status code",
+        "redirect"
+      ],
+      "path": "laravel/responses.md",
+      "chars": 33697,
+      "branch": "13.x"
+    },
+    {
+      "topic": "middleware",
+      "title": "Middleware",
+      "triggers": [
+        "middleware",
+        "throttle",
+        "rate limit"
+      ],
+      "path": "laravel/middleware.md",
+      "chars": 20603,
+      "branch": "13.x"
+    },
+    {
+      "topic": "authentication",
+      "title": "Authentication",
+      "triggers": [
+        "login",
+        "authenticate",
+        "auth guard",
+        "session auth"
+      ],
+      "path": "laravel/authentication.md",
+      "chars": 46753,
+      "branch": "13.x"
+    },
+    {
+      "topic": "authorization",
+      "title": "Authorization",
+      "triggers": [
+        "policy",
+        "gate",
+        "permission",
+        "authorize",
+        "role"
+      ],
+      "path": "laravel/authorization.md",
+      "chars": 32610,
+      "branch": "13.x"
+    },
+    {
+      "topic": "sanctum",
+      "title": "Laravel Sanctum",
+      "triggers": [
+        "sanctum",
+        "api token",
+        "bearer token",
+        "spa authentication"
+      ],
+      "path": "laravel/sanctum.md",
+      "chars": 26009,
+      "branch": "13.x"
+    },
+    {
+      "topic": "testing",
+      "title": "Testing: Getting Started",
+      "triggers": [
+        "phpunit",
+        "pest",
+        "test suite",
+        "assertion"
+      ],
+      "path": "laravel/testing.md",
+      "chars": 11285,
+      "branch": "13.x"
+    },
+    {
+      "topic": "database-testing",
+      "title": "Database Testing",
+      "triggers": [
+        "refreshdatabase",
+        "database test",
+        "assertdatabasehas"
+      ],
+      "path": "laravel/database-testing.md",
+      "chars": 8389,
+      "branch": "13.x"
+    },
+    {
+      "topic": "http-tests",
+      "title": "HTTP Tests",
+      "triggers": [
+        "getjson",
+        "postjson",
+        "feature test",
+        "http test"
+      ],
+      "path": "laravel/http-tests.md",
+      "chars": 61280,
+      "branch": "13.x"
+    },
+    {
+      "topic": "artisan",
+      "title": "Artisan Console",
+      "triggers": [
+        "artisan",
+        "console command",
+        "scheduler"
+      ],
+      "path": "laravel/artisan.md",
+      "chars": 37594,
+      "branch": "13.x"
+    },
+    {
+      "topic": "vite",
+      "title": "Asset Bundling (Vite)",
+      "triggers": [
+        "vite",
+        "asset bundle",
+        "compile assets"
+      ],
+      "path": "laravel/vite.md",
+      "chars": 43414,
+      "branch": "13.x"
+    },
+    {
+      "topic": "structure",
+      "title": "Directory Structure",
+      "triggers": [
+        "directory structure",
+        "where to put"
+      ],
+      "path": "laravel/structure.md",
+      "chars": 13401,
+      "branch": "13.x"
+    },
+    {
+      "topic": "blade",
+      "title": "Blade Templates",
+      "triggers": [
+        "blade",
+        "view template",
+        "layout"
+      ],
+      "path": "laravel/blade.md",
+      "chars": 71222,
+      "branch": "13.x"
+    },
+    {
+      "topic": "database",
+      "title": "Database: Getting Started",
+      "triggers": [
+        "sqlite",
+        "mysql",
+        "transaction",
+        "connection"
+      ],
+      "path": "laravel/database.md",
+      "chars": 23434,
+      "branch": "13.x"
+    },
+    {
+      "topic": "queries",
+      "title": "Database: Query Builder",
+      "triggers": [
+        "query builder",
+        "db::table",
+        "join",
+        "subquery",
+        "where clause",
+        "aggregate"
+      ],
+      "path": "laravel/queries.md",
+      "chars": 58444,
+      "branch": "13.x"
+    },
+    {
+      "topic": "pagination",
+      "title": "Database: Pagination",
+      "triggers": [
+        "paginate",
+        "pagination",
+        "per page",
+        "page size",
+        "cursor paginator"
+      ],
+      "path": "laravel/pagination.md",
+      "chars": 22368,
+      "branch": "13.x"
+    },
+    {
+      "topic": "eloquent-collections",
+      "title": "Eloquent: Collections",
+      "triggers": [
+        "eloquent collection",
+        "lazy collection",
+        "collection of models"
+      ],
+      "path": "laravel/eloquent-collections.md",
+      "chars": 12846,
+      "branch": "13.x"
+    },
+    {
+      "topic": "eloquent-serialization",
+      "title": "Eloquent: Serialization",
+      "triggers": [
+        "serialization",
+        "toarray",
+        "tojson",
+        "hidden attribute",
+        "visible attribute"
+      ],
+      "path": "laravel/eloquent-serialization.md",
+      "chars": 8480,
+      "branch": "13.x"
+    },
+    {
+      "topic": "collections",
+      "title": "Collections",
+      "triggers": [
+        "collection pipeline",
+        "higher order message",
+        "collect helper",
+        "map filter reduce"
+      ],
+      "path": "laravel/collections.md",
+      "chars": 115109,
+      "branch": "13.x"
+    },
+    {
+      "topic": "errors",
+      "title": "Error Handling",
+      "triggers": [
+        "error handling",
+        "exception handler",
+        "custom exception",
+        "report exception",
+        "render exception"
+      ],
+      "path": "laravel/errors.md",
+      "chars": 19684,
+      "branch": "13.x"
+    },
+    {
+      "topic": "filesystem",
+      "title": "File Storage",
+      "triggers": [
+        "file storage",
+        "storage disk",
+        "store uploaded file",
+        "public disk",
+        "s3"
+      ],
+      "path": "laravel/filesystem.md",
+      "chars": 36072,
+      "branch": "13.x"
+    },
+    {
+      "topic": "cache",
+      "title": "Cache",
+      "triggers": [
+        "cache",
+        "cache store",
+        "remember forever",
+        "cache tag"
+      ],
+      "path": "laravel/cache.md",
+      "chars": 33708,
+      "branch": "13.x"
+    },
+    {
+      "topic": "queues",
+      "title": "Queues",
+      "triggers": [
+        "queue",
+        "queued job",
+        "dispatch job",
+        "failed job",
+        "job batch"
+      ],
+      "path": "laravel/queues.md",
+      "chars": 139617,
+      "branch": "13.x"
+    },
+    {
+      "topic": "events",
+      "title": "Events",
+      "triggers": [
+        "event listener",
+        "event dispatch",
+        "model observer",
+        "event subscriber"
+      ],
+      "path": "laravel/events.md",
+      "chars": 44544,
+      "branch": "13.x"
+    },
+    {
+      "topic": "notifications",
+      "title": "Notifications",
+      "triggers": [
+        "notification",
+        "notifiable",
+        "mail notification",
+        "database notification"
+      ],
+      "path": "laravel/notifications.md",
+      "chars": 76022,
+      "branch": "13.x"
+    },
+    {
+      "topic": "mail",
+      "title": "Mail",
+      "triggers": [
+        "mailable",
+        "send email",
+        "markdown mail",
+        "mail template"
+      ],
+      "path": "laravel/mail.md",
+      "chars": 59538,
+      "branch": "13.x"
+    },
+    {
+      "topic": "localization",
+      "title": "Localization",
+      "triggers": [
+        "localization",
+        "translation",
+        "locale",
+        "language file",
+        "i18n"
+      ],
+      "path": "laravel/localization.md",
+      "chars": 12623,
+      "branch": "13.x"
+    },
+    {
+      "topic": "session",
+      "title": "HTTP Session",
+      "triggers": [
+        "session data",
+        "flash message",
+        "session driver"
+      ],
+      "path": "laravel/session.md",
+      "chars": 18111,
+      "branch": "13.x"
+    },
+    {
+      "topic": "csrf",
+      "title": "CSRF Protection",
+      "triggers": [
+        "csrf",
+        "xsrf",
+        "csrf token"
+      ],
+      "path": "laravel/csrf.md",
+      "chars": 8030,
+      "branch": "13.x"
+    },
+    {
+      "topic": "passwords",
+      "title": "Resetting Passwords",
+      "triggers": [
+        "password reset",
+        "forgot password",
+        "reset link"
+      ],
+      "path": "laravel/passwords.md",
+      "chars": 14817,
+      "branch": "13.x"
+    },
+    {
+      "topic": "verification",
+      "title": "Email Verification",
+      "triggers": [
+        "email verification",
+        "verify email",
+        "mustverifyemail"
+      ],
+      "path": "laravel/verification.md",
+      "chars": 9611,
+      "branch": "13.x"
+    },
+    {
+      "topic": "hashing",
+      "title": "Hashing",
+      "triggers": [
+        "hashing",
+        "bcrypt",
+        "argon2",
+        "hash password"
+      ],
+      "path": "laravel/hashing.md",
+      "chars": 5084,
+      "branch": "13.x"
+    },
+    {
+      "topic": "encryption",
+      "title": "Encryption",
+      "triggers": [
+        "encryption",
+        "encrypt",
+        "decrypt",
+        "encrypted cast"
+      ],
+      "path": "laravel/encryption.md",
+      "chars": 4004,
+      "branch": "13.x"
+    },
+    {
+      "topic": "rate-limiting",
+      "title": "Rate Limiting",
+      "triggers": [
+        "rate limiter",
+        "ratelimiter",
+        "too many requests",
+        "throttle requests"
+      ],
+      "path": "laravel/rate-limiting.md",
+      "chars": 5361,
+      "branch": "13.x"
+    },
+    {
+      "topic": "http-client",
+      "title": "HTTP Client",
+      "triggers": [
+        "http client",
+        "external api",
+        "outbound request",
+        "guzzle",
+        "http::fake"
+      ],
+      "path": "laravel/http-client.md",
+      "chars": 36123,
+      "branch": "13.x"
+    },
+    {
+      "topic": "scheduling",
+      "title": "Task Scheduling",
+      "triggers": [
+        "task scheduling",
+        "cron",
+        "scheduled task",
+        "recurring job"
+      ],
+      "path": "laravel/scheduling.md",
+      "chars": 29504,
+      "branch": "13.x"
+    },
+    {
+      "topic": "container",
+      "title": "Service Container",
+      "triggers": [
+        "service container",
+        "dependency injection",
+        "bind interface",
+        "singleton"
+      ],
+      "path": "laravel/container.md",
+      "chars": 29368,
+      "branch": "13.x"
+    },
+    {
+      "topic": "providers",
+      "title": "Service Providers",
+      "triggers": [
+        "service provider",
+        "register binding",
+        "boot method"
+      ],
+      "path": "laravel/providers.md",
+      "chars": 8483,
+      "branch": "13.x"
+    },
+    {
+      "topic": "facades",
+      "title": "Facades",
+      "triggers": [
+        "facade",
+        "real-time facade"
+      ],
+      "path": "laravel/facades.md",
+      "chars": 19886,
+      "branch": "13.x"
+    },
+    {
+      "topic": "contracts",
+      "title": "Contracts",
+      "triggers": [
+        "laravel contract",
+        "contract interface"
+      ],
+      "path": "laravel/contracts.md",
+      "chars": 15123,
+      "branch": "13.x"
+    },
+    {
+      "topic": "configuration",
+      "title": "Configuration",
+      "triggers": [
+        "configuration file",
+        "config value",
+        "environment variable",
+        "app config"
+      ],
+      "path": "laravel/configuration.md",
+      "chars": 20761,
+      "branch": "13.x"
+    },
+    {
+      "topic": "views",
+      "title": "Views",
+      "triggers": [
+        "view composer",
+        "render view",
+        "share view data"
+      ],
+      "path": "laravel/views.md",
+      "chars": 11259,
+      "branch": "13.x"
+    },
+    {
+      "topic": "frontend",
+      "title": "Frontend",
+      "triggers": [
+        "inertia",
+        "livewire",
+        "single page application",
+        "vue integration"
+      ],
+      "path": "laravel/frontend.md",
+      "chars": 11087,
+      "branch": "13.x"
+    },
+    {
+      "topic": "strings",
+      "title": "Strings",
+      "triggers": [
+        "string helper",
+        "str::",
+        "slug helper",
+        "pluralize"
+      ],
+      "path": "laravel/strings.md",
+      "chars": 102520,
+      "branch": "13.x"
+    },
+    {
+      "topic": "helpers",
+      "title": "Helpers",
+      "triggers": [
+        "helper function",
+        "arr::",
+        "data_get",
+        "value helper"
+      ],
+      "path": "laravel/helpers.md",
+      "chars": 100942,
+      "branch": "13.x"
+    },
+    {
+      "topic": "mocking",
+      "title": "Mocking",
+      "triggers": [
+        "mocking",
+        "mock",
+        "spy",
+        "bus::fake",
+        "queue::fake",
+        "event::fake"
+      ],
+      "path": "laravel/mocking.md",
+      "chars": 9265,
+      "branch": "13.x"
+    },
+    {
+      "topic": "console-tests",
+      "title": "Console Tests",
+      "triggers": [
+        "console test",
+        "expectsquestion",
+        "artisan test",
+        "command test"
+      ],
+      "path": "laravel/console-tests.md",
+      "chars": 6755,
+      "branch": "13.x"
+    },
+    {
+      "topic": "urls",
+      "title": "URL Generation",
+      "triggers": [
+        "url generation",
+        "signed url",
+        "named route url",
+        "asset url"
+      ],
+      "path": "laravel/urls.md",
+      "chars": 13038,
+      "branch": "13.x"
+    },
+    {
+      "topic": "broadcasting",
+      "title": "Broadcasting",
+      "triggers": [
+        "broadcasting",
+        "websocket",
+        "laravel echo",
+        "real-time update",
+        "pusher"
+      ],
+      "path": "laravel/broadcasting.md",
+      "chars": 78414,
+      "branch": "13.x"
+    },
+    {
+      "topic": "redis",
+      "title": "Redis",
+      "triggers": [
+        "redis"
+      ],
+      "path": "laravel/redis.md",
+      "chars": 18765,
+      "branch": "13.x"
+    },
+    {
+      "topic": "logging",
+      "title": "Logging",
+      "triggers": [
+        "logging",
+        "log channel",
+        "log::",
+        "monolog"
+      ],
+      "path": "laravel/logging.md",
+      "chars": 23552,
+      "branch": "13.x"
+    },
+    {
+      "topic": "scout",
+      "title": "Laravel Scout",
+      "triggers": [
+        "laravel scout",
+        "full-text search",
+        "searchable model",
+        "meilisearch",
+        "algolia"
+      ],
+      "path": "laravel/scout.md",
+      "chars": 50000,
+      "branch": "13.x"
+    },
+    {
+      "topic": "socialite",
+      "title": "Laravel Socialite",
+      "triggers": [
+        "socialite",
+        "oauth login",
+        "social login",
+        "google login"
+      ],
+      "path": "laravel/socialite.md",
+      "chars": 11454,
+      "branch": "13.x"
+    },
+    {
+      "topic": "images",
+      "title": "Image Manipulation",
+      "triggers": [
+        "image manipulation",
+        "resize image",
+        "thumbnail",
+        "image upload"
+      ],
+      "path": "laravel/images.md",
+      "chars": 15009,
+      "branch": "13.x"
+    },
+    {
+      "topic": "precognition",
+      "title": "Precognition",
+      "triggers": [
+        "precognition",
+        "live validation"
+      ],
+      "path": "laravel/precognition.md",
+      "chars": 24274,
+      "branch": "13.x"
+    },
+    {
+      "topic": "ai-sdk",
+      "title": "Laravel AI SDK",
+      "triggers": [
+        "laravel ai",
+        "ai sdk",
+        "embedding",
+        "vector store",
+        "reranking",
+        "llm agent"
+      ],
+      "path": "laravel/ai-sdk.md",
+      "chars": 126300,
+      "branch": "13.x"
+    }
+  ]
+}

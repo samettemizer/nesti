@@ -1,0 +1,59 @@
+## Task
+GitLab Issue #42: Show overdue tasks
+
+### Description
+Add GET /api/tasks/overdue and a page that lists the overdue tasks in a table.
+
+## Approved Implementation Plan
+SCOPE: fullstack
+1. Add the overdue endpoint.
+2. Add the overdue tasks page and its tests.
+
+## Reference Documentation (Laravel 13)
+### Skill: DataTable
+Source: https://primevue.org/datatable
+
+DataTable displays data in tabular format.
+
+---
+
+### Skill: Routing
+Source: https://laravel.com/docs/13.x/routing
+
+Routes are defined in route files.
+
+---
+
+
+## Retrieved Reference Snippets (semantic search over the vendored corpus)
+### Select — Usage
+Source: https://primevue.org/select
+Select is used as a controlled component.
+
+## Application Facts (Laravel Boost, repository HEAD before this change)
+Laravel 13.1.0, PHP 8.4; tables: tasks (id, title, due_at, done).
+<!-- nesti:cache-break -->
+## Existing Repository State
+- webservice/app/Models/: Task.php
+
+## Earlier Failed Attempts on This Issue
+### Attempt 1 — Vitest (similarity 0.88)
+TasksView.spec.js: expected 2 rows, got 0.
+
+## Instructions
+Implement the approved plan above:
+- Produce every code and test file the plan lists using FILE blocks, and every physical
+  removal using DELETE directives. A file outside TASK SCOPE stays out even when the plan lists it.
+- Files must be complete and immediately deployable.
+- Include a PHPUnit Feature or Unit test for every behaviour the plan changes.
+- Include a new migration, factory or seeder only when the plan requires creating it;
+  a removal uses DELETE and its removal tests, never a replacement seeder.
+- Add or extend the Feature test that proves each new or changed /api route responds as
+  documented.
+- An existing test may only be changed in the assertions the issue makes wrong; never remove
+  or loosen its other assertions.
+- Respect "Existing Repository State" above: it lists what the repository ALREADY has.
+  Never write a create-table migration for a table listed there — add a separate
+  ALTER-style migration instead. Do not emit unrelated original files; re-emit files already
+  changed by this feature on every retry. Reuse existing models, controllers, resources and
+  routes rather than creating a second copy under a different path.

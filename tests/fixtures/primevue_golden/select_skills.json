@@ -1,0 +1,211 @@
+{
+  "Open a dialog to edit the task": [
+    [
+      "Dialog",
+      "https://primevue.dev/llms/components/dialog.md",
+      "e5fc7f7d059cf176775d8360767e4ad57fbace936792f93d20f27b3ed965192b"
+    ]
+  ],
+  "Confirm dialog before deleting": [
+    [
+      "ConfirmDialog",
+      "https://primevue.dev/llms/components/confirmdialog.md",
+      "6276f1d245284c8fab3a9c769a937c033a908b06c1b89395e0382396a9a4edf3"
+    ],
+    [
+      "Dialog",
+      "https://primevue.dev/llms/components/dialog.md",
+      "e5fc7f7d059cf176775d8360767e4ad57fbace936792f93d20f27b3ed965192b"
+    ]
+  ],
+  "Show a toast when the task is saved": [
+    [
+      "Toast",
+      "https://primevue.dev/llms/components/toast.md",
+      "a8984a84619b8f4e5585a8c9f8e6edceb3363379d83c8e0469b0076f05e93b9c"
+    ]
+  ],
+  "List the tasks in a data table": [
+    [
+      "DataTable",
+      "https://primevue.dev/llms/components/datatable.md",
+      "9222191ddcc384210d947c71efc10901cc476678cda6b37ac6cda39dc944916d"
+    ]
+  ],
+  "Pick the due date with a date picker": [
+    [
+      "DatePicker",
+      "https://primevue.dev/llms/components/datepicker.md",
+      "4dd17f1c485acea8b026360e93e30a26519770a9ee9682df7138f5ff5f52f737"
+    ]
+  ],
+  "Add a toggle switch for is_done": [
+    [
+      "ToggleSwitch",
+      "https://primevue.dev/llms/components/toggleswitch.md",
+      "9d1686752dc560c05496b8faf4240c64686cbe17be1bd8f46a7cd27df5daf172"
+    ]
+  ],
+  "Choose the assignee from a dropdown": [
+    [
+      "Select",
+      "https://primevue.dev/llms/components/select.md",
+      "5e74ac40b0e37318cfcfd78fcd6b198f6d78c8a83aa8c1039d28438ba2187586"
+    ]
+  ],
+  "Add a DataTable with pagination and sorting to the orders page": [
+    [
+      "DataTable",
+      "https://primevue.dev/llms/components/datatable.md",
+      "9222191ddcc384210d947c71efc10901cc476678cda6b37ac6cda39dc944916d"
+    ],
+    [
+      "Database: Pagination",
+      "https://raw.githubusercontent.com/laravel/docs/13.x/pagination.md",
+      "4f4a002c4cb1af3e06a4c0e6c9c04a73ab7f42333788094704691874c9ba02a0"
+    ]
+  ],
+  "Add a sidebar menu with a breadcrumb and tabs": [
+    [
+      "Sidebar",
+      "https://primevue.dev/llms/components/sidebar.md",
+      "ff0c41f6dc0f3cb15c77b06ed2a954c8f3db0c51189a14b0cf223cc031d27d2e"
+    ],
+    [
+      "Menu",
+      "https://primevue.dev/llms/components/menu.md",
+      "b0f01212fa1324bcc5cc9093043e587ec36c1683e9940b93e78e7f61bd208dad"
+    ],
+    [
+      "Breadcrumb",
+      "https://primevue.dev/llms/components/breadcrumb.md",
+      "7d41ca2b2624932dd1cdbea0f63e8f2b9414b4cbe80eb1e528930888f50af553"
+    ]
+  ],
+  "Upload an avatar with a file upload and show a progress bar": [
+    [
+      "Avatar",
+      "https://primevue.dev/llms/components/avatar.md",
+      "ba8d4741cd2a44e861af619ca6f2fd137d9d6157f909aa8f5d03138a462c5dea"
+    ],
+    [
+      "FileUpload",
+      "https://primevue.dev/llms/components/fileupload.md",
+      "3b8e313a394af1905b74bc2a8aa5c2a5224338003ae222d9faa0866edac5d2ae"
+    ],
+    [
+      "ProgressBar",
+      "https://primevue.dev/llms/components/progressbar.md",
+      "b2aa9f0d93b7b5c7d30bb799fecced7145bf5229754c4fdd2f7b52af1447cf9b"
+    ]
+  ],
+  "Show a chart of monthly revenue in a dashboard card": [
+    [
+      "Chart",
+      "https://primevue.dev/llms/components/chart.md",
+      "592e3281d6c4a3c28d6a06bf1b4a493fab808a308d93e34c5f992856dddc7956"
+    ],
+    [
+      "Card",
+      "https://primevue.dev/llms/components/card.md",
+      "23de75a553bf032053265095c79895d99de9444f1fdba2738809990d55877c28"
+    ]
+  ],
+  "Use a minimalist UI with an input text, a checkbox and a radio button on the settings form": [
+    [
+      "InputText",
+      "https://primevue.dev/llms/components/inputtext.md",
+      "bcfed83ce65067281fa1e964a81197e0451d1badb6168aeac2c7250a951bb6be"
+    ],
+    [
+      "Checkbox",
+      "https://primevue.dev/llms/components/checkbox.md",
+      "901fc42f14f1197fff01a23e533f8aa3b8153d599e6164b9b03467deb850e97c"
+    ],
+    [
+      "RadioButton",
+      "https://primevue.dev/llms/components/radiobutton.md",
+      "25693fba80f0dec8846e6345f8a867e4355ca9e5e881d1788b7b4b516353dd0d"
+    ],
+    [
+      "Minimalist UI Direction",
+      "nesti://skills/practices/minimalist-ui.md",
+      "477a7cdf8abe73bab44ac8f6f58c88b01239f54771924e0d8fe09d7a9941cbc5"
+    ]
+  ],
+  "Add a REST API endpoint with validation in a form request": [
+    [
+      "Validation",
+      "https://raw.githubusercontent.com/laravel/docs/13.x/validation.md",
+      "7f62493e08bedd19553ed82f8c5b35b91bbfd6d27327b43905b75cf5fcbdbbed"
+    ],
+    [
+      "Routing",
+      "https://raw.githubusercontent.com/laravel/docs/13.x/routing.md",
+      "aac67204c672d065abdb8cc283377a94519cc5a49897bd28234c7dbc4fee918f"
+    ]
+  ],
+  "Create a migration and an Eloquent model for invoices with a factory and a seeder": [
+    [
+      "Eloquent: Getting Started",
+      "https://raw.githubusercontent.com/laravel/docs/13.x/eloquent.md",
+      "ef1eb5833de3f1fb8168b024e7f7ad0e5a831ba3a10944537802d44ad9b7c759"
+    ],
+    [
+      "Database: Migrations",
+      "https://raw.githubusercontent.com/laravel/docs/13.x/migrations.md",
+      "2ee5c993fcfdbb0e917eca62d91d435c455a124665681a776266070644cd51a6"
+    ]
+  ],
+  "Protect the routes with Sanctum authentication and policies": [
+    [
+      "Laravel Sanctum",
+      "https://raw.githubusercontent.com/laravel/docs/13.x/sanctum.md",
+      "4c6f995902f671b70223543cbe6db6f2f0c2c75c455013de0d1a84a2abf26bf4"
+    ]
+  ],
+  "Queue a job that sends a notification mail when an order ships": [
+    [
+      "Toast",
+      "https://primevue.dev/llms/components/toast.md",
+      "a8984a84619b8f4e5585a8c9f8e6edceb3363379d83c8e0469b0076f05e93b9c"
+    ],
+    [
+      "Queues",
+      "https://raw.githubusercontent.com/laravel/docs/13.x/queues.md",
+      "b557d212f11fe908bbb5760f046dc6dccdf234436cd228a7f56a4cbc2e6aa824"
+    ],
+    [
+      "Notifications",
+      "https://raw.githubusercontent.com/laravel/docs/13.x/notifications.md",
+      "8466920477e95ae71d6e063dd67694b9d84049c1277c49957732e2635f7ce30f"
+    ]
+  ],
+  "Write PHPUnit feature tests for the orders controller": [
+    [
+      "Controllers",
+      "https://raw.githubusercontent.com/laravel/docs/13.x/controllers.md",
+      "70995df8246537747996591f93cd1dfdf19b0d94880dc81e02474c8c4dc0d20e"
+    ],
+    [
+      "Testing: Getting Started",
+      "https://raw.githubusercontent.com/laravel/docs/13.x/testing.md",
+      "da44994f795555a6bb0f396072ecbac56d2d435e345b795623a4b6889002951b"
+    ]
+  ],
+  "improve the visual design and typography": [
+    [
+      "Frontend Visual Design",
+      "nesti://skills/practices/frontend-design.md",
+      "4bf41f711b29ce0d8af96ac1162c07ca961d3f57c8ebf12844eb20c42aec8cb4"
+    ]
+  ],
+  "Sanitize user input to prevent XSS and SQL injection": [
+    [
+      "Application Security Engineering",
+      "nesti://skills/practices/senior-security.md",
+      "560ca96f1df2cd077c6475582f2aed032347a8bf853ac0f5225dc476100262e0"
+    ]
+  ],
+  "Rename the second heading of the changelog": []
+}

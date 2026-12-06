@@ -1,0 +1,8 @@
+{
+  "available": true,
+  "components": 92,
+  "topics": 66,
+  "practices": 4,
+  "primevue_version": "5.0.1",
+  "laravel_branch": "13.x"
+}

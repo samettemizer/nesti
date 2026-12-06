@@ -1,0 +1,324 @@
+{
+  "separated": [
+    {
+      "written_files": null,
+      "detected": {
+        "success": true,
+        "result": {
+          "stack": "fullstack",
+          "has_vue": true,
+          "has_php": true,
+          "run_phpunit": true,
+          "run_frontend": true,
+          "vue_files": [
+            "frontend/src/App.vue",
+            "frontend/src/layout/AppMenu.vue",
+            "frontend/src/views/Tasks.vue"
+          ],
+          "source": "auto",
+          "is_laravel": true,
+          "has_api_routes": true,
+          "run_openapi": true
+        }
+      }
+    },
+    {
+      "written_files": [],
+      "detected": {
+        "success": true,
+        "result": {
+          "stack": "fullstack",
+          "has_vue": true,
+          "has_php": true,
+          "run_phpunit": true,
+          "run_frontend": false,
+          "vue_files": [
+            "frontend/src/App.vue",
+            "frontend/src/layout/AppMenu.vue",
+            "frontend/src/views/Tasks.vue"
+          ],
+          "source": "auto",
+          "is_laravel": true,
+          "has_api_routes": true,
+          "run_openapi": false
+        }
+      }
+    },
+    {
+      "written_files": [
+        "frontend/src/views/Tasks.vue"
+      ],
+      "detected": {
+        "success": true,
+        "result": {
+          "stack": "fullstack",
+          "has_vue": true,
+          "has_php": true,
+          "run_phpunit": false,
+          "run_frontend": true,
+          "vue_files": [
+            "frontend/src/App.vue",
+            "frontend/src/layout/AppMenu.vue",
+            "frontend/src/views/Tasks.vue"
+          ],
+          "source": "auto",
+          "is_laravel": true,
+          "has_api_routes": true,
+          "run_openapi": false
+        }
+      }
+    },
+    {
+      "written_files": [
+        "webservice/app/Models/Task.php"
+      ],
+      "detected": {
+        "success": true,
+        "result": {
+          "stack": "fullstack",
+          "has_vue": true,
+          "has_php": true,
+          "run_phpunit": true,
+          "run_frontend": false,
+          "vue_files": [
+            "frontend/src/App.vue",
+            "frontend/src/layout/AppMenu.vue",
+            "frontend/src/views/Tasks.vue"
+          ],
+          "source": "auto",
+          "is_laravel": true,
+          "has_api_routes": true,
+          "run_openapi": false
+        }
+      }
+    },
+    {
+      "written_files": [
+        "webservice/routes/api.php",
+        "frontend/src/App.vue"
+      ],
+      "detected": {
+        "success": true,
+        "result": {
+          "stack": "fullstack",
+          "has_vue": true,
+          "has_php": true,
+          "run_phpunit": true,
+          "run_frontend": true,
+          "vue_files": [
+            "frontend/src/App.vue",
+            "frontend/src/layout/AppMenu.vue",
+            "frontend/src/views/Tasks.vue"
+          ],
+          "source": "auto",
+          "is_laravel": true,
+          "has_api_routes": true,
+          "run_openapi": true
+        }
+      }
+    },
+    {
+      "written_files": [
+        "README.md"
+      ],
+      "detected": {
+        "success": true,
+        "result": {
+          "stack": "fullstack",
+          "has_vue": true,
+          "has_php": true,
+          "run_phpunit": true,
+          "run_frontend": false,
+          "vue_files": [
+            "frontend/src/App.vue",
+            "frontend/src/layout/AppMenu.vue",
+            "frontend/src/views/Tasks.vue"
+          ],
+          "source": "auto",
+          "is_laravel": true,
+          "has_api_routes": true,
+          "run_openapi": false
+        }
+      }
+    }
+  ],
+  "root_spa": [
+    {
+      "written_files": null,
+      "detected": {
+        "success": true,
+        "result": {
+          "stack": "fullstack",
+          "has_vue": true,
+          "has_php": true,
+          "run_phpunit": true,
+          "run_frontend": true,
+          "vue_files": [
+            ".frontend/src/App.vue"
+          ],
+          "source": "auto",
+          "is_laravel": true,
+          "has_api_routes": true,
+          "run_openapi": true
+        }
+      }
+    },
+    {
+      "written_files": [
+        ".frontend/src/App.vue"
+      ],
+      "detected": {
+        "success": true,
+        "result": {
+          "stack": "fullstack",
+          "has_vue": true,
+          "has_php": true,
+          "run_phpunit": false,
+          "run_frontend": true,
+          "vue_files": [
+            ".frontend/src/App.vue"
+          ],
+          "source": "auto",
+          "is_laravel": true,
+          "has_api_routes": true,
+          "run_openapi": false
+        }
+      }
+    },
+    {
+      "written_files": [
+        "app/Models/Task.php"
+      ],
+      "detected": {
+        "success": true,
+        "result": {
+          "stack": "fullstack",
+          "has_vue": true,
+          "has_php": true,
+          "run_phpunit": true,
+          "run_frontend": false,
+          "vue_files": [
+            ".frontend/src/App.vue"
+          ],
+          "source": "auto",
+          "is_laravel": true,
+          "has_api_routes": true,
+          "run_openapi": false
+        }
+      }
+    },
+    {
+      "written_files": [
+        "routes/api.php"
+      ],
+      "detected": {
+        "success": true,
+        "result": {
+          "stack": "fullstack",
+          "has_vue": true,
+          "has_php": true,
+          "run_phpunit": true,
+          "run_frontend": false,
+          "vue_files": [
+            ".frontend/src/App.vue"
+          ],
+          "source": "auto",
+          "is_laravel": true,
+          "has_api_routes": true,
+          "run_openapi": true
+        }
+      }
+    }
+  ],
+  "root": [
+    {
+      "written_files": null,
+      "detected": {
+        "success": true,
+        "result": {
+          "stack": "php",
+          "has_vue": false,
+          "has_php": true,
+          "run_phpunit": true,
+          "run_frontend": false,
+          "vue_files": [],
+          "source": "auto",
+          "is_laravel": true,
+          "has_api_routes": true,
+          "run_openapi": true
+        }
+      }
+    },
+    {
+      "written_files": [
+        "app/Models/Task.php"
+      ],
+      "detected": {
+        "success": true,
+        "result": {
+          "stack": "php",
+          "has_vue": false,
+          "has_php": true,
+          "run_phpunit": true,
+          "run_frontend": false,
+          "vue_files": [],
+          "source": "auto",
+          "is_laravel": true,
+          "has_api_routes": true,
+          "run_openapi": false
+        }
+      }
+    },
+    {
+      "written_files": [
+        "routes/api.php"
+      ],
+      "detected": {
+        "success": true,
+        "result": {
+          "stack": "php",
+          "has_vue": false,
+          "has_php": true,
+          "run_phpunit": true,
+          "run_frontend": false,
+          "vue_files": [],
+          "source": "auto",
+          "is_laravel": true,
+          "has_api_routes": true,
+          "run_openapi": true
+        }
+      }
+    }
+  ],
+  "frontend_dot": [
+    {
+      "written_files": null,
+      "detected": {
+        "success": false,
+        "error": "frontend_dir '.' (a frontend inside the Laravel app) is not supported"
+      }
+    }
+  ],
+  "override_vue": [
+    {
+      "written_files": [
+        "frontend/src/App.vue"
+      ],
+      "detected": {
+        "success": true,
+        "result": {
+          "stack": "vue",
+          "has_vue": true,
+          "has_php": false,
+          "run_phpunit": false,
+          "run_frontend": true,
+          "vue_files": [],
+          "source": "override",
+          "is_laravel": true,
+          "has_api_routes": true,
+          "run_openapi": false
+        }
+      }
+    }
+  ]
+}
