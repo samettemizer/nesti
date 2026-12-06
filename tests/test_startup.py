@@ -39,7 +39,7 @@ def check(condition: bool, label: str) -> None:
 def _run_startup(
     *, enabled: str | None = None, index_status: int = 0,
     index_error: Exception | None = None, ready_error: Exception | None = None,
-    loop: bool = False, app_mode: str | None = None,
+    loop: bool = False, app_mode: str | None = None, frontend: str | None = None,
 ) -> tuple[list[str], int | None]:
     events: list[str] = []
 
@@ -69,6 +69,8 @@ def _run_startup(
     environment = {} if enabled is None else {"NESTI_MEMORY_ENABLED": enabled}
     if app_mode is not None:
         environment["NESTI_APP_MODE"] = app_mode
+    if frontend is not None:
+        environment["NESTI_FRONTEND"] = frontend
     with (
         patch.dict(os.environ, environment, clear=True),
         patch.object(embedding, "_EMBEDDER", None),
@@ -105,6 +107,8 @@ for mode in ("api", "spa", ""):
           f"NESTI_APP_MODE={mode!r} starts normally")
 check(_run_startup(app_mode="website", loop=True) == ([], 1),
       "an invalid NESTI_APP_MODE is a configuration error: exit 1 before indexing and polling")
+check(_run_startup(frontend="angular", loop=True) == ([], 1),
+      "an invalid NESTI_FRONTEND is a configuration error: exit 1 before indexing and polling")
 
 
 # A project that renders its own frontend keeps polling: no Boost, no retry loop.

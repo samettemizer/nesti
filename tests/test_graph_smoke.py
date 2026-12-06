@@ -2763,8 +2763,11 @@ try:
     check(os.path.isfile(os.path.join(mono, "frontend/vitest.setup.js")),
           "bootstrap writes the absent SPA vitest.setup.js (jsdom polyfills)")
     import hashlib  # noqa: E402
-    import graph.tools as _tools  # noqa: E402
-    with patch.object(_tools, "_SUPERSEDED_SPA_VITEST_CONFIGS", {hashlib.sha256(b"old").hexdigest()}):
+    import dataclasses  # noqa: E402
+    import frontend_preset  # noqa: E402
+    _old_vitest = dataclasses.replace(frontend_preset.current(),
+                                      superseded_vitest_configs=frozenset({hashlib.sha256(b"old").hexdigest()}))
+    with patch.object(frontend_preset, "current", return_value=_old_vitest):
         for body, upgraded in ((b"old", True), (b"custom", False)):
             Path(mono, "frontend/vitest.config.js").write_bytes(body)
             boot = tool_laravel_bootstrap(
@@ -4785,5 +4788,17 @@ check(not _seen["alerts"] and _seen["descriptions"][0].splitlines()[1].endswith(
     f"`) · plugin skills: lazy/lazy@{_SHA_A} (level=ultra, z=1); planner/plan@{_SHA_B}"),
       "no subscription: no alert; provenance lists every snapshot skill, arguments sorted")
 shutil.rmtree(PLUGIN_ROOT, ignore_errors=True)
+
+# `nesti /arch` renders the frontend card from the preset's package rows.
+import architecture_view  # noqa: E402
+
+with tempfile.TemporaryDirectory() as _arch_dir:
+    _arch_page = architecture_view.render_page(
+        {"project_path": _arch_dir, "architecture": {"frontend": {
+            "path": "frontend", "packages": {"vue": "^3.5.0", "pinia": "^3.0.0", "nesti-unlisted-pkg": "^1.0.0"}}}},
+        Path(_arch_dir, "architecture.html"))
+    _arch_html = _arch_page.read_text(encoding="utf-8")
+    check("^3.5.0" in _arch_html and "pinia" in _arch_html and "nesti-unlisted-pkg" not in _arch_html,
+          "architecture page lists the preset's frontend packages only")
 
 print(f"\nALL {passed_checks} CHECKS PASSED ✅")

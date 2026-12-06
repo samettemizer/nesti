@@ -55,7 +55,7 @@ def skill_catalog_select(
     max_practice_docs: int = 1,
 ) -> dict:
     """
-    Select vendored PrimeVue / Laravel / practice docs matching text from the
+    Select vendored frontend-preset (PrimeVue) / Laravel / practice docs matching text from the
     offline corpus. Picks up to max_component_docs component docs,
     max_topic_docs topic docs and max_practice_docs practice docs by
     alias/trigger matching.
@@ -89,6 +89,6 @@ def skill_catalog_status() -> dict:
     """
     Report whether the vendored skill corpus is present and how large it is.
     Returns available: bool, components: int, topics: int, practices: int,
-    primevue_version: str, and laravel_branch: str.
+    <registry_key>_version: str (primevue_version for PrimeVue), and laravel_branch: str.
     """
     return tool_skill_catalog_status()

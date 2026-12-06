@@ -17,7 +17,6 @@ logger = logging.getLogger(__name__)
 
 _TEMPLATES = Path(__file__).resolve().parent / "templates" / "starter"
 BACKEND_TEMPLATES = _TEMPLATES / "backend"
-SPA_TEMPLATES = _TEMPLATES / "spa"
 
 _SANCTUM_TRAITS = {"HasApiTokens": "Laravel\\Sanctum\\HasApiTokens"}
 MODEL_TRAITS = {

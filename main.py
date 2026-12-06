@@ -133,10 +133,12 @@ def main() -> None:
     )
     args = parser.parse_args()
 
+    from frontend_preset import current as frontend_preset
     from project_layout import app_mode
 
     try:
         logger.info("App mode: %s (NESTI_APP_MODE).", app_mode())
+        logger.info("Frontend preset: %s (NESTI_FRONTEND).", frontend_preset().key)
     except ValueError as exc:
         logger.error("Configuration error: %s", exc)
         sys.exit(1)

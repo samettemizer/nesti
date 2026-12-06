@@ -55,6 +55,7 @@ reranker.py                  opt-in CPU rerank of retrieved docs (NESTI_RERANKER
 layer_output.py              condenses sandbox output to its meaningful tail
 code_skeleton.py             tree-sitter PHP skeleton of the unnamed example Feature test for the coding prompt (NESTI_TREE_SITTER_ENABLED)
 telegram_notifier.py         fire-and-forget alerts
+frontend_preset.py           NESTI_FRONTEND preset (primevue): frontend literals + template dirs, current() per call
 project_layout.py            NESTI_PROJECT_PATH backend/SPA layout → state/layout.json; clone_layout for the pipeline;
                              website refusal (Vite framework plugin, Inertia/Livewire, Blade pages) → UnsupportedProjectError;
                              app_mode(): NESTI_APP_MODE api|spa
@@ -78,7 +79,8 @@ scripts/                     oauth.py (`nesti` CLI), nesti (host launcher), fetc
                              nesti_update.py: host `nesti update [--check]` (Python 3.6+ stdlib) → ff-only to the latest
                              GitHub Release tag, then rebuild/restart/.venv; launcher notice cached in state/update-check.json
 skills/, templates/          vendored doc corpus (primevue/laravel/practices),
-                             bootstrap templates (laravel/, spa/), boost/ SPA discovery skill
+                             bootstrap templates (laravel/, frontend/primevue/{starter,topup}/),
+                             frontend/primevue/boost/ SPA discovery skill
 tests/test_graph_smoke.py    offline regression net (.venv/bin/python tests/test_graph_smoke.py)
 test_live_laravel.py         opt-in real-container proof (Docker + network)
 ```

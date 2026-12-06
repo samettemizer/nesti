@@ -5,7 +5,7 @@ The whole vendored ``skills/`` corpus is chunked and embedded once by
 ``scripts/index_skills.py`` into one Qdrant collection (default
 ``nesti_docs``).  At plan and code time ``DocumentMemory.search`` retrieves the
 passages most similar to the issue, optionally narrowed by a ``stack`` payload
-filter (``php`` → Laravel topics, ``vue`` → PrimeVue components).  The curated
+filter (``php`` → Laravel topics, the preset's stack such as ``vue`` → its frontend components).  The curated
 practice corpus carries a third ``stack`` value (``practice``) and rides along
 in every search on a hard-capped lane of its own, so cross-cutting guidance can
 never displace the API documentation an issue actually needs.
@@ -26,6 +26,7 @@ import logging
 import os
 
 from embedding import get_embedder
+import frontend_preset
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +36,6 @@ _SEARCH_LIMIT_CAP: int = 20
 _CLIENT_TIMEOUT: int = 10          # seconds
 _SCROLL_PAGE: int = 512
 _UPSERT_BATCH: int = 128
-_FILTERABLE_STACKS: tuple[str, ...] = ("php", "vue")
 PRACTICE_STACK: str = "practice"
 # At most ``limit // _PRACTICE_SHARE`` practice chunks per search: the official
 # documentation keeps three quarters of every result set.  The floor is what
@@ -43,6 +43,11 @@ PRACTICE_STACK: str = "practice"
 _PRACTICE_SHARE: int = 4
 _PRACTICE_MIN_SCORE: float = 0.70
 _PAYLOAD_INDEX_FIELDS: tuple[str, ...] = ("stack", "source", "doc_path")
+
+
+def _filterable_stacks() -> tuple[str, ...]:
+    """The doc stacks a search can filter on: Laravel and the active frontend preset."""
+    return ("php", frontend_preset.current().stack)
 
 
 class DocumentMemory:
@@ -163,10 +168,11 @@ class DocumentMemory:
             return []
         limit = min(limit, _SEARCH_LIMIT_CAP)
         try:
-            if stack in _FILTERABLE_STACKS:
+            stacks = _filterable_stacks()
+            if stack in stacks:
                 lanes = [self._query(vector, stack, limit)]
             else:
-                lanes = [self._query(vector, name, limit) for name in _FILTERABLE_STACKS]
+                lanes = [self._query(vector, name, limit) for name in stacks]
             practice_slots = limit // _PRACTICE_SHARE
             if practice_slots:
                 lanes.append([

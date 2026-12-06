@@ -73,9 +73,9 @@ from skill_loader import Skill  # noqa: E402
 
 # Template roots: a move changes only this mapping, never the fixture.
 TEMPLATE_ROOTS = {
-    "starter": REPO / "templates" / "starter" / "spa",
-    "topup": REPO / "templates" / "spa",
-    "boost": REPO / "templates" / "boost" / "spa-infer-conventions",
+    "starter": REPO / "templates" / "frontend" / "primevue" / "starter",
+    "topup": REPO / "templates" / "frontend" / "primevue" / "topup",
+    "boost": REPO / "templates" / "frontend" / "primevue" / "boost" / "spa-infer-conventions",
 }
 
 SELECTION_TEXTS = (
