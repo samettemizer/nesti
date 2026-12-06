@@ -22,7 +22,7 @@ The Windows launcher preserves Docker arguments in new shell sessions.
 install.sh also adds ~/.local/bin to the Windows user Path for the launcher.
 
 Examples (non-interactive):
-  GITLAB_TOKEN=... GITLAB_PROJECT_PATH=group/project ./install.sh --yes
+  NESTI_FORGE=gitlab GITLAB_TOKEN=... GITLAB_PROJECT_PATH=group/project ./install.sh --yes
   NESTI_FORGE=github NESTI_GITHUB_TOKEN=... NESTI_GITHUB_REPOSITORY=owner/repo ./install.sh --yes
 EOF
 }
@@ -213,7 +213,7 @@ yes_no() {
 valid_url() { [[ "$1" =~ ^https?://[^/[:space:]]+ ]]; }
 valid_project() { [[ "$1" =~ ^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)+$ ]]; }
 valid_repository() { [[ "$1" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || { echo "  must be owner/repo" >&2; return 1; }; }
-valid_forge() { [ "$1" = gitlab ] || [ "$1" = github ] || { echo "  choose gitlab or github" >&2; return 1; }; }
+valid_forge() { case $1 in github|github-enterprise|gitlab) ;; *) echo "  choose github, github-enterprise or gitlab" >&2; return 1 ;; esac; }
 valid_nonempty() { [ -n "$1" ]; }
 # 1/api → api, 2/spa → spa (NESTI_APP_MODE); prints nothing for any other answer.
 app_mode_value() { case $1 in 1|api) printf api ;; 2|spa) printf spa ;; esac; }
@@ -238,8 +238,10 @@ valid_path() {
     [ ! -e "$path" ] || [ -d "$path" ] || { echo "  exists and is not a directory" >&2; return 1; }
 }
 
+ENV_CREATED=0
 if [ ! -f "$ENV_FILE" ]; then
     cp .env.example "$ENV_FILE"
+    ENV_CREATED=1
     echo "Created .env from .env.example."
 fi
 chmod 600 "$ENV_FILE"
@@ -248,14 +250,37 @@ chmod 600 "$ENV_FILE"
 
 # --- 3. Prompts ----------------------------------------------------------------
 STEP="prompts"
-ask NESTI_FORGE "Forge (gitlab or github)" valid_forge
-NESTI_FORGE=$REPLY_VALUE
+# Forge choice default: the environment, else github on a fresh install, else the saved forge
+# (github-enterprise when the saved GitHub URLs are not github.com's).
+if [ -z "${NESTI_FORGE-}" ]; then
+    if [ "$ENV_CREATED" -eq 1 ]; then
+        NESTI_FORGE=github
+    else
+        NESTI_FORGE=$(default_for NESTI_FORGE)
+        if [ "$NESTI_FORGE" = github ]; then
+            github_url=$(default_for NESTI_GITHUB_URL)
+            github_api_url=$(default_for NESTI_GITHUB_API_URL)
+            if [ "${github_url%/}" != https://github.com ] || [ "${github_api_url%/}" != https://api.github.com ]; then
+                NESTI_FORGE=github-enterprise
+            fi
+        fi
+    fi
+fi
+ask NESTI_FORGE "Forge (github, github-enterprise or gitlab)" valid_forge
+FORGE_CHOICE=$REPLY_VALUE
+# github-enterprise is an installer choice only; .env and the runtime know github.
+NESTI_FORGE=${FORGE_CHOICE%-enterprise}
 if [ "$NESTI_FORGE" = github ]; then
     FORGE_NAME=GitHub
-    ask NESTI_GITHUB_URL "GitHub URL" valid_url
-    NESTI_GITHUB_URL=${REPLY_VALUE%/}
-    ask NESTI_GITHUB_API_URL "GitHub API URL" valid_url
-    NESTI_GITHUB_API_URL=${REPLY_VALUE%/}
+    if [ "$FORGE_CHOICE" = github ]; then
+        NESTI_GITHUB_URL=https://github.com
+        NESTI_GITHUB_API_URL=https://api.github.com
+    else
+        ask NESTI_GITHUB_URL "GitHub Enterprise URL (e.g. https://github.example.com)" valid_url
+        NESTI_GITHUB_URL=${REPLY_VALUE%/}
+        ask NESTI_GITHUB_API_URL "GitHub Enterprise API URL (e.g. https://github.example.com/api/v3)" valid_url
+        NESTI_GITHUB_API_URL=${REPLY_VALUE%/}
+    fi
     ask_secret NESTI_GITHUB_TOKEN "GitHub token (fine-grained PAT of Nesti's bot account)" required
     NESTI_GITHUB_TOKEN=$REPLY_VALUE
     ask NESTI_GITHUB_REPOSITORY "GitHub repository (owner/repo)" valid_repository
