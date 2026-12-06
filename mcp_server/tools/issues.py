@@ -67,8 +67,8 @@ def issue_create(title: str, description: str) -> dict:
     - Title starts with a verb and states the outcome.
     - Description in plain prose: the problem or desired behaviour, with
       concrete expected values and edge cases stated as sentences.
-    - Name the files, routes, pages or domain involved; this steers the scope
-      and avoids the domain question.
+    - Name the files, routes or pages involved (this steers the scope); on a
+      domain-split backend, name the owning domain to avoid the domain question.
     - For one-sided work say "No backend changes." or "No frontend changes.",
       or add one line naming the side, e.g. `Scope: backend` (backend,
       frontend or fullstack).
