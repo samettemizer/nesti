@@ -4,12 +4,12 @@ Write the issue the way you would brief a teammate. This is a complete issue:
 
 **Title:**
 ```
-Add a Cancel button to the task dialog
+Add a /api/ping endpoint for uptime checks
 ```
 
 **Description:**
 ```
-Clicking Cancel should close the dialog without saving.
+It should return 200 with {"status": "ok"} and not require login.
 ```
 
 Add the opt-in label and Nesti plans, codes, tests and opens the MR/PR. You do
@@ -69,8 +69,8 @@ These help; none are required.
 - Start the title with a verb; it becomes the branch name and the MR/PR title.
 - Name files, routes, pages or domains when you know them.
 - Mention an edge case that matters in a sentence (a 403, an empty title).
-- Say which side stays unchanged ("No backend changes.") or add a
-  `Scope: backend|frontend|fullstack` line; otherwise the scope comes from the wording.
+- Say which side stays unchanged ("No backend changes.") or add a `Scope: backend`
+  line (or `frontend` / `fullstack`); otherwise the scope comes from the wording.
 - Use PrimeVue 5 component names (`DataTable`, `Select`, `DatePicker`,
   `Dialog`…); the old names `Dropdown`, `Calendar` and `OrgChart` still resolve.
 - Schema changes always get a new migration; existing migrations are never edited.
@@ -90,9 +90,9 @@ These help; none are required.
   `webservice/` (plus the Sakai PrimeVue SPA in `frontend/` in `spa` mode); the
   first MR/PR contains the skeleton plus the requested feature.
 - **Existing Laravel API + SPA:** only missing test files and configs are added.
-- **Domain-split backend:** name the domain or a route in the issue. Otherwise
-  Nesti may comment "Which domain is this request for?" and pause the issue
-  until a reply names one or more domains, by name or number.
+- **Domain-split backend:** name the owning domain to avoid the question.
+  Otherwise Nesti may comment "Which domain is this request for?" and pause the
+  issue until a reply names one or more domains, by name or number.
 - **`NESTI_APP_MODE=api`:** only the backend part is built; frontend-only issues
   are commented on and paused.
 - **Refused:** a Laravel app that renders its own frontend (Vite framework
