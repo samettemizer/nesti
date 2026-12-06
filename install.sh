@@ -50,8 +50,9 @@ WINDOWS=0
 case "$(uname -s)" in
     MINGW*|MSYS*)
         WINDOWS=1
-        # Docker arguments and saved Linux paths must bypass Git Bash conversion.
-        export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
+        # Docker arguments and saved Linux paths must bypass Git Bash conversion; host Python
+        # prints UTF-8 into pipes (file_get reads back a non-ASCII NESTI_PROJECT_PATH).
+        export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' PYTHONUTF8=1
         export MSYS2_ENV_CONV_EXCL="${MSYS2_ENV_CONV_EXCL:+$MSYS2_ENV_CONV_EXCL;}NESTI_ENV_VALUE;NESTI_PROJECT_PATH"
         ;;
 esac
@@ -613,9 +614,9 @@ if [ "$WINDOWS" -eq 1 ] || [ "$(readlink -f "$LAUNCHER" 2>/dev/null || true)" !=
     if yes_no "Install $LAUNCHER for scripts/nesti?" y; then
         mkdir -p "$HOME/.local/bin"
         if [ "$WINDOWS" -eq 1 ]; then
-            # A new shell needs the Docker argument guard; Git Bash ln may copy instead of linking.
+            # Git Bash ln may copy instead of linking; scripts/nesti sets its own Docker argument guard.
             rm -f "$LAUNCHER"
-            printf '#!/usr/bin/env bash\nexport MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL="*"\nexec %q "$@"\n' "$TARGET" > "$LAUNCHER"
+            printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$TARGET" > "$LAUNCHER"
             chmod +x "$LAUNCHER"
             "$LAUNCHER" /provider >/dev/null || die "installed launcher could not reach the provider CLI."
         else

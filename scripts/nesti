@@ -3,8 +3,17 @@
 # /plugin and /<installed plugin> [settings|<value>|<KEY> <value>] run on the host (scripts/nesti_plugins.py), using host Git credentials and Docker.
 # `update [--check]` runs on the host (scripts/nesti_update.py); other commands on a terminal first show its cached release notice.
 # Every other command first starts the long-running containers when one is stopped or removed (never builds).
+# Git Bash (MINGW/MSYS): Docker arguments such as /provider bypass path conversion; host Python gets native paths and UTF-8 stdio.
 set -e
 here=$(CDPATH= cd -- "$(dirname -- "$(readlink -f -- "$0")")/.." && pwd)
+system=$(uname -s)
+windows= pyroot=$here
+case "$system" in
+  MINGW*|MSYS*)
+    windows=1
+    export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' PYTHONUTF8=1
+    pyroot=$(cygpath -m -- "$here") ;;
+esac
 # Host Python 3.6+ in install.sh's order: active venv, ./.venv, python3, python, py -3; sets py (and pyflag for py -3).
 py= pyflag=
 find_python() {
@@ -38,12 +47,14 @@ ensure_containers() {
 }
 if [ "${1-}" = update ]; then
     find_python || { echo "nesti: update needs Python 3.6 or newer on the host (tried \$VIRTUAL_ENV, .venv, python3, python, py -3)." >&2; exit 1; }
-    exec "$py" ${pyflag:+"$pyflag"} "$here/scripts/nesti_update.py" "$@"
+    exec "$py" ${pyflag:+"$pyflag"} "$pyroot/scripts/nesti_update.py" "$@"
 fi
 if [ "${1-}" = mcp ]; then
     ensure_containers
     # MCP acts on the GitLab project or GitHub repository of the client's checkout: the cwd, or the directory given.
-    NESTI_CLIENT_REMOTE=$(git -C "${2:-.}" remote get-url origin 2>/dev/null || true)
+    client_dir=${2:-.}
+    [ -z "$windows" ] || client_dir=$(cygpath -m -- "$client_dir")
+    NESTI_CLIENT_REMOTE=$(git -C "$client_dir" remote get-url origin 2>/dev/null || true)
     export NESTI_CLIENT_REMOTE
     exec docker exec -i -e NESTI_CLIENT_REMOTE nesti-mcp python -m mcp_server.server
 fi
@@ -51,7 +62,7 @@ fi
 # NESTI_UPDATE_NOTICE_SHOWN keeps nested launcher runs (every menu action) from repeating it.
 case "${NESTI_NO_UPDATE_CHECK-}${NESTI_UPDATE_NOTICE_SHOWN-}" in
   ''|0) if [ -t 2 ] && find_python; then
-          "$py" ${pyflag:+"$pyflag"} "$here/scripts/nesti_update.py" notice "${1-}" </dev/null || true
+          "$py" ${pyflag:+"$pyflag"} "$pyroot/scripts/nesti_update.py" notice "${1-}" </dev/null || true
         fi ;;
 esac
 NESTI_UPDATE_NOTICE_SHOWN=1
@@ -74,8 +85,16 @@ case "${1-}" in
     esac ;;
 esac
 if [ -n "$host" ]; then
+    if [ -n "$windows" ]; then
+        # An existing /... argument (~/x, /c/x, /tmp/x) is a local path: Windows Python needs its native form.
+        for arg do
+            shift
+            case "$arg" in /*) [ ! -e "$arg" ] || arg=$(cygpath -m -- "$arg") ;; esac
+            set -- "$@" "$arg"
+        done
+    fi
     if find_python; then
-        exec "$py" ${pyflag:+"$pyflag"} "$here/scripts/nesti_plugins.py" "$@"
+        exec "$py" ${pyflag:+"$pyflag"} "$pyroot/scripts/nesti_plugins.py" "$@"
     fi
     echo "nesti: /plugin needs Python 3.6 or newer on the host (tried \$VIRTUAL_ENV, .venv, python3, python, py -3)." >&2
     exit 1
@@ -84,7 +103,7 @@ if [ "$#" = 0 ] && [ -t 0 ] && [ -t 1 ]; then
     # Interactive menu: only ./.venv, where install.sh puts Questionary.
     for py in "$here/.venv/Scripts/python.exe" "$here/.venv/bin/python"; do
         if "$py" -c 'import questionary' </dev/null >/dev/null 2>&1; then
-            exec "$py" "$here/scripts/nesti_menu.py"
+            exec "$py" "$pyroot/scripts/nesti_menu.py"
         fi
     done
     echo "nesti: the interactive menu needs Questionary in .venv (run ./install.sh); showing the command list." >&2
@@ -93,12 +112,16 @@ if [ -t 0 ]; then tty=-it; else tty=-i; fi
 docker exec $tty nesti-orchestrator nesti "$@"
 case "${1-} ${2-}" in
   "/arch --json"*) target= ;;
-  "/arch "*) target="file://$here/state/architecture.html" ;;
+  "/arch "*) if [ -n "$windows" ]; then target=$(cygpath -w -- "$here/state/architecture.html")
+             else target="file://$here/state/architecture.html"; fi ;;
   "/stats "*) target="http://127.0.0.1:8790/" ;;
   *) target= ;;
 esac
 if [ -n "$target" ]; then
-  if [ "$(uname -s)" = Darwin ]; then open "$target"
+  if [ "$system" = Darwin ]; then open "$target"
+  elif [ -n "$windows" ]; then
+    if find_python; then "$py" ${pyflag:+"$pyflag"} -c 'import os, sys; os.startfile(sys.argv[1])' "$target" >/dev/null 2>&1 &
+    else echo "Open $target in your browser."; fi
   elif command -v python3 >/dev/null 2>&1; then python3 -m webbrowser -n "$target" >/dev/null 2>&1 &
   elif command -v xdg-open >/dev/null 2>&1; then xdg-open "$target" >/dev/null 2>&1 &
   else echo "Open $target in your browser."; fi

@@ -503,14 +503,16 @@ env["PATH"] = "%s:%s" % (fakebin, env["PATH"])
 nesti = str(launch_root / "scripts" / "nesti")
 
 
-def launcher(*args, **extra):
-    return subprocess.run(["sh", nesti, *args], env=dict(env, **extra), stdin=subprocess.DEVNULL, capture_output=True, text=True)
+def launcher(*args, script=None, **extra):
+    return subprocess.run(["sh", script or nesti, *args], env=dict(env, **extra), stdin=subprocess.DEVNULL,
+                          capture_output=True, text=True)
 
 
-def terminal(args, **extra):
+def terminal(args, script=None, **extra):
     master, slave = pty.openpty()
     try:
-        with subprocess.Popen(["sh", nesti, *args], stdin=slave, stdout=slave, stderr=slave, env=dict(env, **extra)) as proc:
+        with subprocess.Popen(["sh", script or nesti, *args], stdin=slave, stdout=slave, stderr=slave,
+                              env=dict(env, **extra)) as proc:
             os.close(slave)
             slave = None
             chunks = []
@@ -576,6 +578,47 @@ check("compose up -d --no-build --no-recreate" in docker_log.read_text() and res
 docker_log.write_text("")
 launcher("update", "--check", DOCKER_LOG=str(docker_log), DOCKER_STATES="", DOCKER_MISSING="1")
 check(docker_log.read_text() == "", "update never touches the containers itself")
+
+# ---------------------------------------------------------------------------
+print("\n[11] Git Bash (simulated MINGW): native paths for host Python, Docker arguments unconverted")
+posix_base = BASE.resolve() / "posix"
+native_base = BASE.resolve() / "native"  # what cygpath returns: another existing spelling of the same tree
+win_root = posix_base / "Mehmet Yılmaz" / "nesti"
+(win_root / "scripts").mkdir(parents=True)
+native_base.symlink_to(posix_base)
+shutil.copyfile(REPO / "scripts" / "nesti", win_root / "scripts" / "nesti")
+for script_name in ("nesti_update.py", "nesti_plugins.py", "nesti_menu.py"):
+    (win_root / "scripts" / script_name).write_text("")
+(win_root / ".venv" / "bin").mkdir(parents=True)
+(win_root / ".venv" / "bin" / "python").write_text(
+    '#!/bin/sh\n[ "$1" = -c ] && exit 0\n[ -f "$1" ] && state=exists || state=MISSING\n'
+    'script=$1\nshift\necho "PY $script $state utf8=${PYTHONUTF8-} args=$*" >&2\n')
+(win_root / ".venv" / "bin" / "python").chmod(0o755)
+winbin = BASE / "winbin"
+winbin.mkdir()
+for tool, body in (("uname", 'echo MINGW64_NT-10.0-22631\n'),
+                   ("cygpath", 'case "$1 $2" in "-m --"|"-w --") ;; *) exit 2 ;; esac\n'
+                               'case "$3" in "$FAKE_POSIX"/*) printf "%s\\n" "$FAKE_NATIVE${3#"$FAKE_POSIX"}" ;;'
+                               ' *) printf "%s\\n" "$3" ;; esac\n'),
+                   ("docker", 'echo "docker $* guard=${MSYS_NO_PATHCONV-}/${MSYS2_ARG_CONV_EXCL-}"\n')):
+    (winbin / tool).write_text("#!/bin/sh\n" + body)
+    (winbin / tool).chmod(0o755)
+win = {"PATH": "%s:%s" % (winbin, env["PATH"]), "FAKE_POSIX": str(posix_base), "FAKE_NATIVE": str(native_base)}
+win_nesti = str(win_root / "scripts" / "nesti")
+native_scripts = "%s/Mehmet Yılmaz/nesti/scripts" % native_base
+code, out = terminal(["/provider"], win_nesti, **win)
+check("PY %s/nesti_update.py exists utf8=1 args=notice /provider" % native_scripts in out
+      and "docker exec -it nesti-orchestrator nesti /provider guard=1/*" in out,
+      "notice gets the native nesti_update.py path and UTF-8 mode; /provider reaches docker as typed, guard exported")
+result = launcher("update", "--check", script=win_nesti, **win)
+check("PY %s/nesti_update.py exists utf8=1 args=update --check" % native_scripts in result.stderr,
+      "update runs the native nesti_update.py path")
+result = launcher("/plugin", "install", str(posix_base / "Mehmet Yılmaz"), "/no/such/dir", "--trust", script=win_nesti, **win)
+check("PY %s/nesti_plugins.py exists utf8=1 args=install %s/Mehmet Yılmaz /no/such/dir --trust"
+      % (native_scripts, native_base) in result.stderr,
+      "/plugin: native nesti_plugins.py; an existing /... argument becomes native, others stay as typed")
+code, out = terminal([], win_nesti, NESTI_UPDATE_NOTICE_SHOWN="1", **win)
+check("PY %s/nesti_menu.py exists utf8=1 args=" % native_scripts in out, "the menu runs the native nesti_menu.py path")
 
 print("\n%s" % ("All checks passed." if not _failures else "%d check(s) FAILED." % _failures))
 _TMP.cleanup()
