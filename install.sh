@@ -149,12 +149,15 @@ default_for() {
     printf '%s' "$value"
 }
 
-# is_placeholder KEY VALUE: empty for any key; the old sample host for GITLAB_URL;
+# is_placeholder KEY VALUE: empty for any key; the old sample host for GITLAB_URL; github.com's
+# public URLs for the GitHub Enterprise URL keys;
 # a your_* sample only for secrets and the Telegram chat id (real names may start with your_).
 is_placeholder() {
     [ -n "$2" ] || return 0
     case $1 in
         GITLAB_URL) [ "${2%/}" = https://gitlab.yourdomain.com ] ;;
+        NESTI_GITHUB_URL) [ "${2%/}" = https://github.com ] ;;
+        NESTI_GITHUB_API_URL) [ "${2%/}" = https://api.github.com ] ;;
         *_TOKEN|*_API_KEY|TELEGRAM_CHAT_ID) [[ "$2" == your_* ]] ;;
         *) return 1 ;;
     esac
@@ -257,12 +260,8 @@ if [ -z "${NESTI_FORGE-}" ]; then
         NESTI_FORGE=github
     else
         NESTI_FORGE=$(default_for NESTI_FORGE)
-        if [ "$NESTI_FORGE" = github ]; then
-            github_url=$(default_for NESTI_GITHUB_URL)
-            github_api_url=$(default_for NESTI_GITHUB_API_URL)
-            if [ "${github_url%/}" != https://github.com ] || [ "${github_api_url%/}" != https://api.github.com ]; then
-                NESTI_FORGE=github-enterprise
-            fi
+        if [ "$NESTI_FORGE" = github ] && { [ -n "$(default_for NESTI_GITHUB_URL)" ] || [ -n "$(default_for NESTI_GITHUB_API_URL)" ]; }; then
+            NESTI_FORGE=github-enterprise
         fi
     fi
 fi
