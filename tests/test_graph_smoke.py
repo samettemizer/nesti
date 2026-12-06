@@ -788,20 +788,40 @@ from issue_scope import (  # noqa: E402
     SCOPES, classify_issue, declared_scope, documentation_request, widen,
 )
 
-# ISSUE_GUIDELINE.md examples 1–4 (abridged to the lines that carry the signal).
+# ISSUE_GUIDELINE.md examples 1–5.
 _GUIDELINE_EXAMPLES = (
-    ("Add a paginated /api/tasks endpoint backed by a tasks table",
-     "- New migration creating a `tasks` table.\n- `GET /api/tasks` paginated 10 per page, "
-     "returning a `TaskResource` collection.\n- Feature tests for both routes.", "backend"),
-    ("Show the task list with a PrimeVue DataTable component",
-     "- `resources/js/components/TaskTable.vue` fetching `GET /api/tasks`.\n"
-     "- PrimeVue `DataTable` + `Column` for `title`, `due_date` and `is_done`.", "frontend"),
-    ("Add a PrimeVue Dialog form that creates a task",
-     "- `resources/js/components/TaskCreateDialog.vue` using PrimeVue `Dialog`.\n"
-     "- Posts to `POST /api/tasks`.", "frontend"),
-    ("Fix incorrect total price calculation when a discount coupon is applied",
-     "- Fix the rounding logic in app/Services/CartService.php.\n"
-     "- Do NOT change the database schema.\n- Add a PHPUnit Feature test.", "backend"),
+    ("Add task storage and API",
+     "We need to store tasks. Please add a `tasks` table (title, optional description, a done "
+     "flag that defaults to false, optional due date) with a model, factory and a seeder that "
+     "creates a handful of sample tasks.\n\nExpose them at `GET /api/tasks`, 10 per page, and "
+     "let clients create one with `POST /api/tasks`. The title is required and at most 255 "
+     "characters; an empty title should get a 422 with a validation error. "
+     "No frontend changes.", "backend"),
+    ("Add a searchable task table",
+     "The tasks from `GET /api/tasks` aren't shown anywhere yet. Add a `/tasks` page "
+     "(`frontend/src/components/TaskTable.vue`) that lists them in a PrimeVue DataTable with "
+     "title, due date and done columns. Users should be able to sort by title and search "
+     "without reloading the page. No backend changes.", "frontend"),
+    ("Add a task creation dialog",
+     "On the tasks page, a \"New task\" button should open a dialog "
+     "(`frontend/src/components/TaskCreateDialog.vue`) with title, description and due date "
+     "fields that posts to the existing `POST /api/tasks`. Show validation errors, such as an "
+     "empty title, next to the field. After a successful save, close the dialog and refresh "
+     "the table so the new task shows up. No backend changes.", "frontend"),
+    ("Fix coupon discount rounding",
+     "Applying SAVE10 (10% off) to a $19.99 item gives $18.00; it should be $17.99. The "
+     "rounding happens in `applyDiscount()` in `app/Services/CartService.php`. A $0.00 item "
+     "and a 100% coupon should still come out at $0.00. Please don't change the database "
+     "schema.", "backend"),
+    ("Add bulk task completion",
+     "Users can only complete tasks one at a time, which is tedious with a long list.\n\n"
+     "Add `POST /api/tasks/complete`, which takes a list of task IDs and marks them done in "
+     "one go. Users may only complete their own tasks: if any ID belongs to someone else, "
+     "reject the whole request with 403 and change nothing. Tasks that are already done stay "
+     "as they are.\n\nIn `frontend/src/components/TaskTable.vue`, let users select rows and "
+     "click a \"Complete selected\" button, disabled while nothing is selected. On success, "
+     "refresh the table and clear the selection; on failure, show the error and keep the "
+     "selection.", "fullstack"),
 )
 for _subject, _description, _expected in _GUIDELINE_EXAMPLES:
     _decision = classify_issue(_subject, _description)
