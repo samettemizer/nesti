@@ -353,15 +353,6 @@ for name in claude chatgpt antigravity; do
     def=n
     case ",$PRIORITY_NOW," in *",$name,"*) def=y ;; esac
     if yes_no "Use your $name subscription (consumer; login follows once the containers run)?" "$def"; then
-        if [ "$name" = antigravity ]; then
-            if [ "$INTERACTIVE" -eq 1 ]; then
-                echo "Antigravity login needs the IDE's public OAuth client, e.g. from https://github.com/NoeFabris/opencode-antigravity-auth/blob/main/src/constants.ts"
-            fi
-            ask ANTIGRAVITY_CLIENT_ID "Antigravity OAuth client id" valid_nonempty
-            env_set ANTIGRAVITY_CLIENT_ID "$REPLY_VALUE"
-            ask_secret ANTIGRAVITY_CLIENT_SECRET "Antigravity OAuth client secret" required
-            env_set ANTIGRAVITY_CLIENT_SECRET "$REPLY_VALUE"
-        fi
         SELECTED="$SELECTED $name" SELECTED_CONSUMERS="$SELECTED_CONSUMERS $name"
     fi
 done

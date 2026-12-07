@@ -35,14 +35,9 @@ services:
         read_only: true
         bind:
           create_host_path: false
-    ports:
-      # nesti /provider login antigravity runs a short-lived local HTTP
-      # listener (scripts/oauth.py AntigravityProvider) to capture Google's
-      # OAuth redirect, because Antigravity's hosted callback page consumes
-      # the code server-side and never displays it for a manual paste.
-      # Bound to localhost only, matching nesti-redis's port below — never
-      # exposed to the network.
-      - "127.0.0.1:51121:51121"
+      # Antigravity CLI (agy): binary (bin/), Google sign-in and settings; installed by
+      # `nesti /provider login antigravity`, kept across rebuilds and recreation.
+      - nesti_antigravity_data:/root/.gemini
     environment:
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
       - POLL_INTERVAL_SECONDS=${POLL_INTERVAL_SECONDS:-60}
@@ -166,6 +161,9 @@ volumes:
     driver: local
   # Same lifecycle: survives `down`, removed only by `docker-compose down -v`.
   nesti_qdrant_data:
+    driver: local
+  # Same lifecycle: survives `down`, removed only by `docker-compose down -v`.
+  nesti_antigravity_data:
     driver: local
 
 networks:

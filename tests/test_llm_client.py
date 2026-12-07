@@ -4,10 +4,12 @@ import copy
 import io
 import json
 import os
+import shlex
 import sys
+import tempfile
+import time
 import unittest
 from pathlib import Path
-from urllib.parse import urlparse
 from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parent.parent
@@ -17,6 +19,7 @@ import httpx
 import requests
 
 import llm_client as llm
+from scripts import oauth
 
 
 _OUTPUT = (
@@ -51,11 +54,8 @@ class ProviderBoundaryTests(unittest.TestCase):
         with patch.dict(os.environ, env):
             clients = [llm.QwenLLMClient(), llm.OpenRouterLLMClient(),
                        llm.DeepSeekLLMClient(), llm.ClaudeConsumerClient(),
-                       llm.ChatGPTConsumerClient(), llm.AntigravityConsumerClient()]
-        credentials = {
-            "access_token": "secret-token",
-            "account_id": "secret-account", "project_id": "secret-project",
-        }
+                       llm.ChatGPTConsumerClient()]
+        credentials = {"access_token": "secret-token", "account_id": "secret-account"}
         for client in clients:
             with self.subTest(provider=client.name):
                 captured = []
@@ -80,11 +80,6 @@ class ProviderBoundaryTests(unittest.TestCase):
                                     + b"\n\n" for event in events)
                     stream = True
                     expected_usage = "'input_tokens': 17"
-                elif isinstance(client, llm.AntigravityConsumerClient):
-                    data = {"response": {"candidates": [{"content": {"parts": [
-                        {"text": "private reasoning", "thought": True}, {"text": _OUTPUT},
-                    ]}}], "usageMetadata": {"promptTokenCount": 17, "candidatesTokenCount": 29}}}
-                    expected_usage = "'promptTokenCount': 17"
 
                 def send(adapter, request, **kwargs):
                     captured.append(request)
@@ -107,10 +102,6 @@ class ProviderBoundaryTests(unittest.TestCase):
                 self.assertNotIn("UNUSED fallback prompt", body.decode())
                 if isinstance(client, llm.ChatGPTConsumerClient):
                     self.assertEqual(sent["input"][0]["content"][0]["text"], _MESSAGES[0]["content"])
-                elif isinstance(client, llm.AntigravityConsumerClient):
-                    self.assertEqual(sent["request"]["contents"][0]["parts"][0]["text"], _MESSAGES[0]["content"])
-                    self.assertEqual(captured[0].headers["User-Agent"], "antigravity")
-                    self.assertEqual(urlparse(captured[0].url).hostname, "daily-cloudcode-pa.googleapis.com")
                 else:
                     self.assertEqual([msg for msg in sent["messages"] if msg["role"] != "system"], _MESSAGES)
                 if isinstance(client, llm.ClaudeConsumerClient):
@@ -298,6 +289,94 @@ class ProviderBoundaryTests(unittest.TestCase):
         ]}])
         self.assertEqual(bodies[1]["input"][0]["content"][0]["text"], "STABLEVOLATILE")
         self.assertNotIn(llm.CACHE_BREAK, json.dumps(bodies[1]))
+
+
+FAKE_AGY = REPO / "tests" / "fixtures" / "fake_agy.py"
+
+
+class AgyAcpClientTests(unittest.TestCase):
+    """AntigravityConsumerClient against a fake `agy acp` agent (tests/fixtures/fake_agy.py)."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.log = Path(tmp.name) / "agy.log"
+        agy = Path(tmp.name) / "agy"
+        agy.write_text("#!/bin/sh\nexec %s %s \"$@\"\n" % (shlex.quote(sys.executable), shlex.quote(str(FAKE_AGY))))
+        agy.chmod(0o755)
+        self.agy = str(agy)
+        self.client = None
+        self.settings = Path(tmp.name) / "antigravity-cli" / "settings.json"
+        settings_patch = patch.object(oauth, "AGY_SETTINGS_PATH", str(self.settings))
+        settings_patch.start()
+        self.addCleanup(settings_patch.stop)
+
+    def call(self, mode, model="", timeout=None):
+        env = {"FAKE_AGY_MODE": mode, "FAKE_AGY_LOG": str(self.log), "NESTI_ANTIGRAVITY_MODEL": model}
+        with patch.dict(os.environ, env), patch.object(llm, "agy_binary", return_value=self.agy):
+            self.client = llm.AntigravityConsumerClient()
+            if timeout is not None:
+                self.client.timeout = timeout
+            return self.client.generate_code(_SYSTEM, "UNUSED fallback prompt", _MESSAGES)
+
+    def received(self):
+        return [json.loads(line) for line in self.log.read_text(encoding="utf-8").splitlines()]
+
+    def test_reply_is_the_joined_message_chunks_from_an_empty_temp_dir(self):
+        self.assertEqual(self.call("ok"), "Hello from agy")
+        start, *messages = self.received()
+        self.assertEqual(start["argv"], ["acp"])
+        self.assertFalse(os.path.exists(start["cwd"]), "the temporary working directory is removed")
+        self.assertEqual([m["method"] for m in messages], ["initialize", "session/new", "session/prompt"])
+        self.assertEqual(os.path.realpath(messages[1]["params"]["cwd"]), os.path.realpath(start["cwd"]))
+        prompt = messages[2]["params"]["prompt"][0]["text"]
+        for part in (llm.AntigravityConsumerClient._TEXT_ONLY, _SYSTEM, _MESSAGES[0]["content"]):
+            self.assertIn(part, prompt)
+        self.assertNotIn("UNUSED fallback prompt", prompt)
+        self.assertEqual(self.client.model, "gemini-4-hydrogen-high")
+
+    def test_permission_is_rejected_and_other_client_methods_refused(self):
+        self.assertEqual(self.call("permission"), "Hello from agy")
+        replies = {m["id"]: m for m in self.received()[1:] if "method" not in m}
+        self.assertEqual(replies["p1"]["result"], {"outcome": {"outcome": "selected", "optionId": "deny"}})
+        self.assertEqual(replies["f1"]["error"]["code"], -32601)
+
+    def test_warning_only_reply_raises(self):
+        with self.assertRaisesRegex(RuntimeError, "valid license"):
+            self.call("warning")
+
+    def test_model_choice_is_set_and_an_unknown_id_names_the_available_ones(self):
+        self.assertEqual(self.call("ok", model="gemini-4-hydrogen-low"), "Hello from agy")
+        self.assertEqual(self.client.model, "gemini-4-hydrogen-low")
+        self.log.unlink()
+        with self.assertRaises(RuntimeError) as raised:
+            self.call("ok", model="bogus-model")
+        self.assertIn("bogus-model", str(raised.exception))
+        self.assertIn("gemini-4-hydrogen-high, gemini-4-hydrogen-low", str(raised.exception))
+        self.assertNotIn("session/prompt", [m.get("method") for m in self.received()])
+
+    def test_signed_out_agy_raises_with_the_login_hint(self):
+        with self.assertRaisesRegex(RuntimeError, "nesti /provider login antigravity"):
+            self.call("auth")
+
+    def test_timeout_kills_the_agent(self):
+        started = time.monotonic()
+        with self.assertRaisesRegex(RuntimeError, "did not answer within 1s"):
+            self.call("hang", timeout=1)
+        self.assertLess(time.monotonic() - started, 10)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(self.received()[0]["pid"], 0)
+
+    def test_agy_settings_get_strict_tool_permission_and_keep_other_keys(self):
+        self.settings.parent.mkdir()
+        self.settings.write_text(json.dumps({"colorScheme": "tokyo night", "toolPermission": "request-review"}))
+        self.assertEqual(self.call("ok"), "Hello from agy")
+        self.assertEqual(json.loads(self.settings.read_text()),
+                         {"colorScheme": "tokyo night", "toolPermission": "strict"})
+        self.settings.write_text("{broken")
+        with self.assertRaisesRegex(RuntimeError, "cannot read agy settings"):
+            self.call("ok")
+        self.assertEqual(self.settings.read_text(), "{broken")
 
 
 if __name__ == "__main__":

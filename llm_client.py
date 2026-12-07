@@ -27,6 +27,7 @@ Cascade rules
 import json
 import logging
 import os
+import re
 import time
 import uuid
 from abc import ABC, abstractmethod
@@ -36,8 +37,8 @@ import requests
 
 from prompt_builder import CACHE_BREAK
 from scripts.oauth import (
-    ANTIGRAVITY_CLOUD_CODE_BASE, ANTIGRAVITY_USER_AGENT, OPENROUTER_API_BASE, PROVIDERS, TokenStore, configured_model,
-    platform_enabled, provider_priority,
+    OPENROUTER_API_BASE, PROVIDERS, AcpConnection, AcpError, TokenStore, agy_binary, configured_model,
+    ensure_agy_strict_permissions, platform_enabled, provider_priority,
 )
 import stats
 from telegram_notifier import notify as telegram_notify
@@ -59,19 +60,14 @@ def _log_request(provider: str, payload: dict, body: bytes | str | None = None) 
     body_bytes = len(body) if isinstance(body, bytes) else "unavailable"
     if isinstance(body, str):
         body_bytes = len(body.encode("utf-8"))
-    if "request" in payload:  # Cloud Code's Vertex envelope
-        vertex = payload["request"]
-        system_chars = _text_chars(vertex["systemInstruction"]["parts"])
-        content_chars = sum(_text_chars(msg["parts"]) for msg in vertex["contents"])
-    else:
-        system_chars = _text_chars(payload.get("system", payload.get("instructions", "")))
-        content_chars = 0
-        for msg in payload.get("messages", payload.get("input", [])):
-            chars = _text_chars(msg.get("content", ""))
-            if msg.get("role") == "system":
-                system_chars += chars
-            else:
-                content_chars += chars
+    system_chars = _text_chars(payload.get("system", payload.get("instructions", "")))
+    content_chars = 0
+    for msg in payload.get("messages", payload.get("input", [])):
+        chars = _text_chars(msg.get("content", ""))
+        if msg.get("role") == "system":
+            system_chars += chars
+        else:
+            content_chars += chars
     logger.info(
         "LLM request provider=%s system_chars=%d content_chars=%d http_body_bytes=%s",
         provider, system_chars, content_chars, body_bytes,
@@ -918,22 +914,34 @@ class ChatGPTConsumerClient(_ConsumerLLMBase):
 
 class AntigravityConsumerClient(_ConsumerLLMBase):
     """
-    Google Antigravity subscription (`nesti /provider login antigravity`).
+    Google Antigravity subscription through the official Antigravity CLI
+    (`nesti /provider login antigravity`).
 
-    Uses the Cloud Code Assist API the Antigravity/Gemini CLI tooling uses:
-    the Vertex GenerateContent body is nested under `request`, with `model`
-    and `project` as siblings, and the answer arrives under `response`.
-    Google access tokens live one hour, so every call goes through
-    fresh_credentials() first.
+    Every call starts `agy acp` in an empty temporary directory
+    (scripts.oauth.AcpConnection, bounded by NESTI_CONSUMER_TIMEOUT), opens
+    one ACP session, sends the whole conversation as one role-labelled text
+    prompt (an ACP session takes no injected history) and joins the streamed
+    `agent_message_chunk` text. agy owns the Google credential; the
+    TokenStore entry only marks the login. Every permission the agent asks
+    for is rejected, so it can only answer in text.
     """
 
     name = "Antigravity (consumer)"
     provider_key = "antigravity"
-    _API_URL = f"{ANTIGRAVITY_CLOUD_CODE_BASE}/v1internal:generateContent"
+    _TEXT_ONLY = "Answer with text only. Do not call tools, run commands or edit files."
+    # agy reports account problems (licence, eligibility) as answer text: "⚠ … (#3501)".
+    _AGY_WARNING = re.compile(r"\s*⚠.*\(#\d+\)\s*", re.S)
+    _AUTH_REQUIRED = -32000
 
     def __init__(self) -> None:
         super().__init__()
-        self.model: str = os.environ.get("NESTI_ANTIGRAVITY_MODEL", "gemini-3-pro-preview")
+        # Empty = agy's current model; the label then shows the one agy reported.
+        self._model_choice = os.environ.get("NESTI_ANTIGRAVITY_MODEL", "").strip()
+        self.model: str = self._model_choice
+
+    @property
+    def available(self) -> bool:
+        return agy_binary() is not None and super().available
 
     def _call(
         self,
@@ -941,62 +949,66 @@ class AntigravityConsumerClient(_ConsumerLLMBase):
         user_prompt: str,
         messages: list[dict] | None = None,
     ) -> str:
-        creds = self._credentials()
-        instructions = [system_prompt]
-        contents: list[dict] = []
-        for msg in self._history(user_prompt, messages):
-            role = msg.get("role")
-            content = msg.get("content", "")
-            if role == "system":
-                instructions.append(content)
-                continue
-            contents.append(
-                {
-                    "role": "model" if role == "assistant" else "user",
-                    "parts": [{"text": content}],
-                }
-            )
-
-        payload = {
-            "model": self.model,
-            "project": creds.get("project_id"),
-            "user_prompt_id": str(uuid.uuid4()),
-            "request": {
-                "contents": contents,
-                "systemInstruction": {
-                    "role": "user",
-                    "parts": [{"text": "\n\n".join(part for part in instructions if part)}],
-                },
-                "generationConfig": {
-                    "temperature": 0.7,
-                    "maxOutputTokens": _DEFAULT_MAX_TOKENS,
-                },
-            },
-        }
-        resp = _post_json(
-            self.name, self._API_URL,
-            headers={
-                "Content-Type": "application/json",
-                "Authorization": f"Bearer {creds['access_token']}",
-            "User-Agent": ANTIGRAVITY_USER_AGENT,
-            },
-            json=payload,
-            timeout=self.timeout,
-        )
-        if not resp.ok:
+        binary = agy_binary()
+        if binary is None:
             raise RuntimeError(
-                f"{self.name} request failed ({resp.status_code}): {resp.text[:300]}"
+                f"{self.name}: the Antigravity CLI (agy) is not installed "
+                "(run 'nesti /provider login antigravity')."
             )
-        data = (resp.json() or {}).get("response") or {}
-        _log_usage(self.name, data.get("usageMetadata"))
-        candidates = data.get("candidates") or []
-        if not candidates:
-            raise RuntimeError(f"{self.name} returned no candidates.")
-        parts = (candidates[0].get("content") or {}).get("parts") or []
-        # Thought parts are reasoning traces, not answer text.
-        text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
+        ensure_agy_strict_permissions()  # every tool action must reach the permission request rejected below
+        history = self._history(user_prompt, messages)
+        blocks = [self._TEXT_ONLY]
+        if system_prompt:
+            blocks.append(f"SYSTEM:\n{system_prompt}")
+        blocks += [f"{str(msg.get('role') or 'user').upper()}:\n{msg.get('content', '')}" for msg in history]
+        _log_request(self.name, {"system": system_prompt, "messages": history})
+        chunks: list[str] = []
+
+        def collect(update: dict) -> None:
+            content = update.get("content")
+            if update.get("sessionUpdate") == "agent_message_chunk" and isinstance(content, dict) \
+                    and content.get("type") == "text":
+                chunks.append(content.get("text") or "")
+
+        with AcpConnection(binary, self.timeout) as acp:
+            try:
+                session = acp.request("session/new", {"cwd": acp.cwd, "mcpServers": []})
+            except AcpError as exc:
+                if exc.code == self._AUTH_REQUIRED:
+                    raise RuntimeError(
+                        f"{self.name}: agy is not signed in ({exc.message}); "
+                        "run 'nesti /provider login antigravity'."
+                    ) from exc
+                raise
+            session_id = session.get("sessionId")
+            models = session.get("models") if isinstance(session.get("models"), dict) else {}
+            if self._model_choice:
+                try:
+                    acp.request("session/set_model", {"sessionId": session_id, "modelId": self._model_choice})
+                except AcpError as exc:
+                    ids = ", ".join(
+                        str(m.get("modelId")) for m in models.get("availableModels") or [] if isinstance(m, dict)
+                    )
+                    raise RuntimeError(
+                        f"{self.name}: agy rejected NESTI_ANTIGRAVITY_MODEL={self._model_choice!r} "
+                        f"({exc.message}); available: {ids or 'none reported'}."
+                    ) from exc
+            self.model = self._model_choice or str(models.get("currentModelId") or "")
+            result = acp.request(
+                "session/prompt",
+                {"sessionId": session_id, "prompt": [{"type": "text", "text": "\n\n".join(blocks)}]},
+                collect,
+            )
+        usage = result.get("usage")
+        _log_usage(self.name, usage if isinstance(usage, dict) else None)
+        stop_reason = result.get("stopReason")
+        if stop_reason != "end_turn":
+            raise RuntimeError(f"{self.name}: agy stopped with {stop_reason!r}.")
+        text = "".join(chunks)
         if not text.strip():
-            raise RuntimeError(f"{self.name} returned an empty completion.")
+            raise RuntimeError(f"{self.name}: agy returned an empty reply.")
+        if self._AGY_WARNING.fullmatch(text):
+            raise RuntimeError(f"{self.name}: agy refused: {text.strip()}")
         return text
 
 

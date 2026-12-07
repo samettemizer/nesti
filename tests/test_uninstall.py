@@ -61,7 +61,8 @@ build = {"context": "."}
     "nesti-sandbox-node": {"build": build, "image": "${DOCKER_SANDBOX_NODE_IMAGE:-nesti-sandbox-node}"},
     "nesti-sandbox-e2e": {"build": build, "image": "${DOCKER_SANDBOX_E2E_IMAGE:-nesti-sandbox-e2e}"}},
     "volumes": {"nesti_redis_data": {"name": "nesti_nesti_redis_data", "driver": "local"},
-                "nesti_qdrant_data": {"name": "nesti_nesti_qdrant_data", "driver": "local"}}}))
+                "nesti_qdrant_data": {"name": "nesti_nesti_qdrant_data", "driver": "local"},
+                "nesti_antigravity_data": {"name": "nesti_nesti_antigravity_data", "driver": "local"}}}))
 (STUBS / "config-compose.yml.json").write_text(json.dumps({"name": "nesti-plugin-pr-reviewer", "services": {
     "reviewer": {"image": "nesti-pr-reviewer:${NESTI_PLUGIN_SHA:?run through nesti /plugin enable}"},
     "worker": {"build": build},
@@ -106,12 +107,14 @@ EXPECTED_IMAGES = sorted(["nesti-orchestrator:latest", "nesti-mcp:latest", "nest
                           "nesti-plugin-pr-reviewer-worker:latest"])
 FOREIGN_IMAGES = ("redis:8-alpine", "redis:7", "qdrant/qdrant:v1.19.1", "other-app:latest", "nesti-sandbox-node:latest",
                   "nesti-sandbox-e2e")
-EXPECTED_VOLUMES = sorted(["nesti_nesti_redis_data", "nesti_nesti_qdrant_data", "nesti-plugin-pr-reviewer_cache"])
+EXPECTED_VOLUMES = sorted(["nesti_nesti_redis_data", "nesti_nesti_qdrant_data", "nesti_nesti_antigravity_data",
+                           "nesti-plugin-pr-reviewer_cache"])
 ENV = {k: v for k, v in os.environ.items() if k not in ("VIRTUAL_ENV", "COMPOSE_PROJECT_NAME") and not k.startswith("DOCKER_")}
 ENV.update({"PATH": "%s:%s" % (FAKEBIN, ENV["PATH"]), "DOCKER_LOG": str(DOCKER_LOG), "STUB_DIR": str(STUBS),
             "DOCKER_IMAGES": LOCAL_IMAGES, "DOCKER_RMI_FAIL": "",
             "DOCKER_VOLUMES": " ".join(["nesti/nesti_redis_data=nesti_nesti_redis_data",
                                         "nesti/nesti_qdrant_data=nesti_nesti_qdrant_data",
+                                        "nesti/nesti_antigravity_data=nesti_nesti_antigravity_data",
                                         # same project name, but not declared by this compose file
                                         "nesti/state_data=nesti_nesti_state_data",
                                         "nesti-plugin-pr-reviewer/cache=nesti-plugin-pr-reviewer_cache",
@@ -183,7 +186,7 @@ check(code == 0 and removed(log, "volume rm") == EXPECTED_VOLUMES,
       "volume rm of exactly this project's and the plugin's volumes: %s" % removed(log, "volume rm"))
 check("issue history" in out and "OAuth tokens" in out and "documentation index" in out,
       "the volume question explains what the Redis and Qdrant volumes hold")
-check("Images:     7 deleted" in out and "Volumes:    3 deleted" in out, "summary counts the deletions")
+check("Images:     7 deleted" in out and "Volumes:    4 deleted" in out, "summary counts the deletions")
 
 # ---------------------------------------------------------------------------
 print("\n[5] A failing rmi does not stop the others")

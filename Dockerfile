@@ -3,10 +3,14 @@ FROM python:3.12-slim
 
 WORKDIR /orchestrator
 
-# System dependencies (git is required by GitPython)
+# System dependencies (git is required by GitPython; curl by the Antigravity CLI installer)
 RUN apt-get update && apt-get install -y --no-install-recommends \
     git \
+    curl \
     && rm -rf /var/lib/apt/lists/*
+
+# The Antigravity CLI (agy) is installed at login into the nesti_antigravity_data volume.
+ENV PATH="/root/.gemini/bin:${PATH}"
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt

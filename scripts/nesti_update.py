@@ -50,6 +50,9 @@ PRIORITY_RE = re.compile(br"(NESTI_(?:CONSUMER|PROVIDER)_PRIORITY=)(.*?)(\r?\n?)
 LEGACY_PRIORITY_KEY, PRIORITY_KEY = b"NESTI_CONSUMER_PRIORITY=", b"NESTI_PROVIDER_PRIORITY="
 LABEL_KEY = b"NESTI_ISSUE_LABEL="
 LEGACY_LABEL_KEYS = ((b"gitlab", b"GITLAB_ISSUE_LABEL="), (b"github", b"NESTI_GITHUB_ISSUE_LABEL="))
+# The Cloud Code era's Antigravity default; agy rejects it, so an unchanged default is cleared once.
+OLD_ANTIGRAVITY_MODEL_RE = re.compile(
+    br"(NESTI_ANTIGRAVITY_MODEL=)[ \t]*(['\"]?)[ \t]*gemini-3-pro-preview[ \t]*\2[ \t]*(\r?\n?)")
 RENAME_TOKEN = ("import os, redis\n"
                 "r = redis.from_url(os.environ.get('REDIS_URL', 'redis://nesti-redis:6379/0'))\n"
                 "if r.exists('ai-dev:oauth:tokens:chatgpt-plus'):\n"
@@ -386,9 +389,10 @@ def _rename_chatgpt(lines: List[bytes]) -> bool:
 def migrate_env(root: str) -> List[str]:
     """Move .env's old setting names to the current ones; values and every other byte stay.
 
-    NESTI_CONSUMER_PRIORITY becomes NESTI_PROVIDER_PRIORITY (chatgpt-plus → chatgpt in it), and the
-    forge's GITLAB_ISSUE_LABEL / NESTI_GITHUB_ISSUE_LABEL becomes NESTI_ISSUE_LABEL. Returns one
-    message per change; [] when .env is missing or already current.
+    NESTI_CONSUMER_PRIORITY becomes NESTI_PROVIDER_PRIORITY (chatgpt-plus → chatgpt in it), the
+    forge's GITLAB_ISSUE_LABEL / NESTI_GITHUB_ISSUE_LABEL becomes NESTI_ISSUE_LABEL, and the old
+    NESTI_ANTIGRAVITY_MODEL default (gemini-3-pro-preview) is cleared. Returns one message per
+    change; [] when .env is missing or already current.
     """
     path = os.path.join(root, ".env")
     try:
@@ -425,6 +429,14 @@ def migrate_env(root: str) -> List[str]:
         if len(kept) != len(lines):
             lines = kept
             messages.append("Removed %s (.env)." % legacy[:-1].decode())
+    cleared = False
+    for index, line in enumerate(lines):
+        match = OLD_ANTIGRAVITY_MODEL_RE.fullmatch(line)
+        if match:
+            lines[index] = match.group(1) + match.group(3)
+            cleared = True
+    if cleared:
+        messages.append("Cleared the old Antigravity model default (.env); agy picks its own model.")
     if messages:
         with open(path, "wb") as handle:  # in place: keeps the file's mode and owner
             handle.write(b"".join(lines))

@@ -7,7 +7,9 @@ import contextlib
 import io
 import json
 import os
+import shlex
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -87,15 +89,86 @@ class ProviderCLITest(unittest.TestCase):
             self.assertEqual(self.cli("/provider", "priority", "--reset")[0], 0)
             self.assertEqual([r["name"] for r in rows()], ["claude", "chatgpt", "openrouter", "anthropic"])
 
-    def test_antigravity_login_without_client_fails_cleanly(self):
-        with patch.object(oauth.AntigravityProvider, "_CLIENT_ID", ""), \
-                patch.object(oauth.AntigravityProvider, "_CLIENT_SECRET", ""):
+    def login(self, answer, binary=None, runs=(), which="/usr/bin/curl"):
+        """`/provider login antigravity` answering *answer*; *runs* are the subprocess results in order."""
+        calls = []
+        results = iter(runs)
+
+        def run(argv, **kwargs):
+            calls.append((argv, kwargs))
+            return next(results)
+
+        found = iter(binary if isinstance(binary, list) else [binary])
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch("builtins.input", side_effect=answer if isinstance(answer, BaseException) else [answer]), \
+                patch.object(oauth, "AGY_SETTINGS_PATH", os.path.join(tmp, "settings.json")), \
+                patch.object(oauth, "agy_binary", side_effect=lambda: next(found)), \
+                patch.object(oauth.shutil, "which", return_value=which), \
+                patch.object(oauth.subprocess, "run", side_effect=run):
             code, out, err = self.cli("/provider", "login", "antigravity")
-        self.assertEqual(code, 1)
-        self.assertIn("Login failed: ANTIGRAVITY_CLIENT_ID", out)
-        self.assertIn("opencode-antigravity-auth", out)
-        self.assertNotIn("Please open the following URL", out)
+            self.settings = json.loads(Path(tmp, "settings.json").read_text()) if Path(tmp, "settings.json").exists() \
+                else None
         self.assertNotIn("Traceback", out + err)
+        return code, out, calls
+
+    def test_antigravity_login_declined_installs_and_stores_nothing(self):
+        for answer in ("n", "", EOFError(), KeyboardInterrupt()):
+            with self.subTest(answer=repr(answer)):
+                code, out, calls = self.login(answer)
+                self.assertEqual(code, 0)
+                self.assertIn("[NOTICE] Google supports ACP-compatible editors", out)
+                self.assertIn("Login cancelled.", out)
+                self.assertEqual(calls, [])
+        self.store.save_token.assert_not_called()
+
+    def test_antigravity_login_installs_agy_then_signs_in_on_the_terminal(self):
+        code, out, calls = self.login("y", binary=[None, "/vol/bin/agy"],
+                                      runs=[Mock(returncode=0, stdout="", stderr=""), Mock(returncode=0)])
+        self.assertEqual(code, 0)
+        (install, _), (login, login_kwargs) = calls
+        self.assertIn('--dir "$2"', install[2])
+        self.assertEqual(install[-2:], [oauth.AGY_INSTALLER_URL, oauth.AGY_INSTALL_DIR])
+        self.assertEqual(login, ["/vol/bin/agy", "acp", "--login"])
+        self.assertFalse({"stdin", "stdout", "stderr", "capture_output", "input"} & set(login_kwargs))
+        self.assertLess(out.index("Installing Antigravity CLI"),
+                        out.index("Starting sign-in: Antigravity CLI (Gemini, Claude, GPT-OSS)\n"))
+        self.assertIn("Successfully authenticated with antigravity!", out)
+        name, marker = self.store.save_token.call_args.args
+        self.assertEqual((name, marker["provider"], marker["auth"]), ("antigravity", "antigravity", "agy"))
+        self.assertEqual(self.settings, {"toolPermission": "strict"})
+
+    def test_antigravity_login_failures_store_nothing(self):
+        code, out, calls = self.login("y", binary="/usr/bin/agy", runs=[Mock(returncode=1)])
+        self.assertEqual((code, len(calls)), (1, 1))
+        self.assertIn("Login failed", out)
+        code, out, calls = self.login("yes", binary=[None, None],
+                                      runs=[Mock(returncode=22, stdout="", stderr="curl: (22) 404")])
+        self.assertEqual((code, len(calls)), (1, 1))
+        self.assertIn("installer failed (exit 22): curl: (22) 404", out)
+        self.assertNotIn("Starting sign-in", out)
+        code, out, calls = self.login("y", binary=None, which=None)
+        self.assertEqual((code, calls), (1, []))
+        self.assertIn("curl is not installed", out)
+        self.store.save_token.assert_not_called()
+
+    def test_antigravity_logout_signs_agy_out_and_drops_the_marker(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log, agy = Path(tmp) / "agy.log", Path(tmp) / "agy"
+            agy.write_text("#!/bin/sh\nexec %s %s \"$@\"\n" % (
+                shlex.quote(sys.executable), shlex.quote(str(REPO / "tests" / "fixtures" / "fake_agy.py"))))
+            agy.chmod(0o755)
+            for mode, warned in (("ok", False), ("logout_fail", True)):
+                with self.subTest(mode=mode), patch.object(oauth, "agy_binary", return_value=str(agy)), \
+                        patch.dict(os.environ, {"FAKE_AGY_MODE": mode, "FAKE_AGY_LOG": str(log)}):
+                    log.write_text("")
+                    self.store.delete_token.reset_mock()
+                    code, out, err = self.cli("/provider", "logout", "antigravity")
+                    methods = [json.loads(line).get("method") for line in log.read_text().splitlines()[1:]]
+                    self.assertEqual((code, methods), (0, ["initialize", "logout"]))
+                    self.assertEqual("Warning: agy sign-out failed" in out, warned)
+                    self.store.delete_token.assert_called_once_with("antigravity")
+                    self.assertIn("Logged out of antigravity.", out)
+                    self.assertNotIn("Traceback", out + err)
 
     def test_provider_labels_and_json(self):
         code, out, _ = self.cli("/provider")
@@ -245,35 +318,10 @@ class ProviderCLITest(unittest.TestCase):
 
 
 class AntigravityUsageTest(unittest.TestCase):
-    def usage(self, payload):
-        with patch.object(oauth.requests, "post", return_value=Mock(ok=True, json=Mock(return_value=payload))):
-            return oauth.AntigravityProvider().get_usage({"access_token": "t", "project_id": "p"})
-
-    def test_disabled_agent_sort_counts_every_model(self):
-        reset = "2026-12-12T01:11:34Z"
-        usage = self.usage({
-            "agentModelSorts": [{"groups": [{"modelIds": ["claude-opus-5-5-disabled", "claude-sonnet-5-5-disabled"]}]}],
-            "models": {
-                "claude-opus-5-5-disabled": {"disabled": True},
-                "claude-sonnet-5-5-disabled": {"disabled": True},
-                "gemini-3-flash": {"quotaInfo": {"remainingFraction": 1, "resetTime": reset}},
-                "gemini-2.5-flash": {"quotaInfo": {"remainingFraction": 1, "resetTime": reset}},
-                "tab_flash_lite": {"quotaInfo": {"remainingFraction": 1}},
-            },
-        })
-        self.assertEqual(usage["windows"], [{"label": "Antigravity Gemini Flash", "used_percent": 0, "resets_at": reset}])
-        self.assertEqual(usage["remaining"], 100)
-
-    def test_usable_agent_sort_filters_models(self):
-        usage = self.usage({
-            "agentModelSorts": [{"groups": [{"modelIds": ["gemini-3-pro"]}]}],
-            "models": {
-                "gemini-3-pro": {"quotaInfo": {"remainingFraction": 0.6}},
-                "gemini-3-flash": {"quotaInfo": {"remainingFraction": 0.2}},
-            },
-        })
-        self.assertEqual([w["label"] for w in usage["windows"]], ["Antigravity Gemini Pro"])
-        self.assertAlmostEqual(usage["windows"][0]["used_percent"], 40)
+    def test_usage_is_unknown_never_guessed(self):
+        usage = oauth.fetch_usage(Mock(), "antigravity", {"provider": "antigravity", "auth": "agy"})
+        self.assertEqual((usage["remaining"], usage["limit"], usage["reset_time"]), (None, None, None))
+        self.assertIn("agy usage", usage["note"])
 
 
 if __name__ == "__main__":

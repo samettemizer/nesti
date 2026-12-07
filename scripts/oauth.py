@@ -23,10 +23,10 @@ Provider status as of 2026-09-20 (see RISK_NOTICES below for citations):
                  OpenAI engineer has publicly endorsed third-party harness
                  use of Codex/ChatGPT subscriptions). Implemented via the
                  same public OAuth client Codex CLI uses.
-    antigravity  Live — Community OAuth bridges for Google's
-                 Antigravity IDE carry an explicit maintainer warning of
-                 account bans/shadow-bans for this exact pattern. Same
-                 acceptance as claude.
+    antigravity  Live — the official Antigravity CLI (agy) over ACP, signed in
+                 with the operator's own Google account (`agy acp --login`).
+                 Google's guidance on third-party coding agents is
+                 inconsistent; login prints a notice and asks first.
     claude       Live — Anthropic's Consumer ToS restricts
                  OAuth-token use to Claude Code/claude.ai and enforces this
                  server-side for unofficial harnesses
@@ -38,16 +38,20 @@ Provider status as of 2026-09-20 (see RISK_NOTICES below for citations):
 
 import base64
 import hashlib
-import http.server
 import json
 import logging
 import os
 import secrets
+import shutil
+import signal
+import subprocess
 import sys
+import tempfile
+import threading
 import time
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
-from typing import Any, Dict, Optional, Protocol
+from typing import Any, Callable, Dict, Optional, Protocol, cast
 from urllib.parse import parse_qs, urlencode, urlparse
 
 import redis
@@ -69,12 +73,11 @@ PLATFORM_PROVIDERS = ("openrouter", "deepseek", "anthropic")
 _API_ENABLED_DEFAULTS = {"openrouter": "false", "deepseek": "true", "anthropic": "false"}
 MODEL_ENV_VARS = {"openrouter": "OPENROUTER_MODEL"}
 OPENROUTER_API_BASE = "https://openrouter.ai/api/v1"
-# Cloud Code serves only callers that identify as Antigravity: without
-# this User-Agent fetchAvailableModels answers 403 PERMISSION_DENIED and
-# loadCodeAssist omits cloudaicompanionProject.
-ANTIGRAVITY_USER_AGENT = "antigravity"
-# Antigravity's endpoint; prod cloudcode-pa answers 429 for its consumer accounts.
-ANTIGRAVITY_CLOUD_CODE_BASE = "https://daily-cloudcode-pa.googleapis.com"
+# The official Antigravity CLI: installed into the nesti_antigravity_data volume
+# (mounted at /root/.gemini), next to its Google credential and settings.
+AGY_INSTALL_DIR = os.path.join(os.path.expanduser("~"), ".gemini", "bin")
+AGY_INSTALLER_URL = "https://antigravity.google/cli/install.sh"
+AGY_SETTINGS_PATH = os.path.join(os.path.expanduser("~"), ".gemini", "antigravity-cli", "settings.json")
 
 # Refresh an OAuth credential this many seconds before it actually expires, so
 # a long-running inference call never starts on a token that dies mid-flight.
@@ -88,12 +91,6 @@ class ConsumerProvider(Protocol):
     # fetch_usage() must renew (and persist) it through fresh_credentials()
     # first. get_usage() itself never persists anything.
     usage_needs_fresh_credentials: bool
-
-    def get_auth_url(self) -> str:
-        ...
-
-    def exchange_token(self, code: str) -> Dict[str, Any]:
-        ...
 
     def get_usage(self, token_data: Dict[str, Any]) -> Dict[str, Any]:
         """Returns a dict describing remaining quota.
@@ -112,6 +109,16 @@ class ConsumerProvider(Protocol):
         unchanged when nothing had to be renewed. Callers persist the result
         when it differs so the renewed credential outlives the process.
         """
+        ...
+
+
+class PasteLoginProvider(ConsumerProvider, Protocol):
+    """A provider signed in by opening its URL and pasting the code back (claude, chatgpt)."""
+
+    def get_auth_url(self) -> str:
+        ...
+
+    def exchange_token(self, code: str) -> Dict[str, Any]:
         ...
 
 
@@ -313,304 +320,291 @@ class ClaudeProvider:
         return _window_usage(windows, self._USAGE_URL)
 
 
+def agy_binary() -> str | None:
+    """Path of the Antigravity CLI: `agy` on PATH, else the volume install; None when absent. No subprocess."""
+    found = shutil.which("agy")
+    if found:
+        return found
+    installed = os.path.join(AGY_INSTALL_DIR, "agy")
+    return installed if os.path.isfile(installed) and os.access(installed, os.X_OK) else None
+
+
+def ensure_agy_strict_permissions() -> None:
+    """Make agy ask before every tool action, file reads included (`"toolPermission": "strict"`).
+
+    Nesti rejects every permission request, so agy can only answer in text; its default mode may run
+    read tools unasked (an injected issue could otherwise read the container's .env). Merges into
+    AGY_SETTINGS_PATH keeping every other key, creates it when absent, writes only when the value
+    differs. A file that is not a JSON object is never overwritten: RuntimeError instead.
+    """
+    try:
+        with open(AGY_SETTINGS_PATH, encoding="utf-8") as handle:
+            settings = json.load(handle)
+    except FileNotFoundError:
+        settings = {}
+    except (OSError, ValueError) as exc:
+        raise RuntimeError(
+            f"cannot read agy settings {AGY_SETTINGS_PATH} ({exc}); fix or remove it so Nesti can set "
+            '"toolPermission": "strict".'
+        ) from exc
+    if not isinstance(settings, dict):
+        raise RuntimeError(
+            f"agy settings {AGY_SETTINGS_PATH} is not a JSON object; fix or remove it so Nesti can set "
+            '"toolPermission": "strict".'
+        )
+    if settings.get("toolPermission") == "strict":
+        return
+    settings["toolPermission"] = "strict"
+    os.makedirs(os.path.dirname(AGY_SETTINGS_PATH), exist_ok=True)
+    staged = AGY_SETTINGS_PATH + ".nesti-tmp"
+    with open(staged, "w", encoding="utf-8") as handle:
+        json.dump(settings, handle, indent=2)
+        handle.write("\n")
+    os.replace(staged, AGY_SETTINGS_PATH)
+
+
+class AcpError(RuntimeError):
+    """A JSON-RPC error response from the ACP agent."""
+
+    def __init__(self, method: str, code: object, message: str) -> None:
+        super().__init__(f"agy {method} failed ({code}): {message}")
+        self.code = code
+        self.message = message
+
+
+class AcpConnection:
+    """
+    One `agy acp` process speaking ACP (Agent Client Protocol: JSON-RPC 2.0,
+    one JSON object per line) on its stdin/stdout; `initialize` runs on entry.
+
+    The agent runs in a fresh empty temporary directory (``cwd``), so no
+    repository file is reachable, and in its own process group. A watchdog
+    kills that group after *timeout* seconds, which also unblocks a pending
+    read or write; leaving the context always kills and reaps the process and
+    removes the directory. Requests the agent sends back are answered here:
+    every permission is rejected, any other client method is unsupported.
+    """
+
+    _CLIENT_INFO = {"name": "nesti", "version": "1"}
+    _STDERR_TAIL = 400
+
+    def __init__(self, binary: str, timeout: float) -> None:
+        self.binary = binary
+        self.timeout = timeout
+        self.cwd = ""
+        self.timed_out = False
+        self._next_id = 0
+        self._workdir: tempfile.TemporaryDirectory | None = None
+        self._stderr: Any = None
+        self._proc: subprocess.Popen | None = None
+        self._watchdog: threading.Timer | None = None
+
+    def __enter__(self) -> "AcpConnection":
+        self._workdir = tempfile.TemporaryDirectory(prefix="nesti-agy-")
+        self.cwd = self._workdir.name
+        try:
+            # A file, not a pipe: never needs draining, and its tail explains an early exit.
+            self._stderr = tempfile.TemporaryFile()
+            self._proc = subprocess.Popen(
+                [self.binary, "acp"], cwd=self.cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                stderr=self._stderr, start_new_session=True,
+            )
+            self._watchdog = threading.Timer(self.timeout, self._expire)
+            self._watchdog.daemon = True
+            self._watchdog.start()
+            self.request("initialize", {
+                "protocolVersion": 1,
+                "clientCapabilities": {"fs": {"readTextFile": False, "writeTextFile": False}, "terminal": False},
+                "clientInfo": self._CLIENT_INFO,
+            })
+        except BaseException:
+            self.close()
+            raise
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        self.close()
+
+    def close(self) -> None:
+        """Kill and reap the agent, close its streams and remove the working directory."""
+        if self._watchdog is not None:
+            self._watchdog.cancel()
+            self._watchdog = None
+        if self._proc is not None:
+            self._kill()
+            self._proc.wait()
+            for stream in (self._proc.stdin, self._proc.stdout):
+                try:
+                    stream.close()
+                except OSError:
+                    pass  # unflushed input to a killed agent
+            self._proc = None
+        if self._stderr is not None:
+            self._stderr.close()
+            self._stderr = None
+        if self._workdir is not None:
+            self._workdir.cleanup()
+            self._workdir = None
+
+    def _expire(self) -> None:
+        self.timed_out = True
+        self._kill()
+
+    def _kill(self) -> None:
+        proc = self._proc
+        if proc is None:
+            return
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            pass  # already gone; close() must still finish its cleanup
+
+    def request(
+        self,
+        method: str,
+        params: Dict[str, Any],
+        on_update: Callable[[Dict[str, Any]], None] | None = None,
+    ) -> Dict[str, Any]:
+        """Send one request and return its result; `session/update` notifications go to *on_update*.
+
+        Raises AcpError for an error response, RuntimeError when the agent exits or times out first.
+        """
+        self._next_id += 1
+        request_id = self._next_id
+        self._send({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params}, method)
+        while True:
+            message = self._receive(method)
+            if "method" in message:
+                if "id" in message:
+                    self._answer(message, method)
+                elif message["method"] == "session/update" and on_update is not None:
+                    update = (message.get("params") or {}).get("update")
+                    if isinstance(update, dict):
+                        on_update(update)
+                continue
+            if message.get("id") != request_id:
+                continue
+            if "error" in message:
+                error = message["error"] if isinstance(message["error"], dict) else {}
+                raise AcpError(method, error.get("code"), str(error.get("message", "")))
+            result = message.get("result")
+            return result if isinstance(result, dict) else {}
+
+    def _answer(self, message: Dict[str, Any], pending: str) -> None:
+        """Reject every permission the agent asks for; no other client method is offered."""
+        if message["method"] == "session/request_permission":
+            options = (message.get("params") or {}).get("options") or []
+            reject = next(
+                (o.get("optionId") for o in options
+                 if isinstance(o, dict) and str(o.get("kind", "")).startswith("reject")),
+                None,
+            )
+            outcome = {"outcome": "selected", "optionId": reject} if reject is not None else {"outcome": "cancelled"}
+            reply: Dict[str, Any] = {"jsonrpc": "2.0", "id": message["id"], "result": {"outcome": outcome}}
+        else:
+            reply = {"jsonrpc": "2.0", "id": message["id"],
+                     "error": {"code": -32601, "message": f"Method not found: {message['method']}"}}
+        self._send(reply, pending)
+
+    def _send(self, message: Dict[str, Any], method: str) -> None:
+        try:
+            self._proc.stdin.write(json.dumps(message).encode("utf-8") + b"\n")
+            self._proc.stdin.flush()
+        except OSError as exc:
+            raise self._failure(method) from exc
+
+    def _receive(self, method: str) -> Dict[str, Any]:
+        while True:
+            line = self._proc.stdout.readline()
+            if not line:
+                raise self._failure(method)
+            try:
+                message = json.loads(line)
+            except ValueError:
+                continue  # not a protocol line
+            if isinstance(message, dict):
+                return message
+
+    def _failure(self, method: str) -> RuntimeError:
+        try:
+            code = self._proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            code = None
+        if self.timed_out:
+            return RuntimeError(f"agy did not answer within {self.timeout}s; the process was killed.")
+        self._stderr.seek(0, os.SEEK_END)
+        self._stderr.seek(max(0, self._stderr.tell() - self._STDERR_TAIL))
+        tail = self._stderr.read().decode("utf-8", errors="replace").strip()
+        return RuntimeError(f"agy exited (code {code}) before answering {method}: {tail or 'no output'}")
+
+
 class AntigravityProvider:
     """
-    Google Antigravity IDE via Google OAuth2 + the internal Cloud Code
-    Assist API — see RISK_NOTICES['antigravity']. client_id/client_secret
-    are Google's public installed-app identifiers for this application (not
-    confidential — PKCE is the actual protection, same as any installed-app
-    OAuth2 client), but they still must never be committed to git: GitHub's
-    push protection blocks any commit containing a string shaped like a
-    Google OAuth client secret regardless of how it is actually used, and
-    repo rule #10 forbids hardcoded credentials in code either way. Set
-    ANTIGRAVITY_CLIENT_ID / ANTIGRAVITY_CLIENT_SECRET in .env (see
-    .env.example) — never inline them here.
+    Google Antigravity through the official Antigravity CLI (`agy`) over ACP.
 
-    Unlike Claude, Antigravity's hosted callback page consumes the
-    authorization code server-side and never displays it for a manual
-    paste, so login here runs a short-lived local HTTP listener instead of
-    prompting for a pasted code — see wait_for_callback(). This requires
-    the container to publish _CALLBACK_PORT to the host (docker-compose.yml).
+    agy owns the Google sign-in and renews its own tokens; its credential
+    lives under ~/.gemini (the nesti_antigravity_data volume in the
+    container). The TokenStore entry is only a marker that the operator
+    signed in with `nesti /provider login antigravity`, so the provider takes
+    part in the priority and activation like the other consumers.
     """
 
     name = "antigravity"
-    # get_usage() authenticates with the stored one-hour access token;
-    # fetch_usage() renews it and resolves project_id first.
-    usage_needs_fresh_credentials = True
-    _CLIENT_ID = os.environ.get("ANTIGRAVITY_CLIENT_ID", "")
-    _CLIENT_SECRET = os.environ.get("ANTIGRAVITY_CLIENT_SECRET", "")
-    _AUTH_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth"
-    _TOKEN_URL = "https://oauth2.googleapis.com/token"
-    _USERINFO_URL = "https://www.googleapis.com/oauth2/v1/userinfo?alt=json"
-    _DEFAULT_PROJECT_ID = "rising-fact-p41fc"
-    # Quota families shown by /usage, in display order: (label, model-id
-    # prefix, required substring). A model counts toward the first match.
-    _USAGE_FAMILIES = (
-        ("Gemini Pro", "gemini", "pro"),
-        ("Gemini Flash", "gemini", "flash"),
-        ("Claude", "claude", ""),
-        ("GPT-OSS", "gpt-oss", ""),
+    usage_needs_fresh_credentials = False
+    NOTICE = (
+        "Google supports ACP-compatible editors, but its guidance on third-party coding agents is "
+        "inconsistent. Nesti uses the official Antigravity CLI (agy) over ACP with your Antigravity "
+        "login. Nesti does not collect or store any information about you."
     )
-    _CALLBACK_PORT = 51121
-    # Bind every interface inside the container: Docker's published-port NAT
-    # arrives via the container's bridge interface, not its loopback, so a
-    # bind restricted to 127.0.0.1 here would silently never see the
-    # forwarded connection. The publish itself is host-side restricted to
-    # 127.0.0.1 in docker-compose.yml, so this stays host-local overall.
-    _CALLBACK_BIND_HOST = "0.0.0.0"
-    _SCOPES = [
-        "https://www.googleapis.com/auth/cloud-platform",
-        "https://www.googleapis.com/auth/userinfo.email",
-        "https://www.googleapis.com/auth/userinfo.profile",
-        "https://www.googleapis.com/auth/cclog",
-        "https://www.googleapis.com/auth/experimentsandconfigs",
-        "openid",
-    ]
-
-    def __init__(self) -> None:
-        self._pending: Optional[Dict[str, str]] = None
-
-    @staticmethod
-    def _pkce_pair() -> tuple[str, str]:
-        verifier = base64.urlsafe_b64encode(secrets.token_bytes(32)).decode().rstrip("=")
-        challenge = base64.urlsafe_b64encode(
-            hashlib.sha256(verifier.encode()).digest()
-        ).decode().rstrip("=")
-        return verifier, challenge
-
-    def _redirect_uri(self) -> str:
-        return f"http://localhost:{self._CALLBACK_PORT}/oauth-callback"
-
-    def _require_credentials(self) -> None:
-        if not self._CLIENT_ID or not self._CLIENT_SECRET:
-            raise RuntimeError(
-                "ANTIGRAVITY_CLIENT_ID / ANTIGRAVITY_CLIENT_SECRET are not set. "
-                "They are the Antigravity IDE's public installed-app OAuth client, "
-                "published in community bridges such as "
-                "https://github.com/NoeFabris/opencode-antigravity-auth/blob/main/src/constants.ts "
-                "(ANTIGRAVITY_CLIENT_ID / ANTIGRAVITY_CLIENT_SECRET); set them in .env."
-            )
-
-    def get_auth_url(self) -> str:
-        self._require_credentials()
-        verifier, challenge = self._pkce_pair()
-        state = secrets.token_urlsafe(24)
-        self._pending = {"verifier": verifier, "state": state}
-        params = {
-            "client_id": self._CLIENT_ID,
-            "response_type": "code",
-            "redirect_uri": self._redirect_uri(),
-            "scope": " ".join(self._SCOPES),
-            "code_challenge": challenge,
-            "code_challenge_method": "S256",
-            "state": state,
-            "access_type": "offline",
-            "prompt": "consent",
-        }
-        return f"{self._AUTH_ENDPOINT}?{urlencode(params)}"
-
-    def wait_for_callback(self, timeout: int = 180) -> str:
-        """
-        Blocks on a short-lived local HTTP listener for Google's redirect
-        and returns "code#state", mirroring the manual-paste providers'
-        exchange_token() input shape. Required because Antigravity's hosted
-        callback consumes the code server-side (see class docstring).
-        """
-        result: Dict[str, Optional[str]] = {}
-
-        class Handler(http.server.BaseHTTPRequestHandler):
-            def do_GET(self):  # noqa: N802 (stdlib method name)
-                qs = parse_qs(urlparse(self.path).query)
-                result["code"] = qs.get("code", [None])[0]
-                result["state"] = qs.get("state", [None])[0]
-                result["error"] = qs.get("error", [None])[0]
-                self.send_response(200)
-                self.send_header("Content-Type", "text/html")
-                self.end_headers()
-                self.wfile.write(b"<html><body>Nesti: you may close this window.</body></html>")
-
-            def log_message(self, *args):  # noqa: D401 - keep CLI output clean
-                pass
-
-        server = http.server.HTTPServer((self._CALLBACK_BIND_HOST, self._CALLBACK_PORT), Handler)
-        server.timeout = timeout
-        server.handle_request()  # blocks for exactly one request or until timeout
-        server.server_close()
-        if result.get("error"):
-            raise RuntimeError(f"Google denied the request: {result['error']}")
-        if not result.get("code"):
-            raise RuntimeError(
-                f"No callback received on port {self._CALLBACK_PORT} within {timeout}s "
-                "— is that port published to the host in docker-compose.yml?"
-            )
-        return f"{result['code']}#{result.get('state', '')}"
-
-    def exchange_token(self, code: str) -> Dict[str, Any]:
-        if not self._pending:
-            raise RuntimeError("get_auth_url() must be called first in this process.")
-        raw = code.strip()
-        auth_code, _, state = raw.partition("#")
-        if not auth_code:
-            raise RuntimeError("Empty authorization code.")
-        if state and state != self._pending["state"]:
-            raise RuntimeError("OAuth state mismatch — restart login.")
-
-        resp = requests.post(
-            self._TOKEN_URL,
-            headers={"Content-Type": "application/x-www-form-urlencoded;charset=UTF-8"},
-            data={
-                "client_id": self._CLIENT_ID,
-                "client_secret": self._CLIENT_SECRET,
-                "code": auth_code,
-                "grant_type": "authorization_code",
-                "redirect_uri": self._redirect_uri(),
-                "code_verifier": self._pending["verifier"],
-            },
-            timeout=30,
-        )
-        if not resp.ok:
-            raise RuntimeError(f"Token exchange failed ({resp.status_code}): {resp.text[:300]}")
-        token_data = resp.json()
-        access_token = token_data["access_token"]
-        refresh_token = token_data.get("refresh_token")
-        if not refresh_token:
-            raise RuntimeError(
-                "Google did not return a refresh_token — revoke prior access at "
-                "https://myaccount.google.com/permissions and log in again so the "
-                "consent screen is shown fresh."
-            )
-
-        email = None
-        info_resp = requests.get(
-            self._USERINFO_URL, headers={"Authorization": f"Bearer {access_token}"}, timeout=10
-        )
-        if info_resp.ok:
-            email = info_resp.json().get("email")
-
-        project_id = self._load_project_id(access_token) or self._DEFAULT_PROJECT_ID
-
-        return {
-            "access_token": access_token,
-            "refresh_token": refresh_token,
-            "expires_at": int(time.time()) + int(token_data.get("expires_in", 3600)),
-            "email": email,
-            "project_id": project_id,
-            "provider": self.name,
-        }
-
-    def _load_project_id(self, access_token: str) -> str:
-        try:
-            resp = requests.post(
-                f"{ANTIGRAVITY_CLOUD_CODE_BASE}/v1internal:loadCodeAssist",
-                headers=self._cloud_code_headers(access_token),
-                json={"metadata": {"ideType": "ANTIGRAVITY"}},
-                timeout=10,
-            )
-            if not resp.ok:
-                return ""
-            data = resp.json()
-            proj = data.get("cloudaicompanionProject")
-            if isinstance(proj, str):
-                return proj
-            if isinstance(proj, dict):
-                return proj.get("id", "")
-        except Exception:  # pylint: disable=broad-except
-            pass
-        return ""
-
-    def _cloud_code_headers(self, access_token: str) -> Dict[str, str]:
-        return {
-            "Authorization": f"Bearer {access_token}",
-            "Content-Type": "application/json",
-            "User-Agent": ANTIGRAVITY_USER_AGENT,
-        }
-
-    def _refresh_tokens(self, refresh_token: str) -> Dict[str, Any]:
-        self._require_credentials()
-        resp = requests.post(
-            self._TOKEN_URL,
-            headers={"Content-Type": "application/x-www-form-urlencoded"},
-            data={
-                "grant_type": "refresh_token",
-                "refresh_token": refresh_token,
-                "client_id": self._CLIENT_ID,
-                "client_secret": self._CLIENT_SECRET,
-            },
-            timeout=30,
-        )
-        if not resp.ok:
-            raise RuntimeError(f"Token refresh failed ({resp.status_code}): {resp.text[:200]}")
-        return resp.json()
+    QUESTION = "Sign in with your Google account (the only option)? [y/N] "
+    _LOGOUT_TIMEOUT = 30
+    _OUTPUT_TAIL = 400
 
     def fresh_credentials(self, token_data: Dict[str, Any]) -> Dict[str, Any]:
-        refresh_token = token_data.get("refresh_token")
-        if not refresh_token:
-            raise RuntimeError("Stored Antigravity token has no refresh_token — log in again.")
-        expires_at = int(token_data.get("expires_at") or 0)
-        updated = dict(token_data)
-        if expires_at - int(time.time()) <= _TOKEN_REFRESH_SKEW:
-            payload = self._refresh_tokens(refresh_token)
-            updated["access_token"] = payload["access_token"]
-            updated["expires_at"] = int(time.time()) + int(payload.get("expires_in", 3600))
-        if not updated.get("project_id"):
-            updated["project_id"] = (
-                self._load_project_id(updated["access_token"]) or self._DEFAULT_PROJECT_ID
-            )
-        return updated
+        """agy renews its own tokens; the stored marker never changes."""
+        return token_data
 
     def get_usage(self, token_data: Dict[str, Any]) -> Dict[str, Any]:
-        project_id = token_data.get("project_id")
-        resp = requests.post(
-            f"{ANTIGRAVITY_CLOUD_CODE_BASE}/v1internal:fetchAvailableModels",
-            headers=self._cloud_code_headers(token_data.get("access_token")),
-            json={"project": project_id} if project_id else {},
-            timeout=15,
-        )
-        if not resp.ok:
-            raise RuntimeError(f"fetchAvailableModels failed ({resp.status_code}): {resp.text[:200]}")
-        payload = resp.json()
-
-        # Count only the models an agent can select (agentModelSorts): tab
-        # completion, image and search models are not what Nesti's coder
-        # spends. Sort entries that are disabled or unmetered (a free account
-        # lists only disabled Claude ids) are ignored; an empty usable list
-        # means every model counts.
-        models = payload.get("models") or {}
-        agent_ids = {
-            model_id
-            for sort in payload.get("agentModelSorts") or []
-            for group in sort.get("groups") or []
-            for model_id in group.get("modelIds") or []
-            if isinstance(models.get(model_id), dict)
-            and not models[model_id].get("disabled")
-            and (models[model_id].get("quotaInfo") or {}).get("remainingFraction") is not None
+        """Unknown: agy's usage output has no verified schema, so nothing is guessed."""
+        return {
+            "remaining": None,
+            "limit": None,
+            "reset_time": None,
+            "note": "agy reports Antigravity quota: run 'docker exec -it nesti-orchestrator agy usage'.",
         }
-        tightest: Dict[str, Dict[str, Any]] = {}
-        for model_id, info in models.items():
-            quota = (info or {}).get("quotaInfo") or {}
-            fraction = quota.get("remainingFraction")
-            if fraction is None or (agent_ids and model_id not in agent_ids):
-                continue
-            lower = model_id.lower()
-            family = next(
-                (
-                    label
-                    for label, prefix, marker in self._USAGE_FAMILIES
-                    if lower.startswith(prefix) and marker in lower
-                ),
-                None,
+
+    def install(self) -> str:
+        """Run the official installer into AGY_INSTALL_DIR; returns the agy path, raises RuntimeError on failure."""
+        if shutil.which("curl") is None:
+            raise RuntimeError("curl is not installed; it is needed to download the Antigravity CLI.")
+        result = subprocess.run(
+            ["bash", "-c", 'set -o pipefail; curl -fsSL "$1" | bash -s -- --dir "$2"', "bash",
+             AGY_INSTALLER_URL, AGY_INSTALL_DIR],
+            capture_output=True, text=True, errors="replace", check=False,
+        )
+        binary = agy_binary()
+        if result.returncode != 0 or binary is None:
+            tail = (result.stdout + result.stderr).strip()[-self._OUTPUT_TAIL:]
+            raise RuntimeError(
+                f"the Antigravity CLI installer failed (exit {result.returncode}): {tail or 'no output'}"
             )
-            if family is None:
-                continue
-            used = (1 - float(fraction)) * 100
-            if family not in tightest or used > tightest[family]["used_percent"]:
-                tightest[family] = {
-                    "label": f"Antigravity {family}",
-                    "used_percent": used,
-                    "resets_at": quota.get("resetTime"),
-                }
-        windows = [tightest[label] for label, _, _ in self._USAGE_FAMILIES if label in tightest]
-        return _window_usage(windows, "fetchAvailableModels")
+        return binary
+
+    def login(self, binary: str) -> Dict[str, Any]:
+        """`agy acp --login` on the user's terminal; returns the TokenStore marker, raises RuntimeError on failure.
+
+        Inherited stdio, never pipes: with a piped stdin agy's token exchange fails ("Invalid code verifier").
+        """
+        code = subprocess.run([binary, "acp", "--login"], check=False).returncode
+        if code != 0:
+            raise RuntimeError(f"agy acp --login exited with code {code}.")
+        ensure_agy_strict_permissions()
+        return {"provider": self.name, "auth": "agy", "logged_in_at": int(time.time())}
+
+    def logout(self, binary: str) -> None:
+        """Sign agy out over ACP (`initialize` → `logout`), which deletes its credential file."""
+        with AcpConnection(binary, self._LOGOUT_TIMEOUT) as acp:
+            acp.request("logout", {})
 
 
 class ChatGPTProvider:
@@ -1184,17 +1178,50 @@ def _cmd_provider_model(store: TokenStore, provider_name: str, model_id: str | N
     print("Effective on the next provider call; API enable flags are unchanged.")
 
 
+def _login_antigravity(store: "TokenStore", provider: AntigravityProvider) -> None:
+    """Notice + y/N, install agy when missing, then agy's own Google sign-in on this terminal."""
+    print(f"\n[NOTICE] {provider.NOTICE}")
+    try:
+        answer = input(provider.QUESTION).strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        print("\nLogin cancelled.")
+        sys.exit(0)
+    if answer not in ("y", "yes"):
+        print("Login cancelled.")
+        sys.exit(0)
+    # flush: agy writes straight to the inherited terminal.
+    try:
+        binary = agy_binary()
+        if binary is None:
+            print("Installing Antigravity CLI…", flush=True)
+            binary = provider.install()
+        print("Starting sign-in: Antigravity CLI (Gemini, Claude, GPT-OSS)", flush=True)
+        token_data = provider.login(binary)
+    except KeyboardInterrupt:
+        print("\nLogin cancelled.")
+        sys.exit(0)
+    except Exception as exc:  # pylint: disable=broad-except
+        print(f"Login failed: {exc}")
+        sys.exit(1)
+    store.save_token(provider.name, token_data)
+    print(f"Successfully authenticated with {provider.name}!")
+
+
 def _cmd_provider_login(store: "TokenStore", provider_name: str) -> None:
     provider = PROVIDERS.get(provider_name)
     if provider is None:
         print(f"Error: Unknown provider '{provider_name}'")
         sys.exit(1)
+    if isinstance(provider, AntigravityProvider):
+        _login_antigravity(store, provider)
+        return
+    paste = cast(PasteLoginProvider, provider)  # every other consumer signs in by pasting a code
 
     if provider_name in RISK_NOTICES:
         print(f"\n[NOTICE] {RISK_NOTICES[provider_name]}")
 
     try:
-        auth_url = provider.get_auth_url()
+        auth_url = paste.get_auth_url()
     except Exception as exc:  # pylint: disable=broad-except
         print(f"Login failed: {exc}")
         sys.exit(1)
@@ -1203,29 +1230,17 @@ def _cmd_provider_login(store: "TokenStore", provider_name: str) -> None:
     print("Please open the following URL in your browser:\n")
     print(f"  {auth_url}\n")
 
-    if hasattr(provider, "wait_for_callback"):
-        print(
-            "Waiting for the browser redirect on this container's local "
-            "callback listener (make sure its port is published to the "
-            "host — see docker-compose.yml)...\n"
-        )
-        try:
-            code = provider.wait_for_callback()
-        except Exception as exc:  # pylint: disable=broad-except
-            print(f"Login failed: {exc}")
-            sys.exit(1)
-    else:
-        try:
-            code = input("Paste the authorization code (or PAT / redirected URL) here: ").strip()
-        except KeyboardInterrupt:
-            print("\nLogin cancelled.")
-            sys.exit(0)
-        if not code:
-            print("No code provided. Login aborted.")
-            sys.exit(1)
+    try:
+        code = input("Paste the authorization code (or PAT / redirected URL) here: ").strip()
+    except KeyboardInterrupt:
+        print("\nLogin cancelled.")
+        sys.exit(0)
+    if not code:
+        print("No code provided. Login aborted.")
+        sys.exit(1)
 
     try:
-        token_data = provider.exchange_token(code)
+        token_data = paste.exchange_token(code)
     except Exception as exc:  # pylint: disable=broad-except
         print(f"Login failed: {exc}")
         sys.exit(1)
@@ -1235,10 +1250,16 @@ def _cmd_provider_login(store: "TokenStore", provider_name: str) -> None:
 
 
 def _cmd_provider_logout(store: "TokenStore", provider_name: str) -> None:
-    if provider_name not in PROVIDERS:
+    provider = PROVIDERS.get(provider_name)
+    if provider is None:
         print(f"Error: Unknown provider '{provider_name}'")
         sys.exit(1)
 
+    if isinstance(provider, AntigravityProvider) and (binary := agy_binary()):
+        try:
+            provider.logout(binary)
+        except Exception as exc:  # pylint: disable=broad-except
+            print(f"Warning: agy sign-out failed ({exc}); the stored session is removed anyway.")
     if store.delete_token(provider_name):
         print(f"Logged out of {provider_name}.")
     else:

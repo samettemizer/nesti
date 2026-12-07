@@ -253,6 +253,7 @@ if [ "$ASK_VOLUMES" -eq 1 ]; then
         echo "Deleting the Redis volume deletes the issue history of every project (conversation history),"
         echo "usage statistics, the solution cache and provider logins (OAuth tokens, provider priority)."
         echo "The Qdrant volume holds the documentation index; the next install rebuilds it."
+        echo "The Antigravity volume holds the agy CLI and its Google sign-in."
         if yes_no "Delete these volumes?"; then
             deleted=0 failed=0
             for volume in $VOLUMES; do

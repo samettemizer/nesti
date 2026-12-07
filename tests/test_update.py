@@ -379,7 +379,9 @@ for before, after, label in (
          "quoted value without a final newline: quotes kept"),
         (b"NESTI_PROVIDER_PRIORITY=claude,chatgpt-plusx\nMY_NESTI_PROVIDER_PRIORITY=chatgpt-plus\n", None,
          "exact list item and key only: no change"),
-        (b"NESTI_PROVIDER_PRIORITY=claude,copilot\n", None, "no chatgpt-plus: no change")):
+        (b"NESTI_PROVIDER_PRIORITY=claude,copilot\n", None, "no chatgpt-plus: no change"),
+        (b"NESTI_ANTIGRAVITY_MODEL=gemini-3-pro-preview-2\nNESTI_ANTIGRAVITY_MODELS=gemini-3-pro-preview\n"
+         b"NESTI_ANTIGRAVITY_MODEL=gemini-4-hydrogen-high\n", None, "any other Antigravity model value stays")):
     env_file.write_bytes(before)
     changed = nu.migrate_env(str(migrate_root))
     check(bool(changed) == (after is not None) and env_file.read_bytes() == (after or before), label)
@@ -389,10 +391,17 @@ for before, after, label in (
          "GitHub forge: its label moves to NESTI_ISSUE_LABEL, the other is dropped, the priority key is renamed"),
         (b"GITLAB_ISSUE_LABEL=x\n", b"NESTI_ISSUE_LABEL=x\n", "no NESTI_FORGE: the GitLab label moves"),
         (b"NESTI_ISSUE_LABEL=y\nGITLAB_ISSUE_LABEL=x\n", b"NESTI_ISSUE_LABEL=y\n",
-         "an existing NESTI_ISSUE_LABEL wins; the old key is dropped")):
+         "an existing NESTI_ISSUE_LABEL wins; the old key is dropped"),
+        (b"X=1\nNESTI_ANTIGRAVITY_MODEL=gemini-3-pro-preview\r\nY=2\n", b"X=1\nNESTI_ANTIGRAVITY_MODEL=\r\nY=2\n",
+         "the old Antigravity model default is cleared; CRLF and other lines kept"),
+        (b"NESTI_ANTIGRAVITY_MODEL= \"gemini-3-pro-preview\" ", b"NESTI_ANTIGRAVITY_MODEL=",
+         "a quoted, spaced old default without a final newline is cleared")):
     env_file.write_bytes(before)
     check(nu.migrate_env(str(migrate_root)) and env_file.read_bytes() == after, label)
     check(nu.migrate_env(str(migrate_root)) == [] and env_file.read_bytes() == after, label + " (second run: no change)")
+env_file.write_bytes(b"NESTI_ANTIGRAVITY_MODEL='gemini-3-pro-preview'\n")
+check(nu.migrate_env(str(migrate_root)) == ["Cleared the old Antigravity model default (.env); agy picks its own model."]
+      and env_file.read_bytes() == b"NESTI_ANTIGRAVITY_MODEL=\n", "one message for the cleared Antigravity model")
 env_file.unlink()
 check(nu.migrate_env(str(migrate_root)) == [] and not env_file.exists(), "missing .env: no-op, not created")
 
