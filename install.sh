@@ -749,3 +749,10 @@ Next steps:
   - usage statistics: nesti /stats
   - architecture view: nesti /arch
 EOF
+if [ -z "$SELECTED" ]; then
+    cat <<'EOF'
+
+Note:
+  - To let Nesti perform its initial, project-specific configuration, log in to one of your subscriptions or enter an API key.
+EOF
+fi
