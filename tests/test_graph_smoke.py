@@ -68,6 +68,8 @@ from pathlib import Path                         # noqa: E402
 PLUGIN_ROOT = Path(tempfile.mkdtemp(prefix="nesti-plugin-runtime-"))
 graph_tools._PLUGIN_RUNTIME = PLUGIN_ROOT / "runtime" / "active.json"
 graph_tools._PLUGIN_PACKAGES = PLUGIN_ROOT / "packages"
+# Recorded authentication profiles go to a private state folder, never the checkout's state/.
+project_layout.STATE_DIR = Path(tempfile.mkdtemp(prefix="nesti-smoke-state-"))
 
 API_ONLY = {"backend": ".", "frontend": None}
 ROOT_SPA = {"backend": ".", "frontend": ".frontend"}
@@ -224,7 +226,7 @@ def patch_tools(docker_outcomes, code_responses, plan_exc=None, code_exc_first=F
         }}
     nodes.tool_laravel_bootstrap = fake_bootstrap
 
-    def fake_starter(repo_path, backend_dir, spa_dir):
+    def fake_starter(repo_path, backend_dir, spa_dir, auth_profile=None):
         calls["starter"].append((repo_path, backend_dir, spa_dir))
         spa = os.path.join(repo_path, spa_dir)
         os.makedirs(os.path.join(spa, "src"), exist_ok=True)
@@ -233,7 +235,7 @@ def patch_tools(docker_outcomes, code_responses, plan_exc=None, code_exc_first=F
         with open(os.path.join(spa, "src", "App.vue"), "w") as handle:
             handle.write("<template><RouterView/></template>\n")
         return {"success": True, "result": {
-            "variant": "spatie", "files": [f"{spa_dir}/package.json", f"{spa_dir}/src/App.vue"],
+            "variant": "spatie", "backend": True, "files": [f"{spa_dir}/package.json", f"{spa_dir}/src/App.vue"],
             "reason": "starter kit (spatie roles)"}}
     nodes.tool_starter_kit = fake_starter
 
@@ -763,24 +765,35 @@ f = run(118, docker_outcomes=[True], code_responses=[LARAVEL_CODE],
 check(f["bootstrapped"] is True, "greenfield scaffold → bootstrapped True")
 check(f["is_laravel"] is True, "is_laravel set after a scaffold")
 
-# ═════ Scenario 18: bootstrap refusal is fatal, not a silent retry ═════
-print("\n── Scenario 18: bootstrap refusal → crash net, workspace removed ──")
+# ═════ Scenario 18: bootstrap refusal pauses the issue, never a retry every poll ═════
+print("\n── Scenario 18: bootstrap / starter kit failure → note + pause → cleanup ──")
 reset_calls(119)
 patch_tools(docker_outcomes=[True], code_responses=[LARAVEL_CODE])
-nodes.tool_laravel_bootstrap = lambda repo_path, spa_path="": {
+nodes.tool_laravel_bootstrap = lambda repo_path, spa_path="", domain_focused=False: {
     "success": False,
     "error": "repository has composer.json but no artisan: not a Laravel app "
              "and not greenfield"}
-_bootstrap_raised = ""
-try:
-    compiled.invoke(initial(119), config={"recursion_limit": 60})
-except RuntimeError as exc:
-    _bootstrap_raised = str(exc)
-check("not a Laravel app" in _bootstrap_raised,
-      "a foreign PHP repository raises instead of being scaffolded over")
-check(calls["docker"] == 0, "no coding or testing attempted after the refusal")
-check(not os.path.exists(calls["workspaces"][0]),
-      "node_bootstrap removed its workspace before raising (no tempdir leak)")
+f = compiled.invoke(initial(119), config={"recursion_limit": 60})
+check(f["failure_reason"] == "Paused: Laravel bootstrap failed"
+      and len(calls["pauses"]) == 1 and calls["pauses"][0][0] == 119
+      and "Nesti could not prepare the project (Laravel bootstrap)" in calls["pauses"][0][1]
+      and "not a Laravel app" in calls["pauses"][0][1],
+      "a foreign PHP repository gets one pause note naming the refusal")
+check(not [s for _, s, _ in calls["issues"] if s == "new"],
+      "the refused issue is not handed back to the pending pool")
+check(calls["docker"] == 0 and not f["mr_url"], "no coding or testing attempted after the refusal")
+check(not os.path.exists(calls["workspaces"][0]), "cleanup removed the workspace after the pause")
+
+reset_calls(120)
+patch_tools(docker_outcomes=[True], code_responses=[LARAVEL_CODE], laravel_repo=True, app_mode="spa")
+nodes.tool_starter_kit = lambda repo_path, backend_dir, spa_dir, auth_profile=None: {
+    "success": False, "error": "starter kit files already exist: app/Http/Controllers/Api/AuthController.php"}
+f = compiled.invoke(initial(120), config={"recursion_limit": 60})
+check(f["failure_reason"] == "Paused: starter kit failed"
+      and [n for n, _ in calls["pauses"]] == [120] and "AuthController.php" in calls["pauses"][0][1]
+      and not [s for _, s, _ in calls["issues"] if s == "new"] and calls["docker"] == 0
+      and not os.path.exists(calls["workspaces"][0]),
+      "a failing starter kit pauses the issue with a note and ends through cleanup")
 
 # ═════ Scenario 24: issue scope — classification, declaration, documentation ═════
 print("\n── Scenario 24: issue_scope ──")
@@ -2763,8 +2776,11 @@ try:
     check(os.path.isfile(os.path.join(mono, "frontend/vitest.setup.js")),
           "bootstrap writes the absent SPA vitest.setup.js (jsdom polyfills)")
     import hashlib  # noqa: E402
-    import graph.tools as _tools  # noqa: E402
-    with patch.object(_tools, "_SUPERSEDED_SPA_VITEST_CONFIGS", {hashlib.sha256(b"old").hexdigest()}):
+    import dataclasses  # noqa: E402
+    import frontend_preset  # noqa: E402
+    _old_vitest = dataclasses.replace(frontend_preset.current(),
+                                      superseded_vitest_configs=frozenset({hashlib.sha256(b"old").hexdigest()}))
+    with patch.object(frontend_preset, "current", return_value=_old_vitest):
         for body, upgraded in ((b"old", True), (b"custom", False)):
             Path(mono, "frontend/vitest.config.js").write_bytes(body)
             boot = tool_laravel_bootstrap(
@@ -4445,19 +4461,24 @@ if os.path.isfile(_registry_path):
     # without triggers is never selected, a "## " line inside a code fence
     # splits a Qdrant chunk mid-code, and a cited licence file must ship.
     _practice_faults = []
-    for _doc in registry["practices"]["documents"]:
-        _text = (skill_catalog.CATALOG_DIR / _doc["path"]).read_text(encoding="utf-8")
-        if not _doc["triggers"]:
-            _practice_faults.append(f"{_doc['slug']}: no triggers")
+    _mantine = registry.get("mantine", {})
+    _hand_docs = ([(d["slug"], d["path"], d["triggers"]) for d in registry["practices"]["documents"]]
+                  + [(d["slug"], d["path"], d["triggers"]) for d in _mantine.get("practices", [])]
+                  + [(c["slug"], c["path"], c["aliases"])
+                     for c in _mantine.get("components", []) if "url" in c])
+    for _slug, _path, _selectors in _hand_docs:
+        _text = (skill_catalog.CATALOG_DIR / _path).read_text(encoding="utf-8")
+        if not _selectors:
+            _practice_faults.append(f"{_slug}: no triggers")
         _fenced = False
         for _line in _text.splitlines():
             if _line.lstrip().startswith(("```", "~~~")):
                 _fenced = not _fenced
             elif _fenced and _line.startswith("## "):
-                _practice_faults.append(f"{_doc['slug']}: '## ' inside a code fence")
+                _practice_faults.append(f"{_slug}: '## ' inside a code fence")
         for _licence in re.findall(r"^license: .*\((practices/licenses/[^)]+)\)", _text, re.M):
             if not (skill_catalog.CATALOG_DIR / _licence).is_file():
-                _practice_faults.append(f"{_doc['slug']}: missing {_licence}")
+                _practice_faults.append(f"{_slug}: missing {_licence}")
     check(not _practice_faults,
           f"every practice doc is selectable, chunk-safe and ships its licence ({_practice_faults})")
     check({"multiselect", "galleria", "image", "colorpicker", "imagecompare", "scrollpanel",
@@ -4785,5 +4806,17 @@ check(not _seen["alerts"] and _seen["descriptions"][0].splitlines()[1].endswith(
     f"`) · plugin skills: lazy/lazy@{_SHA_A} (level=ultra, z=1); planner/plan@{_SHA_B}"),
       "no subscription: no alert; provenance lists every snapshot skill, arguments sorted")
 shutil.rmtree(PLUGIN_ROOT, ignore_errors=True)
+
+# `nesti /arch` renders the frontend card from the preset's package rows.
+import architecture_view  # noqa: E402
+
+with tempfile.TemporaryDirectory() as _arch_dir:
+    _arch_page = architecture_view.render_page(
+        {"project_path": _arch_dir, "architecture": {"frontend": {
+            "path": "frontend", "packages": {"vue": "^3.5.0", "pinia": "^3.0.0", "nesti-unlisted-pkg": "^1.0.0"}}}},
+        Path(_arch_dir, "architecture.html"))
+    _arch_html = _arch_page.read_text(encoding="utf-8")
+    check("^3.5.0" in _arch_html and "pinia" in _arch_html and "nesti-unlisted-pkg" not in _arch_html,
+          "architecture page lists the preset's frontend packages only")
 
 print(f"\nALL {passed_checks} CHECKS PASSED ✅")

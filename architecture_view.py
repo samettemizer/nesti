@@ -13,6 +13,7 @@ from html import escape
 from pathlib import Path
 from string import Template
 
+import frontend_preset
 import project_layout
 from project_layout import LayoutError, ensure_layout, project_root
 
@@ -114,8 +115,9 @@ def render_page(record: dict, out: Path) -> Path:
                                        ("style", backend.get("style"))]))
     if frontend:
         pk = frontend.get("packages") or {}
-        rows = [("path", frontend["path"])] + [(n, pk[n]) for n in
-                                               ("vue", "primevue", "vue-router", "pinia", "typescript") if n in pk]
+        preset = frontend_preset.current()
+        names = preset.summary_required + tuple(n for n, _ in preset.summary_optional) + ("typescript",)
+        rows = [("path", frontend["path"])] + [(n, pk[n]) for n in names if n in pk]
         cards.append(_card("Frontend", rows))
     cards.append(_card("Other", [("folders", ", ".join(arch.get("other_dirs") or []) or "—")]))
     domains = ""

@@ -545,12 +545,12 @@ def rerank_candidates(query: str, candidates: list[dict], slot_stacks: list[str]
             return None
         if not isinstance(query, str) or not query.strip() or len(query.encode("utf-8")) > _MAX_QUERY_BYTES:
             return None
-        if any(stack not in ("php", "vue", "practice") for stack in slot_stacks):
+        if any(stack not in ("php", "vue", "react", "practice") for stack in slot_stacks):
             return None
         for row in candidates:
             if (
                 not isinstance(row, dict)
-                or row.get("stack") not in ("php", "vue", "practice")
+                or row.get("stack") not in ("php", "vue", "react", "practice")
                 or not isinstance(row.get("text"), str) or not row["text"].strip()
                 or len(row["text"].encode("utf-8")) > _MAX_PASSAGE_BYTES
                 or not _finite(row.get("score"))

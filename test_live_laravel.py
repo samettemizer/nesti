@@ -1,5 +1,5 @@
 """
-test_live_laravel.py – real-container proof of the Laravel + PrimeVue pipeline.
+test_live_laravel.py – real-container proof of the Laravel + SPA pipeline.
 
 OPT-IN. Unlike test_graph_smoke.py (which fakes every external service), this
 script drives the actual sandbox images end to end and therefore needs:
@@ -26,9 +26,9 @@ What it proves, in order:
   3. `php artisan migrate` + `php artisan test` go green in the PHP sandbox
   4. the OpenAPI gate passes for a documented surface AND fails, naming the
      route, for an undocumented one
-  8. the starter kit (spatie roles) on that app: a Sakai SPA in .frontend/,
-     PHPUnit, the documented /api/login|users|roles|permissions, Vitest and
-     Playwright all green
+  8. the starter kit (spatie roles) on that app: the NESTI_FRONTEND preset's
+     starter SPA in .frontend/, PHPUnit, the documented
+     /api/login|users|roles|permissions, Vitest and Playwright all green
   9. the starter kit (no role schema) on a fresh Laravel skeleton whose
      .env.example is pgsql: phpunit.xml moves to <DB_DATABASE>_test, PHPUnit
      runs on the postgres sidecar, OpenAPI/Vitest/Playwright green
@@ -57,6 +57,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 import docker_runner                              # noqa: E402
+import frontend_preset                            # noqa: E402
 from docker_runner import DockerRunner            # noqa: E402
 from frontend_runner import FrontendRunner        # noqa: E402
 from graph.tools import (                          # noqa: E402
@@ -613,8 +614,9 @@ def _starter_layers(step: str, app: str, variant: str) -> str:
         _fail(step, result["error"][-_OUTPUT_TAIL:])
     if result["result"]["variant"] != variant:
         _fail(step, f"variant {result['result']['variant']!r}, expected {variant!r}")
-    if Path(app, ".frontend/src/views/pages/Roles.vue").is_file() != (variant != "none"):
-        _fail(step, f"Roles.vue presence does not match the {variant} variant")
+    marker = frontend_preset.current().roles_marker
+    if Path(app, ".frontend", marker).is_file() != (variant != "none"):
+        _fail(step, f"{marker} presence does not match the {variant} variant")
     passed, output = DockerRunner().run_tests(app)
     if not passed:
         _fail(step, f"PHPUnit:\n{output[-_OUTPUT_TAIL:]}")

@@ -1,0 +1,102 @@
+{
+  "layout_prompt": {
+    "system": "You identify the folders of a web project. Nesti supports exactly one Laravel API backend folder and, optionally, one separate Vue single-page application folder. Answer with ONE JSON object and nothing else: {\"backend\": \"<folder>\", \"frontend\": \"<folder>\" or null, \"reason\": \"<one sentence>\"}. Use folder names exactly as listed. backend contains artisan and composer.json. frontend is a Vue SPA with its own package.json; use null when there is none. A frontend is never a folder inside the backend.",
+    "retry_system_unchanged": true,
+    "retry": "Invalid: frontend folder 'web' does not depend on vue. Reply with the corrected JSON object only.",
+    "layout": {
+      "backend": "api",
+      "frontend": "client"
+    },
+    "reason": "second"
+  },
+  "deterministic_layout": {
+    "separated": {
+      "backend": "webservice",
+      "frontend": "frontend"
+    },
+    "root_spa": {
+      "backend": ".",
+      "frontend": ".frontend"
+    },
+    "root": {
+      "backend": ".",
+      "frontend": null
+    },
+    "foreign": {
+      "backend": "webservice",
+      "frontend": null
+    },
+    "named": null,
+    "empty": {
+      "backend": null,
+      "frontend": null
+    }
+  },
+  "unsupported": {
+    "notes": [
+      "Nesti does not develop this project: its Laravel application renders its own frontend (composer.json requires livewire/livewire). Nesti works only on an API-only Laravel backend, optionally with a separate PrimeVue SPA."
+    ],
+    "failure_reason": "Paused: the project is unsupported (composer.json requires livewire/livewire)"
+  },
+  "summary": {
+    "separated": [
+      "The backend follows Laravel's default application structure; no custom domain or module layer was found.",
+      "The frontend is a separate Vue SPA in `frontend/` (vue ^3.5.0, primevue ^5.0.0, TypeScript, vue-router, Pinia)."
+    ],
+    "root_spa": [
+      "The backend follows Laravel's default application structure; no custom domain or module layer was found.",
+      "Laravel API in the repository root, SPA in .frontend/ (vue ^3.5.0, primevue ^5.0.0)."
+    ],
+    "root": [
+      "The backend follows Laravel's default application structure; no custom domain or module layer was found.",
+      "There is no frontend SPA."
+    ],
+    "empty": [
+      "The project is empty: the first issue scaffolds the Laravel API in webservice/, and the Sakai SPA in frontend/ with NESTI_APP_MODE=spa."
+    ]
+  },
+  "prompt_layout": {
+    "backend": "webservice",
+    "frontend": "frontend",
+    "spa_versions": {
+      "vue": "^3.5.0",
+      "primevue": "^5.0.0",
+      "@primeuix/themes": "^2.0.0",
+      "vue-router": "^4.5.0",
+      "pinia": "^3.0.0",
+      "typescript": "~5.8.0",
+      "axios": "^1.7.0"
+    },
+    "domain_repositories": false
+  },
+  "frontend_notes": {
+    "folder_fullstack": {
+      "basis": "spa mode, frontend/ is not a Vue SPA; issue asks for a user interface (frontend signals: Vue; backend signals: new endpoint)",
+      "frontend_note": "The frontend folder frontend/ is not a Vue SPA, so Nesti left it untouched; only the backend part was implemented.",
+      "pause_notes": [],
+      "failure_reason": ""
+    },
+    "folder_frontend_only": {
+      "basis": "spa mode, frontend/ is not a Vue SPA; issue asks for a user interface (frontend signals: PrimeVue, UI widget)",
+      "frontend_note": "",
+      "pause_notes": [
+        "This issue asks only for frontend work, but the frontend folder frontend/ is not a Vue SPA, so Nesti does not change it."
+      ],
+      "failure_reason": "Paused: the issue asks only for frontend work, which this installation cannot change"
+    },
+    "api_fullstack": {
+      "basis": "api mode, existing SPA frontend/ ignored; issue asks for a user interface (frontend signals: Vue; backend signals: new endpoint)",
+      "frontend_note": "The frontend is disabled for this Nesti installation (NESTI_APP_MODE=api); only the backend part was implemented.",
+      "pause_notes": [],
+      "failure_reason": ""
+    },
+    "api_frontend_only": {
+      "basis": "api mode, existing SPA frontend/ ignored; issue asks for a user interface (frontend signals: PrimeVue, UI widget)",
+      "frontend_note": "",
+      "pause_notes": [
+        "This issue asks only for frontend work, but the frontend is disabled for this Nesti installation (NESTI_APP_MODE=api)."
+      ],
+      "failure_reason": "Paused: the issue asks only for frontend work, which this installation cannot change"
+    }
+  }
+}

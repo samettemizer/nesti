@@ -221,6 +221,9 @@ valid_nonempty() { [ -n "$1" ]; }
 # 1/api → api, 2/spa → spa (NESTI_APP_MODE); prints nothing for any other answer.
 app_mode_value() { case $1 in 1|api) printf api ;; 2|spa) printf spa ;; esac; }
 valid_app_mode() { [ -n "$(app_mode_value "$1")" ] || { echo "  choose 1 or 2" >&2; return 1; }; }
+# 1/primevue → primevue, 2/react-mantine → react-mantine (NESTI_FRONTEND); prints nothing otherwise.
+frontend_value() { case $1 in 1|primevue) printf primevue ;; 2|react-mantine) printf react-mantine ;; esac; }
+valid_frontend() { [ -n "$(frontend_value "$1")" ] || { echo "  choose 1 or 2" >&2; return 1; }; }
 # Convert saved Docker Desktop paths back to local paths when re-running setup.
 local_project_path() {
     if [ "$WINDOWS" -eq 1 ]; then
@@ -328,12 +331,26 @@ if [ "$INTERACTIVE" -eq 1 ]; then
     cat <<'EOF'
 What will you use Nesti for?
   1) Laravel API only (backend)
-  2) Laravel API (backend) + PrimeVue SPA (frontend)
+  2) Laravel API (backend) + SPA (frontend)
 Nesti does not build Laravel apps that render their own frontend (Blade, Inertia, Livewire).
 EOF
 fi
 ask NESTI_APP_MODE "Choose 1 or 2" valid_app_mode
 NESTI_APP_MODE=$(app_mode_value "$REPLY_VALUE")
+if [ "$NESTI_APP_MODE" = spa ]; then
+    if [ "$INTERACTIVE" -eq 1 ]; then
+        cat <<'EOF'
+Which frontend should Nesti build?
+  1) PrimeVue 5 (Vue 3)
+  2) React 19 + Mantine 9 (MIT)
+Licence note: PrimeVue 5 is distributed under the PrimeUI License, not MIT. The free Community
+licence covers only eligible organisations (https://primeui.dev/licenses/community); others need
+a commercial licence and a PrimeUI licence key. Projects Nesti builds with option 1 inherit that.
+EOF
+    fi
+    ask NESTI_FRONTEND "Choose 1 or 2" valid_frontend
+    NESTI_FRONTEND=$(frontend_value "$REPLY_VALUE")
+fi
 
 # Providers: y/N each. Order and active/inactive are changed later in the nesti menu.
 PRIORITY_NOW=$(default_for NESTI_PROVIDER_PRIORITY | tr -d '[:space:]')
@@ -367,6 +384,7 @@ fi
 env_set NESTI_PROJECT_PATH "$NESTI_PROJECT_PATH"
 env_set NESTI_ISSUE_LABEL "$NESTI_ISSUE_LABEL"
 env_set NESTI_APP_MODE "$NESTI_APP_MODE"
+if [ "$NESTI_APP_MODE" = spa ]; then env_set NESTI_FRONTEND "$NESTI_FRONTEND"; fi
 
 for api in OPENROUTER ANTHROPIC; do
     case $api in OPENROUTER) name=openrouter ;; ANTHROPIC) name=anthropic ;; esac

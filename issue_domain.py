@@ -32,6 +32,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import forge
+import frontend_preset
 import project_layout
 from issue_scope import _not_negated
 
@@ -50,17 +51,22 @@ _TOKENS = re.compile(r"""
 | (?P<end>;)
 """, re.S | re.X)
 _USE_RE = re.compile(r"^\s*use\s+\\?([\w\\]+?)(?:\s+as\s+(\w+))?\s*;", re.M)
-_ACTION_RE = re.compile(r"\\?([A-Za-z_][\w\\]*)::class")
+_ACTION_RE = re.compile(r"\\?([A-Za-z_][\w\\]*)::class(?:\s*,\s*['\"](\w+)['\"])?")
 _ROUTE_PATH_RE = re.compile(r"(?<![\w.:/\\-])/[\w{}:.-]+(?:/[\w{}:.-]+)*")
 _FILE_SUFFIX_RE = re.compile(r"\.(?:php|vue|js|ts|json|md|css|html|xml|ya?ml)$", re.I)
+_REACT_FILE_SUFFIX_RE = re.compile(r"\.(?:php|vue|tsx|jsx|js|ts|json|md|css|html|xml|ya?ml)$", re.I)
 # A path token with a known extension, or a lowercase dotfile (.gitignore, .env.example); route paths and URLs never match.
-_FILE_TARGET_RE = re.compile(r"""
+_FILE_TARGET_PATTERN = r"""
 (?<![\w./\\-])(?:[\w.-]+/)*
 (?: \.[a-z][\w-]*(?:\.[\w-]+)*
-  | [\w-]+(?:\.[\w-]+)*\.(?i:php|vue|js|mjs|cjs|ts|json|md|css|scss|html|xml|ya?ml|txt|lock|ini|toml|neon|sh|dist|example)
+  | [\w-]+(?:\.[\w-]+)*\.(?i:php|vue|%sjs|mjs|cjs|ts|json|md|css|scss|html|xml|ya?ml|txt|lock|ini|toml|neon|sh|dist|example)
 )(?![\w/-]|\.\w)
-""", re.X)
+"""
+_FILE_TARGET_RE = re.compile(_FILE_TARGET_PATTERN % "", re.X)
+_REACT_FILE_TARGET_RE = re.compile(_FILE_TARGET_PATTERN % "tsx|jsx|", re.X)
+_FILE_RES = {"react-mantine": (_REACT_FILE_SUFFIX_RE, _REACT_FILE_TARGET_RE)}
 _LARAVEL_DIR_RE = re.compile(r"(?:^|/)(?:app|bootstrap|config|database|lang|public|resources|routes|tests)/")
+
 # Separators are mutually exclusive (comma / "and" / bare whitespace), so a long gap cannot backtrack exponentially.
 _NUMBERS_RE = re.compile(r"\s*\d+[.)]?(?:(?:\s*,\s*|\s+and\s+|\s+)\d+[.)]?)*\s*(?:,\s*)?", re.I)
 _CLASSIFY_SYSTEM = (
@@ -76,24 +82,28 @@ _CLASSIFY_SYSTEM = (
 # Route parsing
 # ---------------------------------------------------------------------------
 
+
+def _file_res() -> tuple[re.Pattern[str], re.Pattern[str]]:
+    """The (file-suffix, file-target) patterns for the active frontend preset's component files."""
+    return _FILE_RES.get(frontend_preset.current().key, (_FILE_SUFFIX_RE, _FILE_TARGET_RE))
+
+
 def _join(*parts: str) -> str:
     return "/".join(p.strip("/") for p in parts if p.strip("/"))
 
 
-def _route_owners(text: str, root: str, names: list[str]) -> list[tuple[str, set[str]]]:
-    """Every route URI of one route file with the domains owning its action."""
+def route_entries(text: str) -> list[tuple[str, str, str | None, str | None]]:
+    """
+    Every route of one route file: ``(method, uri, controller, action)``.
+
+    *controller* is the fully qualified class of a ``[X::class, 'm']`` or
+    invokable ``X::class`` action (``use`` aliases resolved; None for a
+    closure), *action* its method (``__invoke`` when invokable).  Prefixes of
+    ``Route::prefix(…)->group`` chains are joined into *uri*.
+    """
     # shortcut: array-style Route::group(['prefix' => …]) and named arguments are not followed; extend the tokenizer when a project uses them.
     uses = {alias or fq.rsplit("\\", 1)[-1]: fq for fq, alias in _USE_RE.findall(text)}
-    domain_re = re.compile(rf"App\\{re.escape(root)}\\(\w+)\\")
-
-    def domain_of(fq: str) -> str | None:
-        match = domain_re.match(fq.lstrip("\\"))
-        return match.group(1) if match and match.group(1) in names else None
-
-    file_owners = {d for d in map(domain_of, uses.values()) if d}
-    file_owners |= {d for d in domain_re.findall(text) if d in names}
-
-    routes: list[tuple[str, set[str]]] = []
+    routes: list[tuple[str, str, str | None, str | None]] = []
     stack, chain = [""], ""
     for m in _TOKENS.finditer(text):
         kind = m.lastgroup
@@ -104,12 +114,12 @@ def _route_owners(text: str, root: str, names: list[str]) -> list[tuple[str, set
                 continue
             stop = text.find(";", m.end())
             action = _ACTION_RE.search(text, m.end(), stop if stop >= 0 else len(text))
-            fq = None
+            fq = method = None
             if action:
                 name = action.group(1)
-                fq = name if "\\" in name else uses.get(name)
-            owners = {d for d in [domain_of(fq)] if d} if fq else set(file_owners)
-            routes.append((_join(stack[-1], chain, uri), owners))
+                fq = name.lstrip("\\") if "\\" in name else uses.get(name)
+                method = action.group(2) or "__invoke"
+            routes.append((m.group("method"), _join(stack[-1], chain, uri), fq, method if fq else None))
         elif kind == "group":
             stack.append(_join(stack[-1], chain))
             chain = ""
@@ -121,6 +131,21 @@ def _route_owners(text: str, root: str, names: list[str]) -> list[tuple[str, set
         elif kind == "end":
             chain = ""
     return routes
+
+
+def _route_owners(text: str, root: str, names: list[str]) -> list[tuple[str, set[str]]]:
+    """Every route URI of one route file with the domains owning its action."""
+    uses = {alias or fq.rsplit("\\", 1)[-1]: fq for fq, alias in _USE_RE.findall(text)}
+    domain_re = re.compile(rf"App\\{re.escape(root)}\\(\w+)\\")
+
+    def domain_of(fq: str) -> str | None:
+        match = domain_re.match(fq.lstrip("\\"))
+        return match.group(1) if match and match.group(1) in names else None
+
+    file_owners = {d for d in map(domain_of, uses.values()) if d}
+    file_owners |= {d for d in domain_re.findall(text) if d in names}
+    return [(uri, {d for d in [domain_of(fq)] if d} if fq else set(file_owners))
+            for _, uri, fq, _ in route_entries(text)]
 
 
 def _segments(path: str) -> list[str]:
@@ -212,7 +237,7 @@ def route_paths(text: str) -> list[str]:
     found: list[str] = []
     for hit in _ROUTE_PATH_RE.findall(_URL_RE.sub(" ", text)):
         hit = hit.rstrip(".:")
-        if hit and not _FILE_SUFFIX_RE.search(hit) and hit not in found:
+        if hit and not _file_res()[0].search(hit) and hit not in found:
             found.append(hit)
     return found
 
@@ -253,7 +278,7 @@ def file_targets(subject: str, description: str, catalog: dict) -> list[str]:
     in_root = re.compile(rf"(?:^|/)app/{re.escape(catalog['root'])}/", re.I)
     owned = [f for f, owners in catalog["file_owners"].items() if any(owners)]
     found: list[str] = []
-    for match in _FILE_TARGET_RE.finditer(text):
+    for match in _file_res()[1].finditer(text):
         target = match.group(0)
         if not _not_negated(text, match.start()):
             continue

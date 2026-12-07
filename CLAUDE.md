@@ -2,7 +2,7 @@
 
 Nesti is an autonomous orchestrator: a developer opens an English GitLab issue
 with the opt-in label (`NESTI_ISSUE_LABEL`, default `nesti`) and the LangGraph
-pipeline drives it to a **Laravel 13 + PrimeVue 5** Merge Request — planning and
+pipeline drives it to a **Laravel 13 + PrimeVue 5 or React + Mantine 9** Merge Request — planning and
 coding through an operator-ordered LLM cascade, then gating on PHPUnit → OpenAPI →
 Vitest → Playwright in ephemeral Docker sandboxes. `nesti-mcp` exposes the same
 tool layer to MCP clients alongside the orchestrator and makes no LLM calls. An
@@ -19,7 +19,7 @@ lives in the `issue_create` MCP tool description.
 ## Module Map
 
 ```
-main.py, task_engine.py      entry point (--loop / single run) → graph.invoke(); main validates NESTI_APP_MODE
+main.py, task_engine.py      entry point (--loop / single run) → graph.invoke(); main validates NESTI_APP_MODE + NESTI_FRONTEND
 graph/state.py               IssueState, the data contract between nodes
 graph/tools.py               tool_* functions returning {"success": bool, ...}
 graph/nodes.py               nodes; each returns a partial IssueState
@@ -32,6 +32,10 @@ issue_scope.py               backend/frontend/fullstack task scope + documentati
 issue_domain.py              domain-split backend: owning domains from stated names/routes, LLM classify via the
                              passed client; the issue question protocol (domain + greenfield scaffold
                              questions, one `Question` spec per marker): ask/answer + reconcile; never imports graph.*
+auth_profile.py              backend authentication profile: deterministic scan (auth model + schema, token driver,
+                             apiPrefix, sign-in/current-user/logout/refresh routes, login FormRequest fields), ≤2
+                             planner calls via the passed client for the SPA sign-in contract; non-standard profiles
+                             → state/auth_profile.json; spa_config / prompt_block / summary
 conversation_store.py        Redis per-issue history (ai-dev:issue:{id}:messages)
 docker_runner.py             PHP sandbox (+ postgres:15 sidecar when phpunit.xml declares pgsql),
                              OpenAPI export, bootstrap, Boost application facts, FILE-block writer
@@ -49,12 +53,15 @@ git_auth.py                  forge-neutral git auth: per-call http.extraHeader e
                              URL / .git/config) + credential redaction of git error text; GitRepoClient:
                              the clone/branch/verified-push flow both repo clients share
 skill_catalog.py             offline corpus selection; skill_loader.py: issue URLs
+skill_concepts.py            neutral UI concept map: PrimeVue/Mantine slugs, Mantine aliases + planner vocabulary
 embedding.py, vector_store.py, semantic_cache.py   vector memory
 reranker.py                  opt-in CPU rerank of retrieved docs (NESTI_RERANKER_ENABLED);
                              deps in requirements-reranker.txt (orchestrator image only)
 layer_output.py              condenses sandbox output to its meaningful tail
 code_skeleton.py             tree-sitter PHP skeleton of the unnamed example Feature test for the coding prompt (NESTI_TREE_SITTER_ENABLED)
 telegram_notifier.py         fire-and-forget alerts
+frontend_preset.py           NESTI_FRONTEND preset (primevue | react-mantine; empty = primevue): frontend literals
+                             + template dirs, current() per call; an unknown value raises ValueError
 project_layout.py            NESTI_PROJECT_PATH backend/SPA layout → state/layout.json; clone_layout for the pipeline;
                              website refusal (Vite framework plugin, Inertia/Livewire, Blade pages) → UnsupportedProjectError;
                              app_mode(): NESTI_APP_MODE api|spa
@@ -77,8 +84,9 @@ scripts/                     oauth.py (`nesti` CLI), nesti (host launcher), fetc
                              (./.venv only, Python 3.9+, requirements-host.txt); every action re-runs scripts/nesti
                              nesti_update.py: host `nesti update [--check]` (Python 3.6+ stdlib) → ff-only to the latest
                              GitHub Release tag, then rebuild/restart/.venv; launcher notice cached in state/update-check.json
-skills/, templates/          vendored doc corpus (primevue/laravel/practices),
-                             bootstrap templates (laravel/, spa/), boost/ SPA discovery skill
+skills/, templates/          vendored doc corpus (primevue/mantine/laravel/practices),
+                             bootstrap templates (laravel/, frontend/<preset>/{starter,topup,auth-profile}/),
+                             frontend/<preset>/boost/ SPA discovery skill
 tests/test_graph_smoke.py    offline regression net (.venv/bin/python tests/test_graph_smoke.py)
 test_live_laravel.py         opt-in real-container proof (Docker + network)
 ```
@@ -102,7 +110,7 @@ test_live_laravel.py         opt-in real-container proof (Docker + network)
    relationships, `HasFactory`.
 5. **Every code change must be accompanied by a test in its own layer** —
    PHPUnit for PHP, the OpenAPI gate for `/api` routes, Vitest + Playwright for
-   Vue. A frontend-only change needs no PHPUnit test; a backend-only change
+   the SPA. A frontend-only change needs no PHPUnit test; a backend-only change
    needs no Vitest or Playwright test; a change that touches none of
    `routes/api.php`, a route file under `routes/<dir>/`, or an
    `Http/Controllers`, `Http/Resources` or `Http/Requests` folder anywhere
@@ -140,7 +148,7 @@ test_live_laravel.py         opt-in real-container proof (Docker + network)
     whenever the frontend layers do not run. Hard-wiring `detect_stack → phpunit_test`
     sends every frontend-only issue to permanent failure.
 18. **Never scan the workspace without pruning** `node_modules` and `vendor`
-    (see `rule://frontend-testing`) — a bare `rglob("*.vue")` misdetects installed
+    (see `rule://frontend-testing`) — a bare `rglob("*.vue")` (or `*.tsx`) misdetects installed
     dependencies as project source from the second attempt onward.
 19. **Sandbox installs must tolerate both a missing and a stale lockfile** —
     keep `npm ci || npm install` (and the no-lockfile branch) in both frontend
@@ -148,7 +156,7 @@ test_live_laravel.py         opt-in real-container proof (Docker + network)
     previous attempt's lockfile.
 20. **Never let Vitest see `e2e/`** — keep the `--exclude 'e2e/**'` flag in the
     Node sandbox CMD *and* the `exclude` entry in the generated
-    `vitest.config.js`. Vitest's default glob matches Playwright specs.
+    `vitest.config.js` of every preset. Vitest's default glob matches Playwright specs.
 21. **`@playwright/test` is pinned exactly, never with a caret**, and its
     version and the E2E image's base tag change together.
 22. **Sandbox base images are pinned and coupled.** `Dockerfile.sandbox` is
@@ -183,18 +191,19 @@ test_live_laravel.py         opt-in real-container proof (Docker + network)
     variant adds `_DOMAIN_SCAFFOLD_TEMPLATES` and moves User to
     `app/Domains/User/Models` with every `App\Models\User` reference rewritten.
     Top-up writes only an absent `tests/Feature/OpenApiDocumentationTest.php` into the
-    backend and absent `vitest.config.js`, `vitest.setup.js`,
-    `playwright.config.js` into the SPA (an unmodified earlier Nesti
-    `vitest.config.js` is upgraded in place), never `routes/**`. A
+    backend and the active preset's absent top-up files (`vitest.config.js`,
+    its Vitest setup, `playwright.config.js`, …) into the SPA (an unmodified earlier Nesti
+    PrimeVue `vitest.config.js` is upgraded in place), never `routes/**`. A
     `composer.json` without `artisan` is refused outright.
-25. **`skills/primevue/`, `skills/laravel/` and `skills/registry.json` are
+25. **`skills/primevue/`, `skills/mantine/`, `skills/laravel/` and `skills/registry.json` are
     generated only by `scripts/fetch_skills.py`** and are committed. Never
     hand-edit a vendored document and never fetch documentation at run time:
     `skill_catalog.select_skills` is deterministic and offline.
     `skills/practices/` is the one hand-maintained tier: Nesti adaptations of
     upstream engineering skills (provenance and licence in each front matter,
     licence texts in `skills/practices/licenses/`) that shape the code Nesti
-    writes — PHP/Laravel, Vue/PrimeVue or the four test layers; nothing else
+    writes — PHP/Laravel, Vue/PrimeVue, React/Mantine (`skills/practices/react-mantine/`)
+    or the four test layers; nothing else
     earns a place there. After editing one, re-index it with
     `scripts/fetch_skills.py --only practices`. The only run-time fetch left
     is the issue's own URL skills via `skill_loader`.
@@ -245,7 +254,7 @@ test_live_laravel.py         opt-in real-container proof (Docker + network)
     line and goes to cleanup before the branch, bootstrap and any LLM call;
     reconcile never lifts that pause. An LLM-resolved refused layout is still
     saved so every clone is refused the same way.
-    Never reintroduce integrated-layout paths: Blade/in-DOM prompt rules, Vue
+    Never reintroduce integrated-layout paths: Blade/in-DOM prompt rules, SPA
     test wiring in the Laravel root, PHP in the E2E image.
 32. **Application facts shape prompts only.** Before planning a
     backend/fullstack issue, `tool_app_facts` runs Laravel Boost's
@@ -258,7 +267,7 @@ test_live_laravel.py         opt-in real-container proof (Docker + network)
 33. **Wire a feature into the existing SPA.** Register a new page in the SPA's
     existing router (and its layout menu when it has one), call the API through
     its existing HTTP client, and keep every plugin, theme and component
-    registration in `src/main.*`.
+    registration in its entry file (`src/main.*`).
 34. **A rejected claim stops before clone/bootstrap/LLM.** Cleanup is the
     terminal path; never log an unapplied lock and continue.
 35. **Usage recording never changes behaviour.** The `stats` hooks never
@@ -310,11 +319,12 @@ test_live_laravel.py         opt-in real-container proof (Docker + network)
     code prompts — prompts only, never a gate.
 39. **The SPA follows the install-time `NESTI_APP_MODE`, never the issue
     text.** `install.sh` asks it (`api` | `spa`; empty = `spa`; any other value
-    stops `main.py` at startup with a configuration error). `node_bootstrap`
+    stops `main.py` at startup with a configuration error) and, in `spa` mode,
+    `NESTI_FRONTEND` (same startup check). `node_bootstrap`
     decides with exactly one `STARTER:` line whose basis names the mode: `spa`
-    keeps an existing Vue SPA, adds the Sakai starter kit to an absent
+    keeps an existing SPA of the active preset, adds that preset's starter kit to an absent
     `spa_dir_for` folder (greenfield and backend-only issues included) and never
-    touches a conventional folder that is not a Vue SPA (the run is
+    touches a conventional folder that is not such an SPA (the run is
     backend-only); `api` adds no starter kit and drops an existing SPA from the
     run's layout (no SPA prompts, top-up, Vitest or Playwright). Without a
     usable frontend, an issue asking for a user interface gets
@@ -324,6 +334,25 @@ test_live_laravel.py         opt-in real-container proof (Docker + network)
     call — on an empty repository already in `node_detect_domain`, before the
     scaffold question (`_frontend_plan` + `_pause_frontend_only`, shared with
     `node_bootstrap`). A planner's `SCOPE: frontend` without an SPA becomes `backend`.
+40. **`@mantine/*` is pinned exactly, never with a caret**, and its version
+    changes together in the React starter `package.json`, the
+    `frontend_preset.py` defaults and `skills/registry.json` `mantine.version`.
+41. **A backend's own authentication is recorded and followed, never overwritten.**
+    `node_bootstrap` resolves `auth_profile` once per run after the Laravel
+    bootstrap and logs exactly one `AUTH: <deterministic|llm|cached|unresolved>`
+    line. Only a *standard* backend (User at `app/Models/User.php` or
+    `app/Domains/User/Models/User.php` with Laravel's default schema, Sanctum or
+    session tokens, no sign-in route other than the starter's own) gets the
+    starter kit's backend overlay; any other backend gets no backend file, only
+    the preset's SPA without the user administration page, wired through
+    `auth-profile/` to the resolved sign-in contract (Nesti's defaults plus
+    `frontend_note` when unresolved; STARTER verdict `added <dir>/ (SPA only)`).
+    The sign-in contract costs at most two planner calls, only when the starter
+    SPA is added, and a resolved record is reused while its fingerprint matches.
+    The profile shapes the starter kit and the prompts only (a "Backend
+    Authentication" section for a non-standard backend), never a gate. A failed
+    bootstrap or starter kit pauses the issue with one note (one `BOOTSTRAP:`
+    line) and goes to cleanup; it never returns to the pending pool.
 
 ---
 
@@ -336,7 +365,9 @@ test_live_laravel.py         opt-in real-container proof (Docker + network)
 | `graph/nodes.py` | `llm_client.py` | `generate_plan/code(system, user, messages=None)` → `str` |
 | `graph/nodes.py` | `issue_scope.py` | `classify_issue()` / `declared_scope()` never raise; scope ∈ `backend`\|`frontend`\|`fullstack` |
 | `graph/nodes.py` | `issue_domain.py` | `domain_catalog()` → `dict`, `None` without a domain architecture; `detect()` → `DomainDecision(domains: tuple, ask, basis)`; `file_targets()` → `list[str]` of explicit file targets outside every domain, `[]` when a domain, route or domain-owned/ambiguous PHP path is named; `classify(..., llm)` → `(list[str], str)`, never raises; `selection(catalog, names)` → `{root, layers, names, selected, route_files, foreign_route_files}` |
-| `graph/nodes.py` | `prompt_builder.py` | `build_plan_prompt(..., scope, scope_evidence, plugin_skills)` / `build_code_prompt(..., scope, plugin_skills)` → `(system, user)` |
+| `graph/nodes.py` | `prompt_builder.py` | `build_plan_prompt(..., scope, scope_evidence, auth_profile, plugin_skills)` / `build_code_prompt(..., scope, auth_profile, plugin_skills)` → `(system, user)`; `auth_profile` is `auth_profile.prompt_block()` text, `""` for a standard backend |
+| `graph/nodes.py` | `auth_profile.py` | `resolve(backend, backend_dir, llm=None)` → profile dict `{standard, status: deterministic\|llm\|cached\|unresolved, reason, model, driver, api_prefix, routes, login_fields, spa, sources, fingerprint}`, never raises, ≤2 `llm.generate_plan` calls (only with `llm`, non-standard, a sign-in route and no matching resolved record); every non-standard profile written to `state/auth_profile.json`; `prompt_block(profile)` / `summary(profile)` → `str` |
+| `graph/nodes.py` | `graph/tools.py` | `tool_starter_kit(repo_path, backend_dir, spa_dir, auth_profile=None)` → `{"success", "result": {variant, backend: bool, files, reason}}`; `backend` False = SPA-only starter (non-standard profile), no backend file touched |
 | `graph/nodes.py` | `conversation_store.py` | `append()` → updated `list[dict]` |
 | `graph/nodes.py` | `docker_runner.py` | `write_files()` → `(bool, list[str])` |
 | `graph/nodes.py` | `docker_runner.py` | `run_tests()` → `(bool, str)` |

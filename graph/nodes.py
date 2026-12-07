@@ -18,6 +18,9 @@ Error strategy per node
                     straight to cleanup (nothing cloned, no LLM call); raises
                     on unrecoverable git errors (after removing its own
                     tempdir); TaskEngine's try/except reopens the issue.
+• node_bootstrap  – a failed bootstrap or starter kit posts one note, pauses
+                    the issue and returns ``failure_reason`` → cleanup; it is
+                    never handed back to the pending pool to fail every poll.
 • node_plan       – an unusable enabled plugin skill, or RuntimeError ("all
                     planners failed"), leaves ``plan`` empty with ``error``
                     set; route_after_plan then routes to failure.
@@ -34,10 +37,10 @@ Laravel application; node_detect_stack then runs between node_code and the
 test layers and decides which of them apply to the files the attempt wrote:
 
     PHP touched            → phpunit [→ openapi]
-    frontend touched       → vitest → playwright     (needs Vue in the repo)
+    frontend touched       → vitest → playwright     (needs the preset's SPA in the repo)
     both touched           → phpunit [→ openapi] → vitest → playwright
     neither applies        → phpunit                 (never no-tests)
-    "vue" stack            → vitest → playwright     (phpunit skipped entirely)
+    frontend-only stack    → vitest → playwright     (phpunit skipped entirely)
 
 The optional openapi layer runs when the attempt touched routes/api.php or an
 app/Http/{Controllers,Resources,Requests} file in a Laravel repo that has an
@@ -82,7 +85,9 @@ from graph.tools import (
     tool_issue_scaffold_answer, tool_issue_ask_scaffold, tool_issue_pause_with_note,
     _STACK_SCAN_PRUNE, _composer_requires,
 )
+import auth_profile as auth_profiles
 import forge
+import frontend_preset
 from forge import failed_run_marker
 from issue_domain import classify as classify_domain, detect as detect_domain, domain_catalog, file_targets, selection
 from issue_scope import ScopeDecision, classify_issue, declared_scope, widen
@@ -148,22 +153,35 @@ _PLAN_CATALOG_LIMITS = {"backend": (0, 2), "frontend": (3, 0), "fullstack": (3, 
 _CODE_CATALOG_LIMITS = {"backend": (0, 1), "frontend": (3, 0), "fullstack": (3, 1)}
 
 # Qdrant payload filter per scope.  A fullstack scope searches both stacks.
-_SCOPE_DOC_STACK = {"backend": "php", "frontend": "vue"}
+def _scope_doc_stack(scope: str) -> str:
+    """The doc-search stack for a narrow *scope*; "" for fullstack."""
+    return {"backend": "php", "frontend": frontend_preset.current().stack}.get(scope, "")
 
-# Why the frontend cannot be changed (node_bootstrap's "api" mode / non-Vue "folder"): the sentence the
+
+# Why the frontend cannot be changed (node_bootstrap's "api" mode / non-preset "folder"): the sentence the
 # MR body and the closing note carry for a UI request, and the pause note for a frontend-only issue.
 _FRONTEND_NOTES = {
     "api": "The frontend is disabled for this Nesti installation (NESTI_APP_MODE=api); "
            "only the backend part was implemented.",
-    "folder": "The frontend folder {spa_dir}/ is not a Vue SPA, so Nesti left it untouched; "
+    "folder": "The frontend folder {spa_dir}/ is not a {spa_label}, so Nesti left it untouched; "
               "only the backend part was implemented.",
 }
 _FRONTEND_ONLY_NOTES = {
     "api": "This issue asks only for frontend work, but the frontend is disabled for this Nesti "
            "installation (NESTI_APP_MODE=api).",
     "folder": "This issue asks only for frontend work, but the frontend folder {spa_dir}/ is not a "
-              "Vue SPA, so Nesti does not change it.",
+              "{spa_label}, so Nesti does not change it.",
 }
+# The starter SPA was added beside a backend with its own authentication that could not be resolved.
+_UNRESOLVED_AUTH_NOTE = (
+    "The starter SPA in {spa_dir}/ uses Nesti's default sign-in wiring because this backend's own "
+    "authentication could not be resolved; connecting its login to that authentication is a separate issue."
+)
+# A bootstrap or starter-kit failure no rewrite of the code can fix: the issue waits for a human.
+_BOOTSTRAP_NOTE = (
+    "Nesti could not prepare the project ({what}):\n\n{error}\n\n"
+    "The issue is paused; remove the pause label once the project is fixed to retry."
+)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -585,34 +603,25 @@ def _scramble_filter_provider(root: Path) -> tuple[tuple[str, str], ...]:
 
 
 _SPA_INVENTORY_DIRS = (("src", 80), ("e2e", 40))
-_SPA_QUOTED_FILES = tuple(
-    (name, name.rsplit(".", 1)[-1]) for name in (
-        "src/main.ts", "src/main.js", "src/App.vue", "index.html", "vite.config.ts",
-        "vite.config.js", "vitest.config.js", "vitest.config.ts", "vitest.setup.js", "playwright.config.js",
-        "playwright.config.ts", "package.json", "src/router/index.js", "src/router/index.ts",
-        "src/layout/AppMenu.vue", "src/service/api.js", "e2e/support/session.js", "e2e/support/session.ts",
-    )
-)
-
-_SESSION_MARKERS = ("localStorage.", "sessionStorage.", "createRouter(")
 
 
 def _spa_session_sources(spa_root: Path) -> tuple[tuple[str, str], ...]:
     """Without e2e/support/session.*, the first 4 src/ files holding the SPA's session storage or router."""
+    preset = frontend_preset.current()
     if any((spa_root / "e2e/support" / name).exists() for name in ("session.js", "session.ts")):
         return ()
     found: list[tuple[str, str]] = []
     for rel in _inventory_listing(spa_root / "src"):
         if len(found) == 4:
             break
-        if not rel.endswith((".js", ".ts", ".vue")):
+        if not rel.endswith(preset.source_suffixes):
             continue
         try:
             with (spa_root / "src" / rel).open(encoding="utf-8") as handle:
                 body = handle.read(_MAX_QUOTED_FILE_CHARS + 1)
         except (OSError, UnicodeDecodeError):
             continue
-        if any(marker in body for marker in _SESSION_MARKERS):
+        if any(marker in body for marker in preset.session_markers):
             found.append((f"src/{rel}", rel.rsplit(".", 1)[-1]))
     return tuple(found)
 
@@ -697,7 +706,8 @@ def _repo_inventory(
         if scope != "backend" and layout.get("frontend"):
             lines += _inventory_lines(
                 root / layout["frontend"], layout["frontend"] + "/", scope, task_text,
-                previous_files, _SPA_INVENTORY_DIRS, _SPA_QUOTED_FILES, (),
+                previous_files, _SPA_INVENTORY_DIRS,
+                tuple((n, n.rsplit(".", 1)[-1]) for n in frontend_preset.current().quoted_files), (),
                 extra_quoted=_spa_session_sources(root / layout["frontend"]),
             )
 
@@ -715,6 +725,17 @@ def _repo_inventory(
     except Exception as exc:  # pylint: disable=broad-except
         logger.warning("Could not build the repository inventory: %s", exc)
         return ""
+
+
+# Per preset: the relative-import pattern of a test file, and the endings tried when resolving
+# a match onto a component file (React imports usually omit the extension).
+_COMPONENT_IMPORTS: dict[str, tuple[re.Pattern[str], tuple[str, ...]]] = {
+    "primevue": (re.compile(r"""from\s*['"](\.[^'"]+\.vue)['"]"""), ("",)),
+    "react-mantine": (
+        re.compile(r"""from\s*['"](\.{1,2}/[^'"]+)['"]"""),
+        ("", ".tsx", ".jsx", ".ts", ".js", "/index.tsx", "/index.jsx"),
+    ),
+}
 
 
 def _inventory_lines(
@@ -762,9 +783,12 @@ def _inventory_lines(
                 language = Path(name).suffix.lstrip(".")
                 referenced_files.append((path, language))
 
-    targets = {(root / path).resolve() for path, _ in referenced_files if path.endswith(".vue")}
+    preset = frontend_preset.current()
+    suffixes = preset.component_suffixes
+    import_re, endings = _COMPONENT_IMPORTS[preset.key]
+    targets = {(root / path).resolve() for path, _ in referenced_files if path.endswith(suffixes)}
     e2e_names = {re.sub(r"(?<!^)(?=[A-Z])", "-", path.stem).lower() for path in targets}
-    # shortcut: relative SFC imports; Vite aliases need a resolver for alias-only suites.
+    # shortcut: relative component imports; Vite aliases need a resolver for alias-only suites.
     for relative in test_files if targets else []:
         path = root / relative
         if relative.startswith("e2e/") and path.name.split(".")[0] in e2e_names:
@@ -777,8 +801,8 @@ def _inventory_lines(
                 body = handle.read(_MAX_QUOTED_FILE_CHARS + 1)
         except (OSError, UnicodeDecodeError):
             continue
-        imports = re.findall(r"""from\s*['"](\.[^'"]+\.vue)['"]""", body)
-        if any((path.parent / name).resolve() in targets for name in imports):
+        imports = import_re.findall(body)
+        if any((path.parent / f"{name}{ending}").resolve() in targets for name in imports for ending in endings):
             referenced_files.append((relative, path.suffix.lstrip(".")))
 
     api_context = task_text
@@ -922,9 +946,6 @@ def _test_report(state: IssueState) -> str:
     )
 
 
-_SPA_VERSION_PACKAGES = ("vue", "primevue", "@primeuix/themes", "vue-router", "pinia", "typescript", "axios")
-
-
 def _layer_path(state: IssueState, side: str) -> str:
     """Absolute folder of the layout's *side* ("backend"/"frontend") inside the clone."""
     return os.path.normpath(os.path.join(state["repo_path"], state["layout"][side]))
@@ -940,7 +961,8 @@ def _prompt_layout(state: IssueState) -> dict:
                 Path(_layer_path(state, "frontend"), "package.json").read_text(encoding="utf-8")
             )
             installed = {**package.get("devDependencies", {}), **package.get("dependencies", {})}
-            versions = {name: installed[name] for name in _SPA_VERSION_PACKAGES if name in installed}
+            versions = {name: installed[name] for name in frontend_preset.current().version_packages
+                        if name in installed}
         except Exception as exc:  # pylint: disable=broad-except
             logger.warning("Could not read the SPA package.json: %s", exc)
     domain_repositories = layout.get("backend") is not None and _composer_requires(
@@ -993,7 +1015,8 @@ def node_setup(state: IssueState) -> dict:
         layout = clone_layout(Path(repo_path))
     except UnsupportedProjectError as exc:
         shutil.rmtree(workspace, ignore_errors=True)
-        refused = tool_issue_pause_with_note(issue_id, UNSUPPORTED_NOTE.format(reason=exc.reason))
+        refused = tool_issue_pause_with_note(
+            issue_id, UNSUPPORTED_NOTE.format(reason=exc.reason, spa=frontend_preset.current().note_label))
         if not refused["success"]:
             raise RuntimeError(f"Unsupported project note failed: {refused['error']}") from exc
         logger.warning(f"UNSUPPORTED: paused · {forge.term('forge')} issue #%s · %s", issue_id, exc.reason)
@@ -1142,7 +1165,8 @@ def _frontend_plan(state: IssueState) -> dict:
     elif layout.get("frontend"):
         verdict, basis = "skipped", f"spa mode, existing SPA {layout['frontend']}/"
     elif os.path.lexists(os.path.join(state["repo_path"], spa_dir)):
-        verdict, basis, unavailable = "skipped", f"spa mode, {spa_dir}/ is not a Vue SPA", "folder"
+        verdict, basis, unavailable = (
+            "skipped", f"spa mode, {spa_dir}/ is not a {frontend_preset.current().spa_label}", "folder")
     else:
         verdict, basis = "add", "spa mode, no SPA folder"
     asks_ui = decision.scope != "backend" and decision.basis != "no signals"
@@ -1169,7 +1193,8 @@ def _pause_frontend_only(state: IssueState, plan: dict) -> dict | None:
         return None
     issue_id = state["issue_id"]
     _log_starter(issue_id, plan["verdict"], plan["basis"])
-    paused = tool_issue_pause_with_note(issue_id, _FRONTEND_ONLY_NOTES[unavailable].format(spa_dir=plan["spa_dir"]))
+    paused = tool_issue_pause_with_note(issue_id, _FRONTEND_ONLY_NOTES[unavailable].format(
+        spa_dir=plan["spa_dir"], spa_label=frontend_preset.current().spa_label))
     if not paused["success"]:
         shutil.rmtree(state.get("workspace") or "", ignore_errors=True)
         raise RuntimeError(f"Frontend-only note failed: {paused['error']}")
@@ -1189,12 +1214,12 @@ def node_bootstrap(state: IssueState) -> dict:
 
     The frontend follows the install-time mode, never the issue text; exactly
     one ``STARTER:`` line records the decision:
-      - ``spa``: an existing Vue SPA is kept; without one, the Sakai starter kit
-        fills the absent conventional folder (``frontend/``, or ``.frontend/``
-        beside a root app); a conventional folder that is not a Vue SPA is never
+      - ``spa``: an existing SPA of the active preset is kept; without one, the
+        preset's starter kit fills the absent conventional folder (``frontend/``, or
+        ``.frontend/`` beside a root app); a conventional folder that is not such an SPA is never
         touched and the run is backend-only.
       - ``api``: no starter kit, and an existing SPA is ignored for the run.
-    When the frontend is unavailable (``api``, or that non-Vue folder) and the
+    When the frontend is unavailable (``api``, or that other folder) and the
     issue asks for a user interface, ``frontend_note`` tells the MR and the
     closing note that only the backend part was implemented; a frontend-only
     issue instead gets one note and a pause (one ``FRONTEND:`` line) and goes
@@ -1205,10 +1230,14 @@ def node_bootstrap(state: IssueState) -> dict:
     layers — top-up wiring of an existing app never decides a layer.
 
     A non-Laravel PHP project, or a starter kit that cannot apply, is a
-    configuration error no model can fix by rewriting its code, so this node
-    mirrors node_setup's own failure handling — remove the workspace and raise
-    — and TaskEngine's crash net reopens the issue with that reason without
-    leaking a tempdir.
+    configuration error no model can fix by rewriting its code: the issue gets
+    one note and a pause (``_pause_bootstrap``, one ``BOOTSTRAP:`` line) and
+    ``failure_reason`` routes to cleanup, so it is never retried every poll.
+
+    Before the starter kit the backend's authentication profile is resolved
+    (``auth_profile.resolve``; planner calls only when the starter SPA is
+    added to a non-standard backend) and logged as the run's one ``AUTH:``
+    line; it shapes the starter kit and the prompts, never a gate.
     """
     logger.debug("→ node_bootstrap")
     plan = _frontend_plan(state)
@@ -1230,8 +1259,8 @@ def node_bootstrap(state: IssueState) -> dict:
             spa_path=_layer_path(state, "frontend") if layout["frontend"] else "",
         )
     if not result["success"]:
-        shutil.rmtree(state.get("workspace") or "", ignore_errors=True)
-        raise RuntimeError(f"Laravel bootstrap failed: {result['error']}")
+        logger.debug("← node_bootstrap (bootstrap failed)")
+        return _pause_bootstrap(state, "Laravel bootstrap", result["error"])
 
     detail = result["result"]
     if detail["created"]:
@@ -1245,23 +1274,52 @@ def node_bootstrap(state: IssueState) -> dict:
             detail["reason"],
         )
 
-    reasons, gates = [detail["reason"]], detail["created"]
+    backend = os.path.join(repo, layout["backend"])
+    profile = auth_profiles.resolve(Path(backend), layout["backend"], _llm if verdict == "add" else None)
+    logger.info(f"AUTH: %s · {forge.term('forge')} issue #%s · %s",
+                profile["status"], issue_id, auth_profiles.summary(profile))
+
+    reasons, gates, note = [detail["reason"]], detail["created"], ""
     if verdict == "add":
-        starter = tool_starter_kit(repo, layout["backend"], spa_dir)
+        starter = tool_starter_kit(repo, layout["backend"], spa_dir, profile)
         if not starter["success"]:
-            shutil.rmtree(state.get("workspace") or "", ignore_errors=True)
-            raise RuntimeError(f"Starter kit failed: {starter['error']}")
+            _log_starter(issue_id, "failed", plan["basis"])
+            logger.debug("← node_bootstrap (starter kit failed)")
+            return _pause_bootstrap(state, "starter kit", starter["error"])
         layout, gates = {**layout, "frontend": spa_dir}, True
         reasons.append(starter["result"]["reason"])
-        verdict = f"added {spa_dir}/ (roles: {starter['result']['variant']})"
+        if starter["result"]["backend"]:
+            verdict = f"added {spa_dir}/ (roles: {starter['result']['variant']})"
+        else:
+            verdict = f"added {spa_dir}/ (SPA only)"
+            if profile["status"] == "unresolved":
+                note = _UNRESOLVED_AUTH_NOTE.format(spa_dir=spa_dir)
     _log_starter(issue_id, verdict, plan["basis"])
 
     files = _commit_bootstrap(repo, "Nesti bootstrap\n\n" + "\n".join(reasons))
     logger.debug("← node_bootstrap (created=%s)", detail["created"])
+    if unavailable and plan["asks_ui"]:
+        note = _FRONTEND_NOTES[unavailable].format(spa_dir=spa_dir, spa_label=frontend_preset.current().spa_label)
     return {"is_laravel": True, "bootstrapped": detail["created"], "layout": layout,
-            "bootstrap_files": files if gates else [],
-            "frontend_note": _FRONTEND_NOTES[unavailable].format(spa_dir=spa_dir)
-            if unavailable and plan["asks_ui"] else ""}
+            "bootstrap_files": files if gates else [], "auth_profile": profile, "frontend_note": note}
+
+
+def _pause_bootstrap(state: IssueState, what: str, error: str) -> dict:
+    """
+    Note + pause the issue after *what* failed during bootstrap; logs one ``BOOTSTRAP:`` line.
+
+    The returned ``failure_reason`` routes to cleanup (which removes the
+    workspace); only a note or pause that cannot be applied still raises.
+    """
+    issue_id = state["issue_id"]
+    paused = tool_issue_pause_with_note(issue_id, _BOOTSTRAP_NOTE.format(
+        what=what, error=condense(error, _MAX_NOTE_CHARS)))
+    if not paused["success"]:
+        shutil.rmtree(state.get("workspace") or "", ignore_errors=True)
+        raise RuntimeError(f"{what} failed: {error}; the pause note failed: {paused['error']}")
+    logger.warning(f"BOOTSTRAP: paused · {forge.term('forge')} issue #%s · %s: %s",
+                   issue_id, what, (error.splitlines() or [""])[0])
+    return {"failure_reason": f"Paused: {what} failed"}
 
 
 def node_load_skills(state: IssueState) -> dict:
@@ -1288,18 +1346,23 @@ def node_load_skills(state: IssueState) -> dict:
     status = tool_skill_catalog_status()
     if status["success"] and status["result"].get("available"):
         catalog = status["result"]
+        preset = frontend_preset.current()
+        library = preset.display.split()[0]
         logger.info(
-            "Skill catalog ready: %d PrimeVue component doc(s), %d Laravel topic(s) "
-            "(PrimeVue %s / Laravel %s).",
+            "Skill catalog ready: %d %s component doc(s), %d Laravel topic(s) "
+            "(%s %s / Laravel %s).",
             catalog["components"],
+            library,
             catalog["topics"],
-            catalog["primevue_version"],
+            library,
+            catalog[f"{preset.registry_key}_version"],
             catalog["laravel_branch"],
         )
     else:
         logger.warning(
             "Vendored skill catalog unavailable – run scripts/fetch_skills.py. "
-            "Prompts will carry no Laravel/PrimeVue reference documentation."
+            "Prompts will carry no Laravel/%s reference documentation.",
+            frontend_preset.current().display.split()[0],
         )
 
     logger.info("Loaded %d skill(s) for issue #%s.", len(skills), issue_id)
@@ -1392,7 +1455,7 @@ def node_plan(state: IssueState) -> dict:
         logger.warning("Solution cache lookup failed: %s", past["error"])
     past_solutions = past["result"] if past["success"] else []
     retrieved = _retrieve_chunks(
-        issue_text, catalog_skills, stack=_SCOPE_DOC_STACK.get(decision.scope, ""),
+        issue_text, catalog_skills, stack=_scope_doc_stack(decision.scope),
         phase="plan", scope=decision.scope,
     )
     if past_solutions or retrieved:
@@ -1418,6 +1481,7 @@ def node_plan(state: IssueState) -> dict:
         layout=_prompt_layout(state),
         domain=state.get("domain"),
         app_facts=app_facts,
+        auth_profile=auth_profiles.prompt_block(state.get("auth_profile")),
         plugin_skills=plugin_skills,
         scope_evidence=decision.evidence(),
         metrics=metrics,
@@ -1508,7 +1572,8 @@ def node_code(state: IssueState) -> dict:
     # seeded default ("php"), and filtering on it would hide every PrimeVue doc
     # from a Vue issue's first attempt.
     detected = state.get("stack", "") if attempt > 1 else ""
-    stack_filter = _SCOPE_DOC_STACK.get(scope) or (detected if detected in ("php", "vue") else "")
+    stack_filter = _scope_doc_stack(scope) or (
+        detected if detected in ("php", frontend_preset.current().stack) else "")
     retrieved = _retrieve_chunks(
         haystack, catalog_skills, stack=stack_filter, phase="code", scope=scope,
     )
@@ -1549,6 +1614,7 @@ def node_code(state: IssueState) -> dict:
         layout=_prompt_layout(state),
         domain=state.get("domain"),
         app_facts=state.get("app_facts", ""),
+        auth_profile=auth_profiles.prompt_block(state.get("auth_profile")),
         plugin_skills=state.get("plugin_skills") or [],
         metrics=metrics,
     )
@@ -1694,7 +1760,7 @@ def node_detect_stack(state: IssueState) -> dict:
         "yes" if run_phpunit else "skipped",
         "yes" if run_openapi else "skipped",
         "yes" if run_frontend else "skipped",
-        f" [{len(detected['vue_files'])} .vue file(s)]" if has_vue else "",
+        f" [{len(detected['vue_files'])} {frontend_preset.current().component_label} file(s)]" if has_vue else "",
     )
     logger.debug("← node_detect_stack (stack=%s)", stack)
     return {

@@ -31,9 +31,9 @@ Notes
 
 • tool_laravel_bootstrap and tool_starter_kit are the only tools that *write*
   into the repository besides DockerRunner.write_files.  They apply the
-  templates shipped in ``templates/laravel/`` and ``templates/starter/``: a
-  greenfield repository becomes a Laravel 13 API in ``webservice/``, and
-  a SPA-less Laravel API gains a Sakai PrimeVue SPA, inside a single run.
+  templates shipped in ``templates/laravel/``, ``templates/starter/`` and
+  ``templates/frontend/<preset>/``: a greenfield repository becomes a Laravel 13
+  API in ``webservice/``, and a SPA-less Laravel API gains the preset's starter SPA, inside a single run.
 """
 
 import hashlib
@@ -48,6 +48,7 @@ from urllib.parse import urlsplit
 
 import git
 
+import auth_profile as auth_profiles
 from docker_runner import _PG_IDENTIFIER, APP_FACTS_MARK, DockerRunner, _pgsql_settings
 from frontend_runner import FrontendRunner
 import forge
@@ -57,6 +58,7 @@ from semantic_cache import get_semantic_memory
 import issue_domain
 from layer_output import condense
 import project_layout
+import frontend_preset
 from skill_catalog import catalog_status, select_skills
 from skill_loader import load_skills
 import stats
@@ -70,7 +72,7 @@ _REQUEST_TIMEOUT = 15  # seconds, matches the clients' own timeouts
 
 # Directories never treated as project source during stack detection.
 # ``node_modules`` is the load-bearing entry: MCP callers may pass host projects
-# with installed dependencies — and Vue component libraries ship thousands of .vue
+# with installed dependencies — and Vue component libraries ship thousands of .vue/.tsx
 # files.  Without pruning, every scan would report has_vue=True and the walk
 # would crawl the whole dependency tree.
 _STACK_SCAN_PRUNE = frozenset({
@@ -106,7 +108,6 @@ _IMPLICIT_METHODS = frozenset({"HEAD", "OPTIONS"})
 # destination.  Scaffold mode writes all of them over the skeleton Nesti just
 # created; top-up mode writes only the OpenAPI test, and only when absent.
 _TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates" / "laravel"
-_SPA_TEMPLATES_DIR = _TEMPLATES_DIR.parent / "spa"
 
 _SCAFFOLD_TEMPLATES = (
     "routes/api.php",
@@ -134,38 +135,12 @@ _FRONTEND_ASSET_SUFFIXES = (
     ".vue", ".svelte",
 )
 
-_SPA_TOPUP_TEMPLATES = ("vitest.config.js", "vitest.setup.js", "playwright.config.js")
-# sha256 of SPA vitest.config.js versions Nesti shipped earlier; an unmodified copy is upgraded in place.
-_SUPERSEDED_SPA_VITEST_CONFIGS = frozenset({"f4c1fb28348a6682d655e8ed89421e76fd55c50624ae735b49625fc9e1e29f54"})
-
-_PACKAGE_DEPENDENCIES = {
-    "vue": "^3.5.0",
-    "primevue": "^5.0.0",
-    # @primevue/themes is deprecated; @primeuix/themes is the PrimeVue 5 home
-    # of the Aura preset an SPA's src/main.* registers.
-    "@primeuix/themes": "^3.0.0",
-    "primeicons": "^8.0.0",
-}
-
-_PACKAGE_DEV_DEPENDENCIES = {
-    "@vitejs/plugin-vue": "^6.0.0",
-    "@vue/test-utils": "^2.5.0",
-    "vitest": "^5.0.0",
-    "jsdom": "^30.0.0",
-    # Exact, never a caret: nesti-sandbox-e2e bakes the Playwright 1.50
-    # browsers, and ^1.50.0 resolves past them — Playwright then refuses to
-    # launch with "Executable doesn't exist at /ms-playwright/…".
-    "@playwright/test": "1.50.0",
-}
-
 _PACKAGE_SCRIPTS = {"test": "vitest run"}
 
 # The Laravel 13 skeleton does not ignore the sqlite file the sandbox creates,
 # so without this the database would land in the MR/PR.  openapi.json
 # is deliberately absent: it is a committed deliverable.
 _GITIGNORE_LINES = ("/database/*.sqlite*", "/.phpunit.cache")
-
-_VALID_STACKS = ("php", "vue", "fullstack")
 
 # Intake lifecycle vocabulary. Neither forge has an "in progress" or "paused"
 # issue state, so the issue clients express these words as labels plus
@@ -527,11 +502,12 @@ def tool_docker_run_tests(workspace_path: str) -> dict:
 # Stack detection
 # ─────────────────────────────────────────────────────────────────────────────
 
-def _scan_workspace(workspace_path: str) -> tuple[list[str], bool]:
+def _scan_workspace(workspace_path: str, suffixes: tuple[str, ...] = (".vue",)) -> tuple[list[str], bool]:
     """
     Walk *workspace_path* once, pruning generated and vendored trees.
 
-    Returns ``(vue_files, has_php)`` where *vue_files* are repo-relative paths
+    Returns ``(vue_files, has_php)`` where *vue_files* are the repo-relative paths
+    ending in one of *suffixes* (the preset's component files)
     and *has_php* is True when the workspace contains PHP sources or a Composer
     project file.
     """
@@ -543,7 +519,7 @@ def _scan_workspace(workspace_path: str) -> tuple[list[str], bool]:
         # In-place mutation is what makes os.walk skip these subtrees.
         dirnames[:] = [d for d in dirnames if d not in _STACK_SCAN_PRUNE]
         for filename in filenames:
-            if filename.endswith(".vue"):
+            if filename.endswith(suffixes):
                 vue_files.append(str(Path(dirpath, filename).relative_to(root)))
             elif not has_php and (
                 filename.endswith(".php") or filename in _PHP_PROJECT_FILES
@@ -597,27 +573,28 @@ def tool_detect_stack(
              "run_openapi": bool}
 
     ``stack`` is one of:
-      "php"       – PHP sources or a Composer project, no .vue files
-      "vue"       – .vue files in the SPA and no PHP in the backend folder
+      "php"       – PHP sources or a Composer project, no SPA component files
+      the preset's stack ("vue" | "react") – the preset's component files
+                    (.vue, or .tsx/.jsx) in the SPA and no PHP in the backend folder
       "fullstack" – both layers present
       "unknown"   – neither detected (empty or non-code change)
 
     ``stack`` describes the repository; the three ``run_*`` gates describe
     *this change* (*written_files*, the paths the last attempt wrote):
 
-    ``run_frontend`` gates Vitest → Playwright: the SPA has Vue and the change
-    touched the SPA folder.  A backend change in a repository that merely
-    contains .vue files never starts two Node containers.
+    ``run_frontend`` gates Vitest → Playwright: the SPA has the preset's
+    component files and the change touched the SPA folder.  A backend change in
+    a repository that merely contains such files never starts two Node containers.
 
     ``run_phpunit`` gates the PHP layer: the change touched the backend folder,
     or the frontend layers do not run — so no change (README-only, a change in
-    a repository without Vue) ever reaches commit untested.
+    a repository without an SPA) ever reaches commit untested.
 
     ``run_openapi`` is the same kind of gate for the Scramble layer and needs
     all three of: a Laravel app (``artisan``), a registered API surface
     (``routes/api.php``), and a change that actually touched that surface.
-    Exporting the document for a pure .vue or migration change would only add
-    a slow container to every attempt.
+    Exporting the document for a change to SPA component files or migrations
+    only would add a slow container to every attempt.
 
     Omitting *written_files* (MCP callers) yields the conservative answer for
     all three gates: every layer the repository supports runs.
@@ -625,8 +602,9 @@ def tool_detect_stack(
     *backend_dir* is the Laravel folder ("." = root); *frontend_dir* the SPA
     folder ("" = no SPA). A frontend inside the Laravel app is refused.
 
-    Detection is automatic; set NESTI_STACK to php / vue / fullstack to pin the
-    *stack* when a repository's layout misleads the scan.  NESTI_STACK never
+    Detection is automatic; set NESTI_STACK to php / the active preset's stack
+    (vue or react) / fullstack to pin the *stack* when a repository's layout
+    misleads the scan.  NESTI_STACK never
     pins the Laravel markers: those are two cheap is_file() checks that cannot
     be misled.
     """
@@ -646,21 +624,24 @@ def tool_detect_stack(
         run_openapi = is_laravel and has_api_routes and _touches_api(backend_files)
 
         override = os.environ.get("NESTI_STACK", "auto").strip().lower()
-        if override in _VALID_STACKS:
+        preset = frontend_preset.current()
+        valid_stacks = ("php", preset.stack, "fullstack")
+        if override in valid_stacks:
             stack, source, vue_files = override, "override", []
-            has_vue = stack in ("vue", "fullstack")
+            has_vue = stack in (preset.stack, "fullstack")
             has_php = stack in ("php", "fullstack")
         elif override not in ("", "auto"):
             return _err(
-                f"Invalid NESTI_STACK={override!r} – expected 'auto' or one of {_VALID_STACKS}."
+                f"Invalid NESTI_STACK={override!r} – expected 'auto' or one of {valid_stacks}."
             )
         else:
             _, has_php = _scan_workspace(str(backend))
             vue_files = [
-                f"{frontend_dir}/{f}" for f in _scan_workspace(str(root / frontend_dir))[0]
+                f"{frontend_dir}/{f}"
+                for f in _scan_workspace(str(root / frontend_dir), preset.component_suffixes)[0]
             ] if frontend_dir else []
             has_vue = bool(vue_files)
-            stack = ("fullstack" if has_php else "vue") if has_vue else ("php" if has_php else "unknown")
+            stack = ("fullstack" if has_php else preset.stack) if has_vue else ("php" if has_php else "unknown")
             source = "auto"
 
         touches_backend = written_files is None or bool(backend_files)
@@ -749,14 +730,18 @@ def _merge_package_json(repo_path: str) -> list[str]:
         )
 
     changed: list[str] = []
+    preset = frontend_preset.current()
     for section, wanted in (
-        ("dependencies", _PACKAGE_DEPENDENCIES),
-        ("devDependencies", _PACKAGE_DEV_DEPENDENCIES),
+        ("dependencies", preset.package_dependencies),
+        ("devDependencies", preset.package_dev_dependencies),
         ("scripts", _PACKAGE_SCRIPTS),
     ):
         bucket = data.setdefault(section, {})
         for key, value in wanted.items():
             if key not in bucket:
+                # Mantine peers pin each other exactly: an added @mantine/* follows the SPA's @mantine/core.
+                if key.startswith("@mantine/"):
+                    value = data.get("dependencies", {}).get("@mantine/core") or value
                 bucket[key] = value
                 changed.append(f"{section}.{key}")
 
@@ -1037,14 +1022,15 @@ def tool_laravel_bootstrap(repo_path: str, spa_path: str = "", domain_focused: b
             repo_path, ("tests/Feature/OpenApiDocumentationTest.php",), overwrite=False
         )
         if spa_path:
+            preset = frontend_preset.current()
             vitest_config = Path(spa_path, "vitest.config.js")
             if (vitest_config.is_file() and hashlib.sha256(vitest_config.read_bytes()).hexdigest()
-                    in _SUPERSEDED_SPA_VITEST_CONFIGS):
-                shutil.copyfile(_SPA_TEMPLATES_DIR / "vitest.config.js", vitest_config)
+                    in preset.superseded_vitest_configs):
+                shutil.copyfile(preset.topup_dir / "vitest.config.js", vitest_config)
                 applied.append(f"{Path(spa_path).name}/vitest.config.js")
             applied += [
                 f"{Path(spa_path).name}/{rel}" for rel in _apply_templates(
-                    spa_path, _SPA_TOPUP_TEMPLATES, overwrite=False, source_dir=_SPA_TEMPLATES_DIR,
+                    spa_path, preset.topup_files, overwrite=False, source_dir=preset.topup_dir,
                 )
             ]
             package = _merge_package_json(spa_path)
@@ -1175,12 +1161,18 @@ def tool_app_facts(backend_path: str) -> dict:
         return _err(exc)
 
 
-def tool_starter_kit(repo_path: str, backend_dir: str, spa_dir: str) -> dict:
+def tool_starter_kit(repo_path: str, backend_dir: str, spa_dir: str, auth_profile: dict | None = None) -> dict:
     """
     Add Nesti's starter kit to the Laravel API *backend_dir* of *repo_path*:
     a sign-in + administration API (Sanctum login/logout, users, and roles /
-    permissions when the app has a role schema) with seeders and tests, plus a
-    Sakai PrimeVue SPA in the absent *spa_dir*.  Graph-internal.
+    permissions when the app has a role schema) with seeders and tests, plus
+    the preset's starter SPA in the absent *spa_dir*.  Graph-internal.
+
+    *auth_profile* (``auth_profile.resolve``; scanned deterministically when
+    None) decides the shape: a standard backend gets the whole kit; any other
+    gets no backend file at all, only the SPA without the user administration
+    page, its sign-in wired to the profile's resolved contract (Nesti's
+    defaults when unresolved).
 
     Validates everything before writing anything: the SPA folder must be
     absent, no starter contract file may exist, User must be editable and, when
@@ -1189,7 +1181,8 @@ def tool_starter_kit(repo_path: str, backend_dir: str, spa_dir: str) -> dict:
     A domain-focused scaffold's User (app/Domains/User/Models/User.php) is used
     when present, and the backend files written then reference it.
 
-    result: {"variant": "spatie"|"custom"|"none", "files": [repo-relative paths], "reason": str}
+    result: {"variant": "spatie"|"custom"|"none", "backend": bool (backend files written),
+             "files": [repo-relative paths], "reason": str}
     """
     try:
         repo = Path(repo_path)
@@ -1197,13 +1190,32 @@ def tool_starter_kit(repo_path: str, backend_dir: str, spa_dir: str) -> dict:
         spa = repo / spa_dir
         if spa.exists():
             return _err(f"{spa_dir}/ already exists; the starter kit only fills an absent SPA folder")
+        profile = auth_profile if auth_profile is not None else auth_profiles.scan(app)
+        preset = frontend_preset.current()
+        if not profile["standard"]:
+            sources, generated = starter_kit.spa_only_files(preset, auth_profiles.spa_config(profile))
+            changed = []
+            for rel, source in sources.items():
+                (spa / rel).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source, spa / rel)
+                changed.append(f"{spa_dir}/{rel}")
+            for rel, text in generated.items():
+                (spa / rel).parent.mkdir(parents=True, exist_ok=True)
+                (spa / rel).write_text(text, encoding="utf-8")
+                changed.append(f"{spa_dir}/{rel}")
+            wiring = "the backend's sign-in" if profile.get("spa") else "Nesti's default sign-in"
+            return _ok({
+                "variant": "none", "backend": False, "files": changed,
+                "reason": f"{preset.starter_label} in {spa_dir}/ ({len(changed)} file(s)), SPA only, "
+                          f"wired to {wiring}: {auth_profiles.summary(profile)}",
+            })
 
         variant = starter_kit.role_schema(app)
         overlays = starter_kit.backend_overlays(variant)
         files = starter_kit.overlay_files(starter_kit.BACKEND_TEMPLATES, overlays)
         stub = starter_kit.routes_stub(starter_kit.BACKEND_TEMPLATES, overlays)
         spa_files = starter_kit.overlay_files(
-            starter_kit.SPA_TEMPLATES, ["base"] if variant == "none" else ["base", "roles"])
+            preset.starter_dir, ["base"] if variant == "none" else ["base", "roles"])
         if stub is None:
             return _err(f"starter kit template missing: routes.stub for {overlays}")
         data = {rel: src for rel, src in files.items() if rel in starter_kit.DATA_FILES}
@@ -1276,10 +1288,11 @@ def tool_starter_kit(repo_path: str, backend_dir: str, spa_dir: str) -> dict:
             changed.append(f"{spa_dir}/{rel}")
         return _ok({
             "variant": variant,
+            "backend": True,
             "files": changed,
             "reason": "; ".join([
                 f"starter kit ({variant} roles): {len(written)} backend file(s), "
-                f"Sakai SPA in {spa_dir}/ ({len(spa_files)} file(s))",
+                f"{preset.starter_label} in {spa_dir}/ ({len(spa_files)} file(s))",
                 *notes,
             ]),
         })
@@ -1621,7 +1634,7 @@ def tool_skill_catalog_select(
     max_practice_docs: int = 1,
 ) -> dict:
     """
-    Select vendored PrimeVue / Laravel / practice docs matching *text*.
+    Select vendored frontend-preset / Laravel / practice docs matching *text*.
     result: list of Skill objects (same in-process dataclass exception as
     tool_skill_fetch — the MCP wrapper serialises them).
 
@@ -1647,7 +1660,7 @@ def tool_skill_catalog_status() -> dict:
     """
     Report whether the vendored skill corpus is present and how large it is.
     result: {"available": bool, "components": int, "topics": int,
-             "practices": int, "primevue_version": str, "laravel_branch": str}.
+             "practices": int, "<registry_key>_version": str, "laravel_branch": str}.
     """
     try:
         return _ok(catalog_status())
@@ -1840,9 +1853,9 @@ _RUN_ID_ERROR = "run_id must be 1-64 characters from A-Z a-z 0-9 _ -"
 def tool_memory_search_docs(text: str, stack: str = "", limit: int = 6) -> dict:
     """
     Semantic search over the vendored skills/ corpus indexed in Qdrant.
-    stack "php" / "vue" narrows the search to Laravel / PrimeVue docs; any
-    other value searches both stacks and interleaves them rank by rank, so
-    the PrimeVue-heavy corpus cannot crowd out the Laravel docs.
+    stack "php" / the preset's stack ("vue" or "react") narrows the search to Laravel /
+    frontend docs; any other value searches both stacks and interleaves them
+    rank by rank, so the frontend-heavy corpus cannot crowd out the Laravel docs.
     result: [{"doc_title", "doc_url", "doc_path", "source", "stack",
               "heading", "text", "score"}, ...]; [] when unavailable.
     """

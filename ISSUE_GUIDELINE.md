@@ -71,11 +71,12 @@ These help; none are required.
 - Mention an edge case that matters in a sentence (a 403, an empty title).
 - Say which side stays unchanged ("No backend changes.") or add a `Scope: backend`
   line (or `frontend` / `fullstack`); otherwise the scope comes from the wording.
-- Use PrimeVue 5 component names (`DataTable`, `Select`, `DatePicker`,
-  `Dialog`…); the old names `Dropdown`, `Calendar` and `OrgChart` still resolve.
+- Use the component names of the installed UI library: PrimeVue 5 (`DataTable`, `Select`,
+  `DatePicker`, `Dialog`…; the old names `Dropdown`, `Calendar` and `OrgChart` still resolve)
+  or Mantine 9 (`Table`, `Select`, `Modal`…).
 - Schema changes always get a new migration; existing migrations are never edited.
 - `README.md`, `CHANGELOG.md` and `docs/` change only when the issue names the file.
-- Bundled PrimeVue and Laravel docs are picked automatically. Paste a public,
+- Bundled UI library and Laravel docs are picked automatically. Paste a public,
   text-based URL (prefer `llms.txt`) only for other docs.
 - One feature per issue.
 
@@ -87,7 +88,7 @@ These help; none are required.
   pauses it. Reply with exactly one option, by name or number:
   `Laravel - default blank project` or `Laravel - domain focused blank project`.
   Nesti then scaffolds an API-only Laravel 13 + Scramble backend in
-  `webservice/` (plus the Sakai PrimeVue SPA in `frontend/` in `spa` mode); the
+  `webservice/` (plus the chosen preset's starter SPA in `frontend/` in `spa` mode); the
   first MR/PR contains the skeleton plus the requested feature.
 - **Existing Laravel API + SPA:** only missing test files and configs are added.
 - **Domain-split backend:** name the owning domain to avoid the question.
@@ -103,7 +104,8 @@ These help; none are required.
 
 ## Example Issues
 
-Written the way you would brief a teammate.
+Written the way you would brief a teammate. They use PrimeVue names and `.vue` files;
+for a react-mantine project use Mantine names and `.tsx` files.
 
 ### 1. Backend: storage and API
 
@@ -194,5 +196,5 @@ the selection.
 
 ---
 
-*Nesti assumes a Laravel 13 + PrimeVue 5 stack; its skill corpus, sandbox
+*Nesti assumes a Laravel 13 + PrimeVue 5 or React + Mantine 9 stack; its skill corpus, sandbox
 images and test pipeline are coupled to it.*

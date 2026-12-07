@@ -10,7 +10,7 @@ generated ahead of time by ``scripts/fetch_skills.py`` and committed to the repo
 
 Selection is keyword-driven and fully deterministic:
 
-* PrimeVue components are matched by word-boundary alias search and ranked by the
+* The frontend preset's component docs (PrimeVue) are matched by word-boundary alias search and ranked by the
   earliest match offset in the issue text.
 * Laravel topics are matched by counting distinct triggers and ranked by hit
   count (descending).
@@ -31,6 +31,7 @@ import string
 from pathlib import Path
 
 from skill_loader import Skill
+import frontend_preset
 
 logger = logging.getLogger(__name__)
 
@@ -69,24 +70,43 @@ def load_registry() -> dict:
     return _REGISTRY_CACHE
 
 
+def _frontend_section(registry: dict) -> dict:
+    """The registry section of the active frontend preset; {} when it is missing."""
+    section = registry.get(frontend_preset.current().registry_key) if isinstance(registry, dict) else None
+    return section if isinstance(section, dict) else {}
+
+
+def effective_practices(registry: dict) -> list[dict]:
+    """The practice documents the active frontend preset selects from, in registry order.
+
+    A frontend section with its own ``practices`` puts each one in place of the neutral
+    document its ``replaces`` names; those that replace nothing follow the neutral ones.
+    """
+    practices = registry.get("practices") if isinstance(registry, dict) else None
+    documents = practices.get("documents") if isinstance(practices, dict) else None
+    documents = documents if isinstance(documents, list) else []
+    own = _frontend_section(registry).get("practices")
+    if not isinstance(own, list) or not own:
+        return documents
+    replacements = {str(doc.get("replaces")): doc for doc in own if doc.get("replaces")}
+    merged = [replacements.get(str(doc.get("slug")), doc) for doc in documents]
+    return merged + [doc for doc in own if not doc.get("replaces")]
+
+
 def catalog_status() -> dict:
     """Report corpus availability and coarse counts for diagnostics/health checks."""
     registry = load_registry()
-    primevue = registry.get("primevue") if isinstance(registry, dict) else None
+    frontend = _frontend_section(registry)
     laravel = registry.get("laravel") if isinstance(registry, dict) else None
-    practices = registry.get("practices") if isinstance(registry, dict) else None
-    primevue = primevue if isinstance(primevue, dict) else {}
     laravel = laravel if isinstance(laravel, dict) else {}
-    practices = practices if isinstance(practices, dict) else {}
-    components = primevue.get("components")
+    components = frontend.get("components")
     topics = laravel.get("topics")
-    documents = practices.get("documents")
     return {
         "available": bool(registry),
         "components": len(components) if isinstance(components, list) else 0,
         "topics": len(topics) if isinstance(topics, list) else 0,
-        "practices": len(documents) if isinstance(documents, list) else 0,
-        "primevue_version": str(primevue.get("version", "")),
+        "practices": len(effective_practices(registry)),
+        f"{frontend_preset.current().registry_key}_version": str(frontend.get("version", "")),
         "laravel_branch": str(laravel.get("branch", "")),
     }
 
@@ -195,7 +215,7 @@ def select_skills(
 ) -> list[Skill]:
     """Select vendored skill docs relevant to ``text`` (deterministic, offline).
 
-    Component docs (PrimeVue) come first, ranked by earliest alias match offset;
+    Component docs (the frontend preset's) come first, ranked by earliest alias match offset;
     topic docs (Laravel) follow, ranked by distinct-trigger hit count; practice
     docs close the list, ranked the same way and capped hard because they are
     long and generic. Never raises: an empty text, an unavailable registry, or a
@@ -210,18 +230,15 @@ def select_skills(
             return []
         haystack = text.lower()
 
-        primevue = registry.get("primevue")
+        frontend = _frontend_section(registry)
         laravel = registry.get("laravel")
-        practices = registry.get("practices")
-        primevue = primevue if isinstance(primevue, dict) else {}
         laravel = laravel if isinstance(laravel, dict) else {}
-        practices = practices if isinstance(practices, dict) else {}
 
-        component_pattern = primevue.get("source_pattern", "")
+        component_pattern = frontend.get("source_pattern", "")
         topic_pattern = laravel.get("source_pattern", "")
-        components = primevue.get("components") or []
+        components = frontend.get("components") or []
         topics = laravel.get("topics") or []
-        documents = practices.get("documents") or []
+        documents = effective_practices(registry)
 
         # ── Components: earliest alias offset ascending, then registry order ──
         component_hits: list[tuple[int, int, dict]] = []
@@ -258,7 +275,7 @@ def select_skills(
             content = _load_document(component.get("path"))
             if content is None:
                 continue
-            url = _build_url(component_pattern, slug=str(component.get("slug", "")))
+            url = str(component.get("url") or _build_url(component_pattern, slug=str(component.get("slug", ""))))
             skills.append(Skill(url=url, title=str(component.get("name", "")), content=content))
 
         for _, _, topic in topic_hits[:max_topic_docs]:

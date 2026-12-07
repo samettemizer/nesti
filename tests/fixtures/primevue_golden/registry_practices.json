@@ -1,0 +1,71 @@
+{
+  "documents": [
+    {
+      "slug": "frontend-design",
+      "title": "Frontend Visual Design",
+      "url": "nesti://skills/practices/frontend-design.md",
+      "triggers": [
+        "visual design",
+        "ui design",
+        "typography",
+        "color palette",
+        "design system",
+        "look and feel",
+        "redesign",
+        "visual hierarchy"
+      ],
+      "path": "practices/frontend-design.md",
+      "chars": 10499
+    },
+    {
+      "slug": "minimalist-ui",
+      "title": "Minimalist UI Direction",
+      "url": "nesti://skills/practices/minimalist-ui.md",
+      "triggers": [
+        "minimalist",
+        "minimal ui",
+        "clean interface",
+        "editorial design",
+        "monochrome",
+        "flat design"
+      ],
+      "path": "practices/minimalist-ui.md",
+      "chars": 10068
+    },
+    {
+      "slug": "senior-security",
+      "title": "Application Security Engineering",
+      "url": "nesti://skills/practices/senior-security.md",
+      "triggers": [
+        "security review",
+        "threat model",
+        "vulnerability",
+        "owasp",
+        "sql injection",
+        "xss",
+        "secure coding",
+        "attack surface",
+        "mass assignment",
+        "sensitive data"
+      ],
+      "path": "practices/senior-security.md",
+      "chars": 24291
+    },
+    {
+      "slug": "tdd",
+      "title": "Test-Driven Development",
+      "url": "nesti://skills/practices/tdd.md",
+      "triggers": [
+        "tdd",
+        "test driven",
+        "red green refactor",
+        "test first",
+        "regression test",
+        "failing test",
+        "test coverage"
+      ],
+      "path": "practices/tdd.md",
+      "chars": 12050
+    }
+  ]
+}

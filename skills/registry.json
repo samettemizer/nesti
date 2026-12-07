@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-11-09T21:31:55Z",
+  "generated_at": "2026-12-06T14:35:25Z",
   "primevue": {
     "version": "5.0.1",
     "source_pattern": "https://primevue.dev/llms/components/{slug}.md",
@@ -989,6 +989,1886 @@
         "title": "Migration to v5",
         "path": "primevue/pages/migration/v5.md",
         "chars": 6213
+      }
+    ]
+  },
+  "mantine": {
+    "framework": "react",
+    "version": "9.9.0",
+    "source_pattern": "https://mantine.dev/llms/{slug}.md",
+    "components": [
+      {
+        "name": "Accordion",
+        "slug": "core-accordion",
+        "aliases": [
+          "accordion",
+          "collapsible sections"
+        ],
+        "path": "mantine/core-accordion.md",
+        "chars": 20244
+      },
+      {
+        "name": "ActionBar",
+        "slug": "core-action-bar",
+        "aliases": [
+          "action bar",
+          "actionbar"
+        ],
+        "path": "mantine/core-action-bar.md",
+        "chars": 12007
+      },
+      {
+        "name": "ActionIcon",
+        "slug": "core-action-icon",
+        "aliases": [
+          "action icon",
+          "actionicon"
+        ],
+        "path": "mantine/core-action-icon.md",
+        "chars": 18189
+      },
+      {
+        "name": "Affix",
+        "slug": "core-affix",
+        "aliases": [
+          "affix"
+        ],
+        "path": "mantine/core-affix.md",
+        "chars": 2423
+      },
+      {
+        "name": "Alert",
+        "slug": "core-alert",
+        "aliases": [
+          "alert",
+          "message",
+          "callout"
+        ],
+        "path": "mantine/core-alert.md",
+        "chars": 2757
+      },
+      {
+        "name": "AlphaSlider",
+        "slug": "core-alpha-slider",
+        "aliases": [
+          "alpha slider",
+          "alphaslider"
+        ],
+        "path": "mantine/core-alpha-slider.md",
+        "chars": 1414
+      },
+      {
+        "name": "Anchor",
+        "slug": "core-anchor",
+        "aliases": [
+          "anchor"
+        ],
+        "path": "mantine/core-anchor.md",
+        "chars": 3075
+      },
+      {
+        "name": "AngleSlider",
+        "slug": "core-angle-slider",
+        "aliases": [
+          "angle slider",
+          "angleslider"
+        ],
+        "path": "mantine/core-angle-slider.md",
+        "chars": 8579
+      },
+      {
+        "name": "AppShell",
+        "slug": "core-app-shell",
+        "aliases": [
+          "app shell",
+          "appshell",
+          "navbar",
+          "navigation bar"
+        ],
+        "path": "mantine/core-app-shell.md",
+        "chars": 27888
+      },
+      {
+        "name": "AspectRatio",
+        "slug": "core-aspect-ratio",
+        "aliases": [
+          "aspect ratio",
+          "aspectratio"
+        ],
+        "path": "mantine/core-aspect-ratio.md",
+        "chars": 3072
+      },
+      {
+        "name": "Autocomplete",
+        "slug": "core-autocomplete",
+        "aliases": [
+          "autocomplete",
+          "auto complete",
+          "typeahead"
+        ],
+        "path": "mantine/core-autocomplete.md",
+        "chars": 33888
+      },
+      {
+        "name": "Avatar",
+        "slug": "core-avatar",
+        "aliases": [
+          "avatar"
+        ],
+        "path": "mantine/core-avatar.md",
+        "chars": 8151
+      },
+      {
+        "name": "BackgroundImage",
+        "slug": "core-background-image",
+        "aliases": [
+          "background image",
+          "backgroundimage"
+        ],
+        "path": "mantine/core-background-image.md",
+        "chars": 1618
+      },
+      {
+        "name": "Badge",
+        "slug": "core-badge",
+        "aliases": [
+          "badge"
+        ],
+        "path": "mantine/core-badge.md",
+        "chars": 3930
+      },
+      {
+        "name": "Blockquote",
+        "slug": "core-blockquote",
+        "aliases": [
+          "blockquote"
+        ],
+        "path": "mantine/core-blockquote.md",
+        "chars": 2673
+      },
+      {
+        "name": "Box",
+        "slug": "core-box",
+        "aliases": [
+          "box"
+        ],
+        "path": "mantine/core-box.md",
+        "chars": 688
+      },
+      {
+        "name": "Breadcrumbs",
+        "slug": "core-breadcrumbs",
+        "aliases": [
+          "breadcrumbs",
+          "breadcrumb"
+        ],
+        "path": "mantine/core-breadcrumbs.md",
+        "chars": 1910
+      },
+      {
+        "name": "Burger",
+        "slug": "core-burger",
+        "aliases": [
+          "burger"
+        ],
+        "path": "mantine/core-burger.md",
+        "chars": 3224
+      },
+      {
+        "name": "Button",
+        "slug": "core-button",
+        "aliases": [
+          "button"
+        ],
+        "path": "mantine/core-button.md",
+        "chars": 16938
+      },
+      {
+        "name": "Card",
+        "slug": "core-card",
+        "aliases": [
+          "card"
+        ],
+        "path": "mantine/core-card.md",
+        "chars": 10638
+      },
+      {
+        "name": "Cascader",
+        "slug": "core-cascader",
+        "aliases": [
+          "cascader"
+        ],
+        "path": "mantine/core-cascader.md",
+        "chars": 37854
+      },
+      {
+        "name": "Center",
+        "slug": "core-center",
+        "aliases": [
+          "center"
+        ],
+        "path": "mantine/core-center.md",
+        "chars": 1547
+      },
+      {
+        "name": "Checkbox",
+        "slug": "core-checkbox",
+        "aliases": [
+          "checkbox",
+          "check box"
+        ],
+        "path": "mantine/core-checkbox.md",
+        "chars": 27820
+      },
+      {
+        "name": "Chip",
+        "slug": "core-chip",
+        "aliases": [
+          "chip"
+        ],
+        "path": "mantine/core-chip.md",
+        "chars": 9593
+      },
+      {
+        "name": "CloseButton",
+        "slug": "core-close-button",
+        "aliases": [
+          "close button",
+          "closebutton"
+        ],
+        "path": "mantine/core-close-button.md",
+        "chars": 3013
+      },
+      {
+        "name": "Code",
+        "slug": "core-code",
+        "aliases": [
+          "code"
+        ],
+        "path": "mantine/core-code.md",
+        "chars": 8689
+      },
+      {
+        "name": "Collapse",
+        "slug": "core-collapse",
+        "aliases": [
+          "collapse"
+        ],
+        "path": "mantine/core-collapse.md",
+        "chars": 4827
+      },
+      {
+        "name": "ColorInput",
+        "slug": "core-color-input",
+        "aliases": [
+          "color input",
+          "colorinput",
+          "color picker",
+          "colorpicker",
+          "colour picker"
+        ],
+        "path": "mantine/core-color-input.md",
+        "chars": 21689
+      },
+      {
+        "name": "ColorPicker",
+        "slug": "core-color-picker",
+        "aliases": [],
+        "path": "mantine/core-color-picker.md",
+        "chars": 7606
+      },
+      {
+        "name": "ColorSwatch",
+        "slug": "core-color-swatch",
+        "aliases": [
+          "color swatch",
+          "colorswatch"
+        ],
+        "path": "mantine/core-color-swatch.md",
+        "chars": 2879
+      },
+      {
+        "name": "ColorWheel",
+        "slug": "core-color-wheel",
+        "aliases": [
+          "color wheel",
+          "colorwheel"
+        ],
+        "path": "mantine/core-color-wheel.md",
+        "chars": 8859
+      },
+      {
+        "name": "Combobox",
+        "slug": "core-combobox",
+        "aliases": [
+          "combobox"
+        ],
+        "path": "mantine/core-combobox.md",
+        "chars": 68710
+      },
+      {
+        "name": "ComboboxPopover",
+        "slug": "core-combobox-popover",
+        "aliases": [
+          "combobox popover",
+          "comboboxpopover"
+        ],
+        "path": "mantine/core-combobox-popover.md",
+        "chars": 16808
+      },
+      {
+        "name": "CompareSlider",
+        "slug": "core-compare-slider",
+        "aliases": [
+          "compare slider",
+          "compareslider",
+          "image compare",
+          "imagecompare"
+        ],
+        "path": "mantine/core-compare-slider.md",
+        "chars": 10719
+      },
+      {
+        "name": "Container",
+        "slug": "core-container",
+        "aliases": [
+          "container"
+        ],
+        "path": "mantine/core-container.md",
+        "chars": 5534
+      },
+      {
+        "name": "CopyButton",
+        "slug": "core-copy-button",
+        "aliases": [
+          "copy button",
+          "copybutton"
+        ],
+        "path": "mantine/core-copy-button.md",
+        "chars": 2488
+      },
+      {
+        "name": "DataList",
+        "slug": "core-data-list",
+        "aliases": [
+          "data list",
+          "datalist"
+        ],
+        "path": "mantine/core-data-list.md",
+        "chars": 4302
+      },
+      {
+        "name": "Dialog",
+        "slug": "core-dialog",
+        "aliases": [],
+        "path": "mantine/core-dialog.md",
+        "chars": 4215
+      },
+      {
+        "name": "Divider",
+        "slug": "core-divider",
+        "aliases": [
+          "divider",
+          "separator"
+        ],
+        "path": "mantine/core-divider.md",
+        "chars": 4614
+      },
+      {
+        "name": "DownloadTrigger",
+        "slug": "core-download-trigger",
+        "aliases": [
+          "download trigger",
+          "downloadtrigger"
+        ],
+        "path": "mantine/core-download-trigger.md",
+        "chars": 5709
+      },
+      {
+        "name": "Drawer",
+        "slug": "core-drawer",
+        "aliases": [
+          "drawer",
+          "side panel",
+          "sidebar panel",
+          "off-canvas"
+        ],
+        "path": "mantine/core-drawer.md",
+        "chars": 23340
+      },
+      {
+        "name": "EmptyState",
+        "slug": "core-empty-state",
+        "aliases": [
+          "empty state",
+          "emptystate"
+        ],
+        "path": "mantine/core-empty-state.md",
+        "chars": 6703
+      },
+      {
+        "name": "Fieldset",
+        "slug": "core-fieldset",
+        "aliases": [
+          "fieldset"
+        ],
+        "path": "mantine/core-fieldset.md",
+        "chars": 1851
+      },
+      {
+        "name": "FileButton",
+        "slug": "core-file-button",
+        "aliases": [
+          "file button",
+          "filebutton"
+        ],
+        "path": "mantine/core-file-button.md",
+        "chars": 3747
+      },
+      {
+        "name": "FileInput",
+        "slug": "core-file-input",
+        "aliases": [
+          "file input",
+          "fileinput",
+          "file upload",
+          "fileupload"
+        ],
+        "path": "mantine/core-file-input.md",
+        "chars": 12451
+      },
+      {
+        "name": "Flex",
+        "slug": "core-flex",
+        "aliases": [
+          "flex"
+        ],
+        "path": "mantine/core-flex.md",
+        "chars": 2729
+      },
+      {
+        "name": "FloatingIndicator",
+        "slug": "core-floating-indicator",
+        "aliases": [
+          "floating indicator",
+          "floatingindicator"
+        ],
+        "path": "mantine/core-floating-indicator.md",
+        "chars": 10130
+      },
+      {
+        "name": "FloatingWindow",
+        "slug": "core-floating-window",
+        "aliases": [
+          "floating window",
+          "floatingwindow"
+        ],
+        "path": "mantine/core-floating-window.md",
+        "chars": 18844
+      },
+      {
+        "name": "FocusTrap",
+        "slug": "core-focus-trap",
+        "aliases": [
+          "focus trap",
+          "focustrap"
+        ],
+        "path": "mantine/core-focus-trap.md",
+        "chars": 4018
+      },
+      {
+        "name": "Grid",
+        "slug": "core-grid",
+        "aliases": [
+          "grid"
+        ],
+        "path": "mantine/core-grid.md",
+        "chars": 12887
+      },
+      {
+        "name": "Group",
+        "slug": "core-group",
+        "aliases": [
+          "group"
+        ],
+        "path": "mantine/core-group.md",
+        "chars": 4639
+      },
+      {
+        "name": "Highlight",
+        "slug": "core-highlight",
+        "aliases": [
+          "highlight"
+        ],
+        "path": "mantine/core-highlight.md",
+        "chars": 8502
+      },
+      {
+        "name": "HoverCard",
+        "slug": "core-hover-card",
+        "aliases": [
+          "hover card",
+          "hovercard"
+        ],
+        "path": "mantine/core-hover-card.md",
+        "chars": 24966
+      },
+      {
+        "name": "HueSlider",
+        "slug": "core-hue-slider",
+        "aliases": [
+          "hue slider",
+          "hueslider"
+        ],
+        "path": "mantine/core-hue-slider.md",
+        "chars": 1946
+      },
+      {
+        "name": "Image",
+        "slug": "core-image",
+        "aliases": [
+          "image"
+        ],
+        "path": "mantine/core-image.md",
+        "chars": 3572
+      },
+      {
+        "name": "Indicator",
+        "slug": "core-indicator",
+        "aliases": [
+          "indicator"
+        ],
+        "path": "mantine/core-indicator.md",
+        "chars": 9148
+      },
+      {
+        "name": "Input",
+        "slug": "core-input",
+        "aliases": [
+          "input"
+        ],
+        "path": "mantine/core-input.md",
+        "chars": 35896
+      },
+      {
+        "name": "JsonInput",
+        "slug": "core-json-input",
+        "aliases": [
+          "json input",
+          "jsoninput"
+        ],
+        "path": "mantine/core-json-input.md",
+        "chars": 17270
+      },
+      {
+        "name": "Kbd",
+        "slug": "core-kbd",
+        "aliases": [
+          "kbd"
+        ],
+        "path": "mantine/core-kbd.md",
+        "chars": 1136
+      },
+      {
+        "name": "List",
+        "slug": "core-list",
+        "aliases": [],
+        "path": "mantine/core-list.md",
+        "chars": 6942
+      },
+      {
+        "name": "Loader",
+        "slug": "core-loader",
+        "aliases": [
+          "loader",
+          "spinner",
+          "loading indicator",
+          "progress spinner"
+        ],
+        "path": "mantine/core-loader.md",
+        "chars": 5154
+      },
+      {
+        "name": "LoadingOverlay",
+        "slug": "core-loading-overlay",
+        "aliases": [
+          "loading overlay",
+          "loadingoverlay",
+          "block ui",
+          "blockui"
+        ],
+        "path": "mantine/core-loading-overlay.md",
+        "chars": 4285
+      },
+      {
+        "name": "Mark",
+        "slug": "core-mark",
+        "aliases": [
+          "mark"
+        ],
+        "path": "mantine/core-mark.md",
+        "chars": 1159
+      },
+      {
+        "name": "Marquee",
+        "slug": "core-marquee",
+        "aliases": [
+          "marquee"
+        ],
+        "path": "mantine/core-marquee.md",
+        "chars": 8863
+      },
+      {
+        "name": "MaskInput",
+        "slug": "core-mask-input",
+        "aliases": [
+          "mask input",
+          "maskinput",
+          "input mask",
+          "inputmask",
+          "masked input"
+        ],
+        "path": "mantine/core-mask-input.md",
+        "chars": 18271
+      },
+      {
+        "name": "Mentions",
+        "slug": "core-mentions",
+        "aliases": [
+          "mentions"
+        ],
+        "path": "mantine/core-mentions.md",
+        "chars": 33101
+      },
+      {
+        "name": "Menu",
+        "slug": "core-menu",
+        "aliases": [
+          "menu",
+          "panel menu",
+          "panelmenu",
+          "dropdown menu",
+          "context menu",
+          "contextmenu",
+          "right-click menu"
+        ],
+        "path": "mantine/core-menu.md",
+        "chars": 49906
+      },
+      {
+        "name": "Menubar",
+        "slug": "core-menubar",
+        "aliases": [
+          "menubar",
+          "menu bar"
+        ],
+        "path": "mantine/core-menubar.md",
+        "chars": 10327
+      },
+      {
+        "name": "Modal",
+        "slug": "core-modal",
+        "aliases": [
+          "modal",
+          "dialog",
+          "popup window"
+        ],
+        "path": "mantine/core-modal.md",
+        "chars": 28109
+      },
+      {
+        "name": "MultiSelect",
+        "slug": "core-multi-select",
+        "aliases": [
+          "multi select",
+          "multiselect",
+          "multi-select"
+        ],
+        "path": "mantine/core-multi-select.md",
+        "chars": 41666
+      },
+      {
+        "name": "NativeSelect",
+        "slug": "core-native-select",
+        "aliases": [
+          "native select",
+          "nativeselect"
+        ],
+        "path": "mantine/core-native-select.md",
+        "chars": 13063
+      },
+      {
+        "name": "NavLink",
+        "slug": "core-nav-link",
+        "aliases": [
+          "nav link",
+          "navlink"
+        ],
+        "path": "mantine/core-nav-link.md",
+        "chars": 7992
+      },
+      {
+        "name": "Notification",
+        "slug": "core-notification",
+        "aliases": [],
+        "path": "mantine/core-notification.md",
+        "chars": 7803
+      },
+      {
+        "name": "NumberFormatter",
+        "slug": "core-number-formatter",
+        "aliases": [
+          "number formatter",
+          "numberformatter"
+        ],
+        "path": "mantine/core-number-formatter.md",
+        "chars": 2608
+      },
+      {
+        "name": "NumberInput",
+        "slug": "core-number-input",
+        "aliases": [
+          "number input",
+          "numberinput",
+          "numeric input",
+          "inputnumber"
+        ],
+        "path": "mantine/core-number-input.md",
+        "chars": 31612
+      },
+      {
+        "name": "OverflowList",
+        "slug": "core-overflow-list",
+        "aliases": [
+          "overflow list",
+          "overflowlist"
+        ],
+        "path": "mantine/core-overflow-list.md",
+        "chars": 7023
+      },
+      {
+        "name": "Overlay",
+        "slug": "core-overlay",
+        "aliases": [
+          "overlay"
+        ],
+        "path": "mantine/core-overlay.md",
+        "chars": 4783
+      },
+      {
+        "name": "Pagination",
+        "slug": "core-pagination",
+        "aliases": [
+          "pagination",
+          "paginator",
+          "pager"
+        ],
+        "path": "mantine/core-pagination.md",
+        "chars": 23318
+      },
+      {
+        "name": "Paper",
+        "slug": "core-paper",
+        "aliases": [
+          "paper"
+        ],
+        "path": "mantine/core-paper.md",
+        "chars": 1729
+      },
+      {
+        "name": "PasswordInput",
+        "slug": "core-password-input",
+        "aliases": [
+          "password input",
+          "passwordinput",
+          "password field",
+          "inputpassword"
+        ],
+        "path": "mantine/core-password-input.md",
+        "chars": 14126
+      },
+      {
+        "name": "Persona",
+        "slug": "core-persona",
+        "aliases": [
+          "persona"
+        ],
+        "path": "mantine/core-persona.md",
+        "chars": 14489
+      },
+      {
+        "name": "PhoneInput",
+        "slug": "core-phone-input",
+        "aliases": [
+          "phone input",
+          "phoneinput"
+        ],
+        "path": "mantine/core-phone-input.md",
+        "chars": 30098
+      },
+      {
+        "name": "Pill",
+        "slug": "core-pill",
+        "aliases": [
+          "pill",
+          "tag"
+        ],
+        "path": "mantine/core-pill.md",
+        "chars": 8061
+      },
+      {
+        "name": "PillsInput",
+        "slug": "core-pills-input",
+        "aliases": [
+          "pills input",
+          "pillsinput"
+        ],
+        "path": "mantine/core-pills-input.md",
+        "chars": 12065
+      },
+      {
+        "name": "PinInput",
+        "slug": "core-pin-input",
+        "aliases": [
+          "pin input",
+          "pininput",
+          "otp",
+          "one-time code",
+          "inputotp"
+        ],
+        "path": "mantine/core-pin-input.md",
+        "chars": 5635
+      },
+      {
+        "name": "Popover",
+        "slug": "core-popover",
+        "aliases": [
+          "popover",
+          "overlay panel",
+          "overlaypanel"
+        ],
+        "path": "mantine/core-popover.md",
+        "chars": 31197
+      },
+      {
+        "name": "Portal",
+        "slug": "core-portal",
+        "aliases": [
+          "portal"
+        ],
+        "path": "mantine/core-portal.md",
+        "chars": 4313
+      },
+      {
+        "name": "Progress",
+        "slug": "core-progress",
+        "aliases": [
+          "progress",
+          "progress bar",
+          "progressbar"
+        ],
+        "path": "mantine/core-progress.md",
+        "chars": 6693
+      },
+      {
+        "name": "QRCode",
+        "slug": "core-qr-code",
+        "aliases": [
+          "qr code",
+          "qrcode"
+        ],
+        "path": "mantine/core-qr-code.md",
+        "chars": 8778
+      },
+      {
+        "name": "Radio",
+        "slug": "core-radio",
+        "aliases": [
+          "radio",
+          "radio button",
+          "radiobutton",
+          "radio group"
+        ],
+        "path": "mantine/core-radio.md",
+        "chars": 17923
+      },
+      {
+        "name": "RangeSlider",
+        "slug": "core-range-slider",
+        "aliases": [
+          "range slider",
+          "rangeslider"
+        ],
+        "path": "mantine/core-range-slider.md",
+        "chars": 13606
+      },
+      {
+        "name": "Rating",
+        "slug": "core-rating",
+        "aliases": [
+          "rating",
+          "star rating"
+        ],
+        "path": "mantine/core-rating.md",
+        "chars": 7465
+      },
+      {
+        "name": "RingProgress",
+        "slug": "core-ring-progress",
+        "aliases": [
+          "ring progress",
+          "ringprogress"
+        ],
+        "path": "mantine/core-ring-progress.md",
+        "chars": 9105
+      },
+      {
+        "name": "RollingNumber",
+        "slug": "core-rolling-number",
+        "aliases": [
+          "rolling number",
+          "rollingnumber"
+        ],
+        "path": "mantine/core-rolling-number.md",
+        "chars": 5348
+      },
+      {
+        "name": "ScrollArea",
+        "slug": "core-scroll-area",
+        "aliases": [
+          "scroll area",
+          "scrollarea",
+          "scroll panel",
+          "scrollpanel"
+        ],
+        "path": "mantine/core-scroll-area.md",
+        "chars": 28649
+      },
+      {
+        "name": "Scroller",
+        "slug": "core-scroller",
+        "aliases": [
+          "scroller"
+        ],
+        "path": "mantine/core-scroller.md",
+        "chars": 6672
+      },
+      {
+        "name": "SegmentedControl",
+        "slug": "core-segmented-control",
+        "aliases": [
+          "segmented control",
+          "segmentedcontrol",
+          "select button",
+          "selectbutton"
+        ],
+        "path": "mantine/core-segmented-control.md",
+        "chars": 12181
+      },
+      {
+        "name": "Select",
+        "slug": "core-select",
+        "aliases": [
+          "select",
+          "dropdown",
+          "select box"
+        ],
+        "path": "mantine/core-select.md",
+        "chars": 38184
+      },
+      {
+        "name": "SemiCircleProgress",
+        "slug": "core-semi-circle-progress",
+        "aliases": [
+          "semi circle progress",
+          "semicircleprogress"
+        ],
+        "path": "mantine/core-semi-circle-progress.md",
+        "chars": 4207
+      },
+      {
+        "name": "SimpleGrid",
+        "slug": "core-simple-grid",
+        "aliases": [
+          "simple grid",
+          "simplegrid"
+        ],
+        "path": "mantine/core-simple-grid.md",
+        "chars": 7128
+      },
+      {
+        "name": "Skeleton",
+        "slug": "core-skeleton",
+        "aliases": [
+          "skeleton"
+        ],
+        "path": "mantine/core-skeleton.md",
+        "chars": 3208
+      },
+      {
+        "name": "Slider",
+        "slug": "core-slider",
+        "aliases": [
+          "slider"
+        ],
+        "path": "mantine/core-slider.md",
+        "chars": 20978
+      },
+      {
+        "name": "Space",
+        "slug": "core-space",
+        "aliases": [
+          "space"
+        ],
+        "path": "mantine/core-space.md",
+        "chars": 1461
+      },
+      {
+        "name": "Splitter",
+        "slug": "core-splitter",
+        "aliases": [
+          "splitter"
+        ],
+        "path": "mantine/core-splitter.md",
+        "chars": 13204
+      },
+      {
+        "name": "Spoiler",
+        "slug": "core-spoiler",
+        "aliases": [
+          "spoiler"
+        ],
+        "path": "mantine/core-spoiler.md",
+        "chars": 5949
+      },
+      {
+        "name": "Stack",
+        "slug": "core-stack",
+        "aliases": [
+          "stack"
+        ],
+        "path": "mantine/core-stack.md",
+        "chars": 2069
+      },
+      {
+        "name": "Stat",
+        "slug": "core-stat",
+        "aliases": [
+          "stat"
+        ],
+        "path": "mantine/core-stat.md",
+        "chars": 15752
+      },
+      {
+        "name": "Stepper",
+        "slug": "core-stepper",
+        "aliases": [
+          "stepper",
+          "wizard"
+        ],
+        "path": "mantine/core-stepper.md",
+        "chars": 17994
+      },
+      {
+        "name": "Switch",
+        "slug": "core-switch",
+        "aliases": [
+          "switch",
+          "toggle switch",
+          "toggleswitch"
+        ],
+        "path": "mantine/core-switch.md",
+        "chars": 12389
+      },
+      {
+        "name": "Table",
+        "slug": "core-table",
+        "aliases": [
+          "table"
+        ],
+        "path": "mantine/core-table.md",
+        "chars": 20130
+      },
+      {
+        "name": "TableOfContents",
+        "slug": "core-table-of-contents",
+        "aliases": [
+          "table of contents",
+          "tableofcontents"
+        ],
+        "path": "mantine/core-table-of-contents.md",
+        "chars": 7872
+      },
+      {
+        "name": "Tabs",
+        "slug": "core-tabs",
+        "aliases": [
+          "tabs",
+          "tab view",
+          "tabview"
+        ],
+        "path": "mantine/core-tabs.md",
+        "chars": 21286
+      },
+      {
+        "name": "TagsInput",
+        "slug": "core-tags-input",
+        "aliases": [
+          "tags input",
+          "tagsinput",
+          "input tags",
+          "inputtags"
+        ],
+        "path": "mantine/core-tags-input.md",
+        "chars": 38951
+      },
+      {
+        "name": "Text",
+        "slug": "core-text",
+        "aliases": [
+          "text"
+        ],
+        "path": "mantine/core-text.md",
+        "chars": 21901
+      },
+      {
+        "name": "TextInput",
+        "slug": "core-text-input",
+        "aliases": [
+          "text input",
+          "textinput",
+          "text field",
+          "inputtext"
+        ],
+        "path": "mantine/core-text-input.md",
+        "chars": 8675
+      },
+      {
+        "name": "Textarea",
+        "slug": "core-textarea",
+        "aliases": [
+          "textarea",
+          "text area",
+          "multiline input"
+        ],
+        "path": "mantine/core-textarea.md",
+        "chars": 10195
+      },
+      {
+        "name": "ThemeIcon",
+        "slug": "core-theme-icon",
+        "aliases": [
+          "theme icon",
+          "themeicon"
+        ],
+        "path": "mantine/core-theme-icon.md",
+        "chars": 4713
+      },
+      {
+        "name": "Tilt",
+        "slug": "core-tilt",
+        "aliases": [
+          "tilt"
+        ],
+        "path": "mantine/core-tilt.md",
+        "chars": 9004
+      },
+      {
+        "name": "Timeline",
+        "slug": "core-timeline",
+        "aliases": [
+          "timeline"
+        ],
+        "path": "mantine/core-timeline.md",
+        "chars": 11958
+      },
+      {
+        "name": "Title",
+        "slug": "core-title",
+        "aliases": [
+          "title"
+        ],
+        "path": "mantine/core-title.md",
+        "chars": 4716
+      },
+      {
+        "name": "Toggle",
+        "slug": "core-toggle",
+        "aliases": [
+          "toggle"
+        ],
+        "path": "mantine/core-toggle.md",
+        "chars": 5211
+      },
+      {
+        "name": "Toolbar",
+        "slug": "core-toolbar",
+        "aliases": [
+          "toolbar"
+        ],
+        "path": "mantine/core-toolbar.md",
+        "chars": 16059
+      },
+      {
+        "name": "Tooltip",
+        "slug": "core-tooltip",
+        "aliases": [
+          "tooltip"
+        ],
+        "path": "mantine/core-tooltip.md",
+        "chars": 19400
+      },
+      {
+        "name": "Tour",
+        "slug": "core-tour",
+        "aliases": [
+          "tour"
+        ],
+        "path": "mantine/core-tour.md",
+        "chars": 34596
+      },
+      {
+        "name": "Transition",
+        "slug": "core-transition",
+        "aliases": [
+          "transition"
+        ],
+        "path": "mantine/core-transition.md",
+        "chars": 7906
+      },
+      {
+        "name": "Tree",
+        "slug": "core-tree",
+        "aliases": [
+          "tree",
+          "tree view"
+        ],
+        "path": "mantine/core-tree.md",
+        "chars": 68289
+      },
+      {
+        "name": "TreeSelect",
+        "slug": "core-tree-select",
+        "aliases": [
+          "tree select",
+          "treeselect"
+        ],
+        "path": "mantine/core-tree-select.md",
+        "chars": 34759
+      },
+      {
+        "name": "Typography",
+        "slug": "core-typography",
+        "aliases": [
+          "typography"
+        ],
+        "path": "mantine/core-typography.md",
+        "chars": 1450
+      },
+      {
+        "name": "UnstyledButton",
+        "slug": "core-unstyled-button",
+        "aliases": [
+          "unstyled button",
+          "unstyledbutton"
+        ],
+        "path": "mantine/core-unstyled-button.md",
+        "chars": 1125
+      },
+      {
+        "name": "VisuallyHidden",
+        "slug": "core-visually-hidden",
+        "aliases": [
+          "visually hidden",
+          "visuallyhidden"
+        ],
+        "path": "mantine/core-visually-hidden.md",
+        "chars": 676
+      },
+      {
+        "name": "Calendar",
+        "slug": "dates-calendar",
+        "aliases": [],
+        "path": "mantine/dates-calendar.md",
+        "chars": 21176
+      },
+      {
+        "name": "DateInput",
+        "slug": "dates-date-input",
+        "aliases": [
+          "date input",
+          "dateinput"
+        ],
+        "path": "mantine/dates-date-input.md",
+        "chars": 28093
+      },
+      {
+        "name": "DatePicker",
+        "slug": "dates-date-picker",
+        "aliases": [],
+        "path": "mantine/dates-date-picker.md",
+        "chars": 45093
+      },
+      {
+        "name": "DatePickerInput",
+        "slug": "dates-date-picker-input",
+        "aliases": [
+          "date picker input",
+          "datepickerinput",
+          "date picker",
+          "datepicker",
+          "calendar"
+        ],
+        "path": "mantine/dates-date-picker-input.md",
+        "chars": 36063
+      },
+      {
+        "name": "DateTimePicker",
+        "slug": "dates-date-time-picker",
+        "aliases": [
+          "date time picker",
+          "datetimepicker"
+        ],
+        "path": "mantine/dates-date-time-picker.md",
+        "chars": 28091
+      },
+      {
+        "name": "InlineDateTimePicker",
+        "slug": "dates-inline-date-time-picker",
+        "aliases": [
+          "inline date time picker",
+          "inlinedatetimepicker"
+        ],
+        "path": "mantine/dates-inline-date-time-picker.md",
+        "chars": 18764
+      },
+      {
+        "name": "MaskedDateInput",
+        "slug": "dates-masked-date-input",
+        "aliases": [
+          "masked date input",
+          "maskeddateinput"
+        ],
+        "path": "mantine/dates-masked-date-input.md",
+        "chars": 34161
+      },
+      {
+        "name": "MiniCalendar",
+        "slug": "dates-mini-calendar",
+        "aliases": [
+          "mini calendar",
+          "minicalendar"
+        ],
+        "path": "mantine/dates-mini-calendar.md",
+        "chars": 5575
+      },
+      {
+        "name": "MonthPicker",
+        "slug": "dates-month-picker",
+        "aliases": [
+          "month picker",
+          "monthpicker"
+        ],
+        "path": "mantine/dates-month-picker.md",
+        "chars": 33688
+      },
+      {
+        "name": "MonthPickerInput",
+        "slug": "dates-month-picker-input",
+        "aliases": [
+          "month picker input",
+          "monthpickerinput"
+        ],
+        "path": "mantine/dates-month-picker-input.md",
+        "chars": 27203
+      },
+      {
+        "name": "QuarterPicker",
+        "slug": "dates-quarter-picker",
+        "aliases": [
+          "quarter picker",
+          "quarterpicker"
+        ],
+        "path": "mantine/dates-quarter-picker.md",
+        "chars": 34016
+      },
+      {
+        "name": "QuarterPickerInput",
+        "slug": "dates-quarter-picker-input",
+        "aliases": [
+          "quarter picker input",
+          "quarterpickerinput"
+        ],
+        "path": "mantine/dates-quarter-picker-input.md",
+        "chars": 25250
+      },
+      {
+        "name": "TimeGrid",
+        "slug": "dates-time-grid",
+        "aliases": [
+          "time grid",
+          "timegrid"
+        ],
+        "path": "mantine/dates-time-grid.md",
+        "chars": 6243
+      },
+      {
+        "name": "TimeInput",
+        "slug": "dates-time-input",
+        "aliases": [
+          "time input",
+          "timeinput"
+        ],
+        "path": "mantine/dates-time-input.md",
+        "chars": 7575
+      },
+      {
+        "name": "TimePicker",
+        "slug": "dates-time-picker",
+        "aliases": [
+          "time picker",
+          "timepicker"
+        ],
+        "path": "mantine/dates-time-picker.md",
+        "chars": 30143
+      },
+      {
+        "name": "TimeValue",
+        "slug": "dates-time-value",
+        "aliases": [
+          "time value",
+          "timevalue"
+        ],
+        "path": "mantine/dates-time-value.md",
+        "chars": 2166
+      },
+      {
+        "name": "WeekPicker",
+        "slug": "dates-week-picker",
+        "aliases": [
+          "week picker",
+          "weekpicker"
+        ],
+        "path": "mantine/dates-week-picker.md",
+        "chars": 40009
+      },
+      {
+        "name": "WeekPickerInput",
+        "slug": "dates-week-picker-input",
+        "aliases": [
+          "week picker input",
+          "weekpickerinput"
+        ],
+        "path": "mantine/dates-week-picker-input.md",
+        "chars": 28589
+      },
+      {
+        "name": "YearPicker",
+        "slug": "dates-year-picker",
+        "aliases": [
+          "year picker",
+          "yearpicker"
+        ],
+        "path": "mantine/dates-year-picker.md",
+        "chars": 29188
+      },
+      {
+        "name": "YearPickerInput",
+        "slug": "dates-year-picker-input",
+        "aliases": [
+          "year picker input",
+          "yearpickerinput"
+        ],
+        "path": "mantine/dates-year-picker-input.md",
+        "chars": 24366
+      },
+      {
+        "name": "Form actions",
+        "slug": "form-actions",
+        "aliases": [
+          "form actions"
+        ],
+        "path": "mantine/form-actions.md",
+        "chars": 3043
+      },
+      {
+        "name": "use-form with all inputs",
+        "slug": "form-all-inputs",
+        "aliases": [
+          "use-form with all inputs"
+        ],
+        "path": "mantine/form-all-inputs.md",
+        "chars": 715
+      },
+      {
+        "name": "Form context",
+        "slug": "form-create-form-context",
+        "aliases": [
+          "form context"
+        ],
+        "path": "mantine/form-create-form-context.md",
+        "chars": 2864
+      },
+      {
+        "name": "Form errors",
+        "slug": "form-errors",
+        "aliases": [
+          "form errors"
+        ],
+        "path": "mantine/form-errors.md",
+        "chars": 3638
+      },
+      {
+        "name": "getInputProps",
+        "slug": "form-get-input-props",
+        "aliases": [
+          "getinputprops",
+          "get input props"
+        ],
+        "path": "mantine/form-get-input-props.md",
+        "chars": 10306
+      },
+      {
+        "name": "Nested fields",
+        "slug": "form-nested",
+        "aliases": [
+          "nested fields"
+        ],
+        "path": "mantine/form-nested.md",
+        "chars": 5985
+      },
+      {
+        "name": "Recipes",
+        "slug": "form-recipes",
+        "aliases": [],
+        "path": "mantine/form-recipes.md",
+        "chars": 8565
+      },
+      {
+        "name": "Form schema validation",
+        "slug": "form-schema-validation",
+        "aliases": [
+          "form schema validation"
+        ],
+        "path": "mantine/form-schema-validation.md",
+        "chars": 3979
+      },
+      {
+        "name": "Form status",
+        "slug": "form-status",
+        "aliases": [
+          "form status"
+        ],
+        "path": "mantine/form-status.md",
+        "chars": 6880
+      },
+      {
+        "name": "Uncontrolled mode",
+        "slug": "form-uncontrolled",
+        "aliases": [
+          "uncontrolled mode"
+        ],
+        "path": "mantine/form-uncontrolled.md",
+        "chars": 11216
+      },
+      {
+        "name": "use-field",
+        "slug": "form-use-field",
+        "aliases": [
+          "use-field"
+        ],
+        "path": "mantine/form-use-field.md",
+        "chars": 8741
+      },
+      {
+        "name": "use-form",
+        "slug": "form-use-form",
+        "aliases": [
+          "use-form"
+        ],
+        "path": "mantine/form-use-form.md",
+        "chars": 8905
+      },
+      {
+        "name": "Form validation",
+        "slug": "form-validation",
+        "aliases": [
+          "form validation"
+        ],
+        "path": "mantine/form-validation.md",
+        "chars": 27109
+      },
+      {
+        "name": "Form validators",
+        "slug": "form-validators",
+        "aliases": [
+          "form validators"
+        ],
+        "path": "mantine/form-validators.md",
+        "chars": 10993
+      },
+      {
+        "name": "Form values",
+        "slug": "form-values",
+        "aliases": [
+          "form values"
+        ],
+        "path": "mantine/form-values.md",
+        "chars": 21588
+      },
+      {
+        "name": "Notifications system",
+        "slug": "x-notifications",
+        "aliases": [
+          "notifications",
+          "notifications system",
+          "toast",
+          "notification",
+          "snackbar"
+        ],
+        "path": "mantine/x-notifications.md",
+        "chars": 32951
+      },
+      {
+        "name": "Modals manager",
+        "slug": "x-modals",
+        "aliases": [
+          "modals",
+          "modals manager",
+          "confirm dialog",
+          "confirmation dialog",
+          "confirm modal"
+        ],
+        "path": "mantine/x-modals.md",
+        "chars": 12295
+      },
+      {
+        "name": "CRUD Table (Mantine)",
+        "slug": "nesti-crud-table",
+        "aliases": [
+          "datatable",
+          "data table",
+          "data grid",
+          "crud table",
+          "sortable table",
+          "row selection"
+        ],
+        "path": "practices/react-mantine/crud-table.md",
+        "chars": 5906,
+        "url": "nesti://skills/practices/react-mantine/crud-table.md"
+      }
+    ],
+    "pages": [
+      {
+        "slug": "core-package",
+        "title": "Get started",
+        "path": "mantine/pages/core-package.md",
+        "chars": 2140
+      },
+      {
+        "slug": "form-package",
+        "title": "Get started",
+        "path": "mantine/pages/form-package.md",
+        "chars": 1890
+      },
+      {
+        "slug": "dates-getting-started",
+        "title": "Getting started",
+        "path": "mantine/pages/dates-getting-started.md",
+        "chars": 7486
+      },
+      {
+        "slug": "guides-vite",
+        "title": "Usage with Vite",
+        "path": "mantine/pages/guides-vite.md",
+        "chars": 1449
+      },
+      {
+        "slug": "guides-vitest",
+        "title": "Testing with Vitest",
+        "path": "mantine/pages/guides-vitest.md",
+        "chars": 4191
+      },
+      {
+        "slug": "guides-react-router",
+        "title": "Usage with React Router",
+        "path": "mantine/pages/guides-react-router.md",
+        "chars": 2301
+      },
+      {
+        "slug": "guides-typescript",
+        "title": "Usage with TypeScript",
+        "path": "mantine/pages/guides-typescript.md",
+        "chars": 7560
+      },
+      {
+        "slug": "guides-controlled-vs-uncontrolled",
+        "title": "Controlled vs Uncontrolled",
+        "path": "mantine/pages/guides-controlled-vs-uncontrolled.md",
+        "chars": 4875
+      },
+      {
+        "slug": "guides-icons",
+        "title": "Icons libraries",
+        "path": "mantine/pages/guides-icons.md",
+        "chars": 2709
+      },
+      {
+        "slug": "guides-8x-to-9x",
+        "title": "8.x to 9.x migration",
+        "path": "mantine/pages/guides-8x-to-9x.md",
+        "chars": 12337
+      },
+      {
+        "slug": "theming-mantine-provider",
+        "title": "MantineProvider",
+        "path": "mantine/pages/theming-mantine-provider.md",
+        "chars": 12927
+      },
+      {
+        "slug": "theming-theme-object",
+        "title": "Theme object",
+        "path": "mantine/pages/theming-theme-object.md",
+        "chars": 19066
+      },
+      {
+        "slug": "theming-colors",
+        "title": "Colors",
+        "path": "mantine/pages/theming-colors.md",
+        "chars": 16959
+      },
+      {
+        "slug": "theming-color-schemes",
+        "title": "Color schemes",
+        "path": "mantine/pages/theming-color-schemes.md",
+        "chars": 13003
+      },
+      {
+        "slug": "theming-default-props",
+        "title": "Default props",
+        "path": "mantine/pages/theming-default-props.md",
+        "chars": 4233
+      },
+      {
+        "slug": "theming-typography",
+        "title": "Typography",
+        "path": "mantine/pages/theming-typography.md",
+        "chars": 5757
+      },
+      {
+        "slug": "styles-styles-api",
+        "title": "Styles API",
+        "path": "mantine/pages/styles-styles-api.md",
+        "chars": 10658
+      },
+      {
+        "slug": "styles-css-modules",
+        "title": "CSS modules",
+        "path": "mantine/pages/styles-css-modules.md",
+        "chars": 5646
+      },
+      {
+        "slug": "styles-style-props",
+        "title": "Style props",
+        "path": "mantine/pages/styles-style-props.md",
+        "chars": 3498
+      },
+      {
+        "slug": "styles-responsive",
+        "title": "Responsive styles",
+        "path": "mantine/pages/styles-responsive.md",
+        "chars": 9959
+      },
+      {
+        "slug": "styles-postcss-preset",
+        "title": "PostCSS preset",
+        "path": "mantine/pages/styles-postcss-preset.md",
+        "chars": 9909
+      },
+      {
+        "slug": "q-portals-testing",
+        "title": "How can I test Modal/Drawer/Popover components?",
+        "path": "mantine/pages/q-portals-testing.md",
+        "chars": 5296
+      },
+      {
+        "slug": "q-combobox-testing",
+        "title": "How can I test Select/MultiSelect components?",
+        "path": "mantine/pages/q-combobox-testing.md",
+        "chars": 5843
+      }
+    ],
+    "practices": [
+      {
+        "slug": "frontend-design-mantine",
+        "title": "Frontend Visual Design (Mantine)",
+        "url": "nesti://skills/practices/react-mantine/frontend-design.md",
+        "triggers": [
+          "visual design",
+          "ui design",
+          "typography",
+          "color palette",
+          "design system",
+          "look and feel",
+          "redesign",
+          "visual hierarchy"
+        ],
+        "path": "practices/react-mantine/frontend-design.md",
+        "chars": 11095,
+        "replaces": "frontend-design"
+      },
+      {
+        "slug": "minimalist-ui-mantine",
+        "title": "Minimalist UI Direction (Mantine)",
+        "url": "nesti://skills/practices/react-mantine/minimalist-ui.md",
+        "triggers": [
+          "minimalist",
+          "minimal ui",
+          "clean interface",
+          "editorial design",
+          "monochrome",
+          "flat design"
+        ],
+        "path": "practices/react-mantine/minimalist-ui.md",
+        "chars": 10411,
+        "replaces": "minimalist-ui"
+      },
+      {
+        "slug": "senior-security-mantine",
+        "title": "Application Security Engineering (React + Mantine)",
+        "url": "nesti://skills/practices/react-mantine/senior-security.md",
+        "triggers": [
+          "security review",
+          "threat model",
+          "vulnerability",
+          "owasp",
+          "sql injection",
+          "xss",
+          "secure coding",
+          "attack surface",
+          "mass assignment",
+          "sensitive data"
+        ],
+        "path": "practices/react-mantine/senior-security.md",
+        "chars": 24630,
+        "replaces": "senior-security"
+      },
+      {
+        "slug": "tdd-mantine",
+        "title": "Test-Driven Development (React + Mantine)",
+        "url": "nesti://skills/practices/react-mantine/tdd.md",
+        "triggers": [
+          "tdd",
+          "test driven",
+          "red green refactor",
+          "test first",
+          "regression test",
+          "failing test",
+          "test coverage"
+        ],
+        "path": "practices/react-mantine/tdd.md",
+        "chars": 12285,
+        "replaces": "tdd"
       }
     ]
   },

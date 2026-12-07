@@ -33,6 +33,7 @@ load_dotenv()
 
 import skill_catalog  # noqa: E402  (after load_dotenv, like the orchestrator)
 import forge  # noqa: E402
+import frontend_preset  # noqa: E402
 from scripts.oauth import PLATFORM_PROVIDERS, platform_enabled  # noqa: E402
 
 _REQUEST_TIMEOUT = 15
@@ -96,6 +97,10 @@ def check_configuration() -> None:
     except ValueError as exc:
         _fail("NESTI_FORGE", str(exc))
     _ok("NESTI_FORGE", kind)
+    try:
+        _ok("NESTI_FRONTEND", frontend_preset.current().key)
+    except ValueError as exc:
+        _fail("NESTI_FRONTEND", str(exc))
     for name in _REQUIRED_VARS[kind]:
         value = os.environ.get(name, "")
         if not value.strip():
@@ -363,12 +368,21 @@ def check_skill_catalog() -> None:
             "skills/registry.json missing or unreadable – run "
             "scripts/fetch_skills.py and commit skills/",
         )
+    preset = frontend_preset.current()
+    key = preset.registry_key
+    if not isinstance(skill_catalog.load_registry().get(key), dict):
+        _fail(
+            "Vendored skill corpus",
+            f"skills/registry.json has no {key} section – run scripts/fetch_skills.py --only {key} "
+            "and commit skills/",
+        )
+    display_name = preset.display.split()[0]
     _ok(
         "Vendored skill corpus",
-        f"{status['components']} PrimeVue component doc(s), "
+        f"{status['components']} {display_name} component doc(s), "
         f"{status['topics']} Laravel topic(s), "
         f"{status['practices']} practice doc(s) "
-        f"(PrimeVue {status['primevue_version']} / Laravel {status['laravel_branch']})",
+        f"({display_name} {status[f'{key}_version']} / Laravel {status['laravel_branch']})",
     )
 
 

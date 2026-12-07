@@ -30,8 +30,9 @@ def detect_stack(
 ) -> dict:
     """
     Detect which test layers apply to the code at workspace_path.
-    Returns stack ("php" | "vue" | "fullstack" | "unknown"), has_vue, has_php,
-    the list of .vue files found, the Laravel markers is_laravel and
+    Returns stack ("php" | "vue" | "react" | "fullstack" | "unknown"), has_vue, has_php,
+    the list of SPA component files found (vue_files: .vue, or .tsx/.jsx under
+    NESTI_FRONTEND=react-mantine), the Laravel markers is_laravel and
     has_api_routes, and three gates for the change: run_phpunit,
     run_openapi and run_frontend (Vitest → Playwright).
     Pass written_files (the paths the coder just wrote) so the gates follow
@@ -97,7 +98,7 @@ def laravel_bootstrap(repo_path: str, spa_path: str = "", domain_focused: bool =
     Ensure repo_path is a Laravel 13 API with Scramble.
     Three outcomes: a greenfield directory (no artisan, no composer.json) is
     scaffolded as an API-only Laravel app — Sanctum, Scramble and
-    spatie/laravel-permission, no Vue and no frontend assets under resources/
+    spatie/laravel-permission, no SPA and no frontend assets under resources/
     (mode "scaffold"); an existing Laravel app (artisan present) is topped up
     with only the missing configs and Scramble wiring (mode "top-up"); a
     non-Laravel PHP project (composer.json without artisan) is refused with
@@ -106,7 +107,7 @@ def laravel_bootstrap(repo_path: str, spa_path: str = "", domain_focused: bool =
     domain_focused (scaffold only) also adds stemizer/laravel-domain-repositories
     and moves User to app/Domains/User with an auto-bound repository pair.
     spa_path (separated layout, repo_path = the Laravel API folder) tops up
-    that Vue SPA folder with the Vitest/Playwright configs and package.json keys.
+    that SPA folder with the Vitest/Playwright configs and package.json keys.
     The SPA starter kit is not exposed over MCP.
     """
     return tool_laravel_bootstrap(repo_path, spa_path, domain_focused)

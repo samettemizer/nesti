@@ -14,7 +14,7 @@ re-run never duplicates points.
 The orchestrator calls ``main([])`` before polling when memory is enabled.
 Run manually after ``scripts/fetch_skills.py`` when the poller is stopped::
 
-    python scripts/index_skills.py [--force] [--recreate] [--only primevue|laravel]
+    python scripts/index_skills.py [--force] [--recreate] [--only primevue|mantine|laravel|practices]
 """
 
 from __future__ import annotations
@@ -34,6 +34,7 @@ from dotenv import load_dotenv  # noqa: E402
 # Project modules read their environment lazily (at construction, inside
 # main()), so load_dotenv() lives in main(): importing chunk_document for a
 # unit test must not pull the operator's .env into the caller's process.
+import frontend_preset  # noqa: E402
 import skill_catalog  # noqa: E402
 from embedding import get_embedder  # noqa: E402
 from vector_store import PRACTICE_STACK, get_document_memory  # noqa: E402
@@ -136,26 +137,27 @@ def iter_sources(only: str | None = None) -> list[dict]:
     registry = skill_catalog.load_registry()
     sources: list[dict] = []
 
-    primevue = registry.get("primevue") or {}
-    if only in (None, "primevue") and isinstance(primevue, dict):
-        pattern = str(primevue.get("source_pattern", ""))
-        version = str(primevue.get("version", ""))
-        for entry in primevue.get("components") or []:
+    preset = frontend_preset.current()
+    frontend = skill_catalog._frontend_section(registry)
+    if only in (None, preset.registry_key):
+        pattern = str(frontend.get("source_pattern", ""))
+        version = str(frontend.get("version", ""))
+        for entry in frontend.get("components") or []:
             sources.append({
                 "doc_path": entry["path"],
                 "doc_title": entry["name"],
-                "doc_url": skill_catalog._build_url(pattern, slug=entry["slug"]),
-                "source": "primevue",
-                "stack": "vue",
+                "doc_url": entry.get("url") or skill_catalog._build_url(pattern, slug=entry["slug"]),
+                "source": preset.registry_key,
+                "stack": preset.stack,
                 "version": version,
             })
-        for entry in primevue.get("pages") or []:
+        for entry in frontend.get("pages") or []:
             sources.append({
                 "doc_path": entry["path"],
                 "doc_title": entry["slug"].title(),
-                "doc_url": skill_catalog._build_url(pattern, slug=entry["slug"]),
-                "source": "primevue",
-                "stack": "vue",
+                "doc_url": entry.get("url") or skill_catalog._build_url(pattern, slug=entry["slug"]),
+                "source": preset.registry_key,
+                "stack": preset.stack,
                 "version": version,
             })
 
@@ -174,9 +176,8 @@ def iter_sources(only: str | None = None) -> list[dict]:
                 "version": str(entry.get("branch") or laravel.get("branch", "")),
             })
 
-    practices = registry.get("practices") or {}
-    if only in (None, "practices") and isinstance(practices, dict):
-        for entry in practices.get("documents") or []:
+    if only in (None, "practices"):
+        for entry in skill_catalog.effective_practices(registry):
             sources.append({
                 "doc_path": entry["path"],
                 "doc_title": entry["title"],
@@ -200,10 +201,14 @@ def main(argv: list[str] | None = None) -> int:
                         help="re-embed every document, ignoring content hashes")
     parser.add_argument("--recreate", action="store_true",
                         help="drop and recreate the collection first")
-    parser.add_argument("--only", choices=["primevue", "laravel", "practices"],
+    parser.add_argument("--only", choices=["primevue", "mantine", "laravel", "practices"],
                         help="index only one corpus")
     args = parser.parse_args(argv)
     load_dotenv()  # before the singletons below read QDRANT_URL & co.
+    registry_key = frontend_preset.current().registry_key
+    if args.only in ("primevue", "mantine") and args.only != registry_key:
+        print(f"--only {args.only}: NESTI_FRONTEND selects {registry_key}")
+        return 1
 
     memory = get_document_memory()
     embedder = get_embedder()
@@ -227,6 +232,8 @@ def main(argv: list[str] | None = None) -> int:
 
     indexed_hashes = memory.indexed_doc_hashes()
     wanted_paths = {source["doc_path"] for source in sources}
+    # Under --only, a path another corpus still lists (e.g. a pattern stored under practices/) is not stale.
+    registered_paths = {source["doc_path"] for source in iter_sources()} if args.only else wanted_paths
     indexed_docs = skipped = chunk_total = 0
     failures: list[str] = []
 
@@ -267,7 +274,7 @@ def main(argv: list[str] | None = None) -> int:
     # A document that left the registry must not keep answering searches.
     own_prefix = f"{args.only}/" if args.only else ""
     removed = 0
-    for stale in sorted(set(indexed_hashes) - wanted_paths):
+    for stale in sorted(set(indexed_hashes) - registered_paths):
         if own_prefix and not stale.startswith(own_prefix):
             continue
         try:

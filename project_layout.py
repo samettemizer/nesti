@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import forge
+import frontend_preset
 
 logger = logging.getLogger(__name__)
 
@@ -44,15 +45,20 @@ _DEFAULT_PSR4 = {"app/", "database/factories/", "database/seeders/", "tests/"}
 _LISTING_CAP = 200
 _TREE_DEPTH = 4
 
-_LAYOUT_SYSTEM_PROMPT = (
-    "You identify the folders of a web project. Nesti supports exactly one Laravel API "
-    "backend folder and, optionally, one separate Vue single-page application folder. "
-    "Answer with ONE JSON object and nothing else: "
-    '{"backend": "<folder>", "frontend": "<folder>" or null, "reason": "<one sentence>"}. '
-    "Use folder names exactly as listed. backend contains artisan and composer.json. "
-    "frontend is a Vue SPA with its own package.json; use null when there is none. "
-    "A frontend is never a folder inside the backend."
-)
+
+def _layout_system_prompt() -> str:
+    """The layout LLM's system prompt, naming the active frontend preset's SPA."""
+    spa_label = frontend_preset.current().spa_label
+    return (
+        "You identify the folders of a web project. Nesti supports exactly one Laravel API "
+        f"backend folder and, optionally, one separate {spa_label.removesuffix(' SPA')} single-page "
+        "application folder. "
+        "Answer with ONE JSON object and nothing else: "
+        '{"backend": "<folder>", "frontend": "<folder>" or null, "reason": "<one sentence>"}. '
+        "Use folder names exactly as listed. backend contains artisan and composer.json. "
+        f"frontend is a {spa_label} with its own package.json; use null when there is none. "
+        "A frontend is never a folder inside the backend."
+    )
 
 
 class LayoutError(ValueError):
@@ -120,7 +126,7 @@ UNSUPPORTED_WEBSITE = (
 )
 UNSUPPORTED_NOTE = (
     "Nesti does not develop this project: its Laravel application renders its own frontend ({reason}). "
-    "Nesti works only on an API-only Laravel backend, optionally with a separate PrimeVue SPA."
+    "Nesti works only on an API-only Laravel backend, optionally with a separate {spa}."
 )
 # PHP comments are dropped, string literals kept (group 1).
 _PHP_COMMENT = re.compile(r"""('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")|//[^\n]*|\#(?!\[)[^\n]*|/\*.*?\*/""", re.S)
@@ -214,9 +220,11 @@ def spa_dir_for(backend: str) -> str:
 
 
 def _is_spa(path: Path) -> bool:
-    """True for a real (non-symlink) folder without artisan whose package.json depends on vue."""
-    return (path.is_dir() and not path.is_symlink() and not (path / "artisan").exists()
-            and "vue" in _packages(_read_json(path / "package.json")))
+    """True for a real (non-symlink) folder without artisan whose package.json depends on every preset SPA package."""
+    if not path.is_dir() or path.is_symlink() or (path / "artisan").exists():
+        return False
+    packages = _packages(_read_json(path / "package.json"))
+    return all(name in packages for name in frontend_preset.current().spa_packages)
 
 
 def _walk_files(path: Path) -> list[Path]:
@@ -331,8 +339,10 @@ def validate_layout(root: Path, layout: dict) -> None:
         raise LayoutError(f"frontend folder {frontend!r} is a Laravel app")
     if not (front / "package.json").is_file():
         raise LayoutError(f"frontend folder {frontend!r} has no package.json")
-    if "vue" not in _packages(_read_json(front / "package.json")):
-        raise LayoutError(f"frontend folder {frontend!r} does not depend on vue")
+    spa_packages = frontend_preset.current().spa_packages
+    packages = _packages(_read_json(front / "package.json"))
+    if not all(name in packages for name in spa_packages):
+        raise LayoutError(f"frontend folder {frontend!r} does not depend on {' and '.join(spa_packages)}")
 
 
 def _listing(root: Path) -> str:
@@ -375,7 +385,7 @@ def _record(root: Path, layout: dict, resolved_by: str, reason: str) -> dict:
 def _llm_layout(root: Path, llm) -> tuple[dict, str]:
     """Ask *llm* for *root*'s layout, retrying once on an invalid reply (never on a refused website)."""
     user = _listing(root)
-    reply = llm.generate_plan(_LAYOUT_SYSTEM_PROMPT, user)
+    reply = llm.generate_plan(_layout_system_prompt(), user)
     try:
         return _parse_reply(root, reply)
     except UnsupportedProjectError:
@@ -386,7 +396,7 @@ def _llm_layout(root: Path, llm) -> tuple[dict, str]:
             {"role": "assistant", "content": reply},
             {"role": "user", "content": f"Invalid: {exc}. Reply with the corrected JSON object only."},
         ]
-    reply = llm.generate_plan(_LAYOUT_SYSTEM_PROMPT, user, messages=messages)
+    reply = llm.generate_plan(_layout_system_prompt(), user, messages=messages)
     try:
         return _parse_reply(root, reply)
     except UnsupportedProjectError:
@@ -567,7 +577,7 @@ def _summary(backend_dir: str | None, frontend_dir: str | None,
              backend: dict | None, frontend: dict | None) -> list[str]:
     if backend is None:
         return ["The project is empty: the first issue scaffolds the Laravel API in webservice/, and "
-                "the Sakai SPA in frontend/ with NESTI_APP_MODE=spa."]
+                f"the {frontend_preset.current().starter_label} in frontend/ with NESTI_APP_MODE=spa."]
     bp = "" if backend_dir == "." else f"{backend_dir}/"
     sentences = []
     if backend["style"] == "domain":
@@ -594,18 +604,17 @@ def _summary(backend_dir: str | None, frontend_dir: str | None,
         sentences.append("The backend follows Laravel's default application structure; "
                          "no custom domain or module layer was found.")
     if frontend:
+        preset = frontend_preset.current()
         pk = frontend["packages"]
-        parts = [f"vue {pk.get('vue', '?')}", f"primevue {pk.get('primevue', '?')}"]
+        parts = [f"{name} {pk.get(name, '?')}" for name in preset.summary_required]
         if frontend["typescript"]:
             parts.append("TypeScript")
-        if "vue-router" in pk:
-            parts.append("vue-router")
-        if "pinia" in pk:
-            parts.append("Pinia")
+        parts += [label for name, label in preset.summary_optional if name in pk]
         if backend_dir == ".":
             sentences.append(f"Laravel API in the repository root, SPA in {frontend_dir}/ ({', '.join(parts)}).")
         else:
-            sentences.append(f"The frontend is a separate Vue SPA in `{frontend_dir}/` ({', '.join(parts)}).")
+            sentences.append(
+                f"The frontend is a separate {preset.spa_label} in `{frontend_dir}/` ({', '.join(parts)}).")
     else:
         sentences.append("There is no frontend SPA.")
     return sentences

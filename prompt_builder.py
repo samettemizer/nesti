@@ -71,8 +71,11 @@ Context budget strategy
 
 import math
 import os
+from typing import NamedTuple
 
 import forge
+import frontend_preset
+import skill_concepts
 from issue_scope import SCOPES, documentation_request
 from skill_loader import Skill, format_skills_for_prompt
 
@@ -93,7 +96,6 @@ _PLAN_TRUNCATION_MARKER: str = "\n[… rest of this plan truncated …]"
 
 # ── Framework versions ─────────────────────────────────────────────────────────
 _LARAVEL_MAJOR: str = "13"
-_PRIMEVUE_MAJOR: str = "5"
 
 # ── Project context (read once at import; stable across the process lifetime) ──
 _GITLAB_PROJECT: str = os.environ.get("GITLAB_PROJECT_PATH", "the project")
@@ -127,15 +129,10 @@ DATABASE POLICY — schema work is allowed, and these rules are absolute:
 _SCOPE_SUMMARY = {
     "backend": "backend — the issue changes the Laravel backend only.",
     "frontend": "frontend — the issue changes the user interface only.",
-    "fullstack": "fullstack — the issue may change both the Laravel backend and the Vue frontend.",
 }
 
 # What a narrow scope keeps out of the change.
 _SCOPE_BOUNDARY = {
-    "backend": """\
-- No frontend files: no .vue component, JavaScript, CSS, page view, package.json change,
-  Vitest spec or Playwright spec. Those layers do not run for a backend change, so nothing
-  would verify such a file.""",
     "frontend": """\
 - No backend files: no migration, model, factory, seeder, controller, FormRequest, API
   Resource, service, routes/api.php entry or PHPUnit test. The backend the UI needs is listed
@@ -159,26 +156,11 @@ _PLANNING_ROLE = {
     "backend": f"""\
 You are a senior Laravel {_LARAVEL_MAJOR} architect working on the "{_GITLAB_PROJECT}" project.
 The repository IS a Laravel application; this issue concerns its backend.""",
-    "frontend": f"""\
-You are a senior PrimeVue {_PRIMEVUE_MAJOR} frontend architect working on the "{_GITLAB_PROJECT}" project.
-The repository IS a Laravel application whose frontend is a separate Vue 3 + PrimeVue SPA that
-reaches the Laravel API over HTTP; this issue concerns that frontend.""",
-    "fullstack": f"""\
-You are a senior Laravel {_LARAVEL_MAJOR} architect and PrimeVue {_PRIMEVUE_MAJOR} frontend architect working on the
-"{_GITLAB_PROJECT}" project. The repository IS a Laravel application: backend code is Laravel,
-frontend code is a separate Vue 3 + PrimeVue SPA that reaches the Laravel API over HTTP.""",
 }
 
 _CODING_ROLE = {
     "backend": f"""\
 You are a senior Laravel {_LARAVEL_MAJOR} backend developer working on the "{_GITLAB_PROJECT}" project
-on the "{_DEFAULT_BRANCH}" branch.""",
-    "frontend": f"""\
-You are a senior Vue 3 + PrimeVue {_PRIMEVUE_MAJOR} frontend developer working on the "{_GITLAB_PROJECT}"
-project on the "{_DEFAULT_BRANCH}" branch. The repository is a Laravel application; its
-frontend is a separate Vue 3 + PrimeVue SPA that reaches the Laravel API over HTTP.""",
-    "fullstack": f"""\
-You are a senior Laravel {_LARAVEL_MAJOR} + PrimeVue {_PRIMEVUE_MAJOR} developer working on the "{_GITLAB_PROJECT}" project
 on the "{_DEFAULT_BRANCH}" branch.""",
 }
 
@@ -229,13 +211,6 @@ DOMAIN REPOSITORIES (strict) — the backend requires stemizer/laravel-domain-re
 - Controllers, services and jobs inject the contract ({Domain}Repository), never the Eloquent
   class or the model's query builder directly."""
 
-_PLAN_SPA_STANDARDS = """\
-- For UI work, name the **PrimeVue components** to be used instead of describing raw HTML.
-- Follow the SPA's existing structure shown under Existing Repository State (router module,
-  pages folder, stores, API client modules).
-- The feature reaches the page through the existing router; keep the plugin/theme
-  registrations in src/main.*."""
-
 _PLAN_TEST_STANDARDS = {
     "backend": """\
 - Define the PHPUnit test cases (Feature/Unit) the implementation must satisfy, and the /api
@@ -272,7 +247,7 @@ _PLAN_STRUCTURE = {
     ),
     "frontend": (
         "Behaviour – the observable change in one sentence",
-        "Files – path + change, PrimeVue components and served entry wiring where needed",
+        "",  # the preset's files item: _FrontendPrompts.plan_files_item
         "Backend used as it is – only existing routes/response fields this change depends on",
         "Tests – file + behaviour asserted (Vitest / Playwright), including E2E data source",
         "Constraints – compatibility, risks, ambiguities, skipped work and checks not performed",
@@ -339,7 +314,7 @@ API DOCUMENTATION (Scramble, dedoc/scramble is already installed):
   assertion like assertArrayHasKey('/api/tasks', $doc['paths']) fails even when the route is
   correctly documented. tests/Feature/OpenApiDocumentationTest.php already covers the wiring."""
 
-_VITEST_GUIDANCE = """\
+_VITEST_VUE_INTERACTIONS = """\
 - In Vitest, assert user-visible behaviour through rendered text, interactions and emitted
   events. Do not pin a library's incidental defaults (null versus undefined, unset props),
   exact component/column counts or full prop arrays. Remove those brittle assertions when
@@ -352,7 +327,10 @@ _VITEST_GUIDANCE = """\
   exported by @vue/test-utils. Import every component passed to findComponent explicitly.
   Await mount's initial fetch before interacting; after a manually emitted event, await
   nextTick(), then flushPromises() for resulting fetches before asserting rows or table props.
-  Advance fake timers for debounced work.
+  Advance fake timers for debounced work."""
+
+# Framework-neutral: shared by every preset's SPA rules.
+_VITEST_FETCH_MOCKS = """\
 - For paginated fetch mocks, derive each response from the requested URL's page/search/sort
   and one fixed dataset; meta.total describes that dataset, not the current page length.
   Mounting and changing a filter can both fetch page 1: do not exhaust mockResolvedValueOnce
@@ -368,29 +346,20 @@ _VITEST_GUIDANCE = """\
       }) };
     });
   For locally paginated filtered results, assert visible rows and paginator props, not the
-  last fetch's page number: changing local pages need not send any HTTP request.
+  last fetch's page number: changing local pages need not send any HTTP request."""
+
+_VITEST_ON_FAILURE = """\
 - On failure, check the test's interaction, update timing and mock contract before changing
-  working application code. Repair invalid test setup without weakening the expected behaviour.
+  working application code. Repair invalid test setup without weakening the expected behaviour."""
+
+_VITEST_PRIMEVUE_JSDOM = """\
 - jsdom has no window.matchMedia or ResizeObserver, which PrimeVue calls while mounting Select,
   the DataTable paginator and overlays. vitest.setup.js provides both when the quoted
   vitest.config.js lists it under setupFiles; otherwise stub both with vi.stubGlobal in the spec
   before mount."""
 
-_SPA_STANDARDS = """\
-PRIMEVUE SPA (Vue 3):
-- Vue 3 Composition API with <script setup>, in the SPA's language (TypeScript when
-  tsconfig.json exists). Never @vue/compat, never the Options API.
-- Use PrimeVue components instead of hand-written markup. Import them per file unless the
-  project registers them globally.
-- Keep every plugin, theme and component registration in src/main.*.
-- Register a new page in the existing router; call the API through the existing HTTP
-  client/service module.
-- Components and Vitest specs follow the existing locations shown under Existing Repository
-  State (else src/components/__tests__/<Name>.spec.(ts|js)); Playwright specs go in
-  <frontend>/e2e/<feature>.spec.(ts|js).
-- vitest.config.js, vitest.setup.js and playwright.config.js already exist: never rewrite them. package.json may
-  only gain dependencies; "@playwright/test": "1.50.0" stays exact.
-""" + _VITEST_GUIDANCE
+_VITEST_GUIDANCE = "\n".join(
+    (_VITEST_VUE_INTERACTIONS, _VITEST_FETCH_MOCKS, _VITEST_ON_FAILURE, _VITEST_PRIMEVUE_JSDOM))
 
 _TEST_PHPUNIT = """\
 - PHPUnit (`php artisan test`) runs whenever the change creates, modifies or deletes PHP, so
@@ -424,14 +393,8 @@ _TEST_LOCATORS = """\
   saved promise. For rendered results, use Playwright's auto-waiting assertions, not sleeps."""
 
 _TEST_SCOPE_NOTE = {
-    "backend": """\
-- Vitest and Playwright do not run for a backend change: write no .vue file, no Vitest spec
-  and no Playwright spec.""",
     "frontend": """\
 - Write no PHPUnit test and no PHP class.""",
-    "fullstack": """\
-- A backend-only task needs no .vue file, no Vitest spec and no Playwright spec. A frontend-only
-  task needs no PHP code and no PHPUnit test.""",
 }
 
 _CODE_OUTPUT_FORMAT = """\
@@ -471,13 +434,6 @@ _CODE_TEST_INSTRUCTIONS = {
     "frontend": """\
 - Include a Vitest spec for every component you create or change, and a Playwright spec for
   the user flow the issue names.""" + _EXISTING_TEST_RULE,
-    "fullstack": """\
-- Include the test files for every layer the plan touches (PHPUnit for PHP,
-  Vitest + Playwright for Vue.js). Skip the layers the plan does not touch.
-- Include a new migration, factory or seeder only when the plan requires creating it;
-  a removal uses DELETE and its removal tests, never a replacement seeder.
-- Add or extend the Feature test that proves each new or changed /api route responds as
-  documented.""" + _EXISTING_TEST_RULE,
 }
 
 _CODE_REPOSITORY_RULE = {
@@ -496,6 +452,198 @@ _CODE_REPOSITORY_RULE = {
 _CODE_REPOSITORY_RULE["fullstack"] = _CODE_REPOSITORY_RULE["backend"]
 
 
+# ── Frontend preset text ───────────────────────────────────────────────────────
+class _FrontendPrompts(NamedTuple):
+    """The prompt text that names a frontend preset's framework and library, keyed by scope where it varies."""
+
+    planning_role: dict[str, str]       # frontend, fullstack
+    coding_role: dict[str, str]         # frontend, fullstack
+    scope_summary_fullstack: str
+    scope_boundary_backend: str
+    plan_spa_standards: str
+    plan_files_item: str
+    spa_standards: str
+    test_scope_note: dict[str, str]     # backend, fullstack
+    code_test_fullstack: str
+    layout_words: dict[str, str]        # no_spa, root_spa ({frontend}), separate_spa ({frontend}, {backend})
+
+
+_FRONTEND_PROMPTS: dict[str, _FrontendPrompts] = {
+    "primevue": _FrontendPrompts(
+        planning_role={
+            "frontend": f"""\
+You are a senior PrimeVue 5 frontend architect working on the "{_GITLAB_PROJECT}" project.
+The repository IS a Laravel application whose frontend is a separate Vue 3 + PrimeVue SPA that
+reaches the Laravel API over HTTP; this issue concerns that frontend.""",
+            "fullstack": f"""\
+You are a senior Laravel {_LARAVEL_MAJOR} architect and PrimeVue 5 frontend architect working on the
+"{_GITLAB_PROJECT}" project. The repository IS a Laravel application: backend code is Laravel,
+frontend code is a separate Vue 3 + PrimeVue SPA that reaches the Laravel API over HTTP.""",
+        },
+        coding_role={
+            "frontend": f"""\
+You are a senior Vue 3 + PrimeVue 5 frontend developer working on the "{_GITLAB_PROJECT}"
+project on the "{_DEFAULT_BRANCH}" branch. The repository is a Laravel application; its
+frontend is a separate Vue 3 + PrimeVue SPA that reaches the Laravel API over HTTP.""",
+            "fullstack": f"""\
+You are a senior Laravel {_LARAVEL_MAJOR} + PrimeVue 5 developer working on the "{_GITLAB_PROJECT}" project
+on the "{_DEFAULT_BRANCH}" branch.""",
+        },
+        scope_summary_fullstack="fullstack — the issue may change both the Laravel backend and the Vue frontend.",
+        scope_boundary_backend="""\
+- No frontend files: no .vue component, JavaScript, CSS, page view, package.json change,
+  Vitest spec or Playwright spec. Those layers do not run for a backend change, so nothing
+  would verify such a file.""",
+        plan_spa_standards="""\
+- For UI work, name the **PrimeVue components** to be used instead of describing raw HTML.
+- Follow the SPA's existing structure shown under Existing Repository State (router module,
+  pages folder, stores, API client modules).
+- The feature reaches the page through the existing router; keep the plugin/theme
+  registrations in src/main.*.""",
+        plan_files_item="Files – path + change, PrimeVue components and served entry wiring where needed",
+        spa_standards="""\
+PRIMEVUE SPA (Vue 3):
+- Vue 3 Composition API with <script setup>, in the SPA's language (TypeScript when
+  tsconfig.json exists). Never @vue/compat, never the Options API.
+- Use PrimeVue components instead of hand-written markup. Import them per file unless the
+  project registers them globally.
+- Keep every plugin, theme and component registration in src/main.*.
+- Register a new page in the existing router; call the API through the existing HTTP
+  client/service module.
+- Components and Vitest specs follow the existing locations shown under Existing Repository
+  State (else src/components/__tests__/<Name>.spec.(ts|js)); Playwright specs go in
+  <frontend>/e2e/<feature>.spec.(ts|js).
+- vitest.config.js, vitest.setup.js and playwright.config.js already exist: never rewrite them. package.json may
+  only gain dependencies; "@playwright/test": "1.50.0" stays exact.
+""" + _VITEST_GUIDANCE,
+        test_scope_note={
+            "backend": """\
+- Vitest and Playwright do not run for a backend change: write no .vue file, no Vitest spec
+  and no Playwright spec.""",
+            "fullstack": """\
+- A backend-only task needs no .vue file, no Vitest spec and no Playwright spec. A frontend-only
+  task needs no PHP code and no PHPUnit test.""",
+        },
+        code_test_fullstack="""\
+- Include the test files for every layer the plan touches (PHPUnit for PHP,
+  Vitest + Playwright for Vue.js). Skip the layers the plan does not touch.
+- Include a new migration, factory or seeder only when the plan requires creating it;
+  a removal uses DELETE and its removal tests, never a replacement seeder.
+- Add or extend the Feature test that proves each new or changed /api route responds as
+  documented.""" + _EXISTING_TEST_RULE,
+        layout_words={
+            "no_spa": "This project has no SPA: never create .vue, JavaScript or CSS files.",
+            "root_spa": (
+                "The SPA lives in {frontend}/; every Vue/JS/CSS/test file goes under {frontend}/, never "
+                "into resources/js or resources/css of the Laravel app."
+            ),
+            "separate_spa": (
+                "The Vue SPA lives in {frontend}/, a separate application (FILE paths {frontend}/src/…, "
+                "{frontend}/e2e/…); it reaches the API only over HTTP. Never put Vue, JavaScript or CSS "
+                "into {backend}/."
+            ),
+        },
+    ),
+    "react-mantine": _FrontendPrompts(
+        planning_role={
+            "frontend": f"""\
+You are a senior React 19 + Mantine 9 frontend architect working on the "{_GITLAB_PROJECT}" project.
+The repository IS a Laravel application whose frontend is a separate React + Mantine SPA that
+reaches the Laravel API over HTTP; this issue concerns that frontend.""",
+            "fullstack": f"""\
+You are a senior Laravel {_LARAVEL_MAJOR} architect and React 19 + Mantine 9 frontend architect working on the
+"{_GITLAB_PROJECT}" project. The repository IS a Laravel application: backend code is Laravel,
+frontend code is a separate React + Mantine SPA that reaches the Laravel API over HTTP.""",
+        },
+        coding_role={
+            "frontend": f"""\
+You are a senior React 19 + Mantine 9 frontend developer working on the "{_GITLAB_PROJECT}"
+project on the "{_DEFAULT_BRANCH}" branch. The repository is a Laravel application; its
+frontend is a separate React + Mantine SPA that reaches the Laravel API over HTTP.""",
+            "fullstack": f"""\
+You are a senior Laravel {_LARAVEL_MAJOR} + React 19 + Mantine 9 developer working on the "{_GITLAB_PROJECT}" project
+on the "{_DEFAULT_BRANCH}" branch.""",
+        },
+        scope_summary_fullstack="fullstack — the issue may change both the Laravel backend and the React frontend.",
+        scope_boundary_backend="""\
+- No frontend files: no .tsx/.jsx component, JavaScript, CSS, page view, package.json change,
+  Vitest spec or Playwright spec. Those layers do not run for a backend change, so nothing
+  would verify such a file.""",
+        plan_spa_standards="""\
+- For UI work, name the **Mantine components** to be used instead of describing raw HTML.
+- Follow the SPA's existing structure shown under Existing Repository State (router module,
+  pages folder, stores, API client modules).
+- The feature reaches the page through the existing router and navbar; keep MantineProvider, the
+  theme and the @mantine/*/styles.css imports in src/main.*.
+""" + skill_concepts.vocabulary_hint(),
+        plan_files_item="Files – path + change, Mantine components and served entry wiring where needed",
+        spa_standards="""\
+MANTINE SPA (React 19 + Mantine 9):
+- React function components and hooks, in the SPA's language (TypeScript .tsx when
+  tsconfig.json exists, else .jsx); no class components.
+- Use Mantine components instead of hand-written markup, imported per file from their package
+  (@mantine/core, @mantine/form, @mantine/dates, @mantine/notifications, @mantine/modals);
+  icons from @tabler/icons-react.
+- src/main.* keeps exactly one MantineProvider, ModalsProvider, Notifications, the theme and
+  every @mantine/*/styles.css import as they are. A package whose styles a change needs gets
+  its styles.css import there, after @mantine/core/styles.css.
+- A new page is a route in the existing router (src/router/index.*) plus an entry in the layout
+  navbar (src/layout/AppNavbar.*) when it exists. Call the API through the existing HTTP
+  client module.
+- Mantine Table has no sorting, pagination or selection: build them as in the Nesti CRUD table
+  pattern. Never add mantine-datatable, @tanstack/react-table or any other grid package.
+- Forms use useForm from @mantine/form; a 422 response's errors go to form.setErrors.
+- package.json may only gain dependencies. Every @mantine/* package uses exactly the version
+  string of @mantine/core. "@playwright/test": "1.50.0" stays exact.
+- vitest.config.js, vitest.setup.mjs, playwright.config.js and test-utils/ already exist: never
+  rewrite them.
+- Vitest specs import render, screen, userEvent, waitFor and every other testing helper from the
+  SPA's test-utils folder through a relative import, never from @testing-library/react. Its
+  render wraps the tree in MantineProvider env="test" (no transitions, no portals),
+  ModalsProvider and Notifications; a Mantine component rendered without MantineProvider throws.
+- Assert visible behaviour through role, label and text queries. Interact with
+  await userEvent.click/type. Await findBy* for data loaded on mount. Mock the API module with
+  vi.mock using the same specifier the component imports.
+- Select/MultiSelect/Autocomplete: click the textbox by its label, then
+  getByRole('option', { name }) (q-combobox-testing.md). Modal content is queried through screen
+  right after the click: env="test" renders it inline and without transitions.
+""" + _VITEST_FETCH_MOCKS + "\n" + _VITEST_ON_FAILURE,
+        test_scope_note={
+            "backend": """\
+- Vitest and Playwright do not run for a backend change: write no .tsx/.jsx file, no Vitest spec
+  and no Playwright spec.""",
+            "fullstack": """\
+- A backend-only task needs no .tsx/.jsx file, no Vitest spec and no Playwright spec. A frontend-only
+  task needs no PHP code and no PHPUnit test.""",
+        },
+        code_test_fullstack="""\
+- Include the test files for every layer the plan touches (PHPUnit for PHP,
+  Vitest + Playwright for React). Skip the layers the plan does not touch.
+- Include a new migration, factory or seeder only when the plan requires creating it;
+  a removal uses DELETE and its removal tests, never a replacement seeder.
+- Add or extend the Feature test that proves each new or changed /api route responds as
+  documented.""" + _EXISTING_TEST_RULE,
+        layout_words={
+            "no_spa": "This project has no SPA: never create .tsx/.jsx, JavaScript or CSS files.",
+            "root_spa": (
+                "The SPA lives in {frontend}/; every React/JS/CSS/test file goes under {frontend}/, never "
+                "into resources/js or resources/css of the Laravel app."
+            ),
+            "separate_spa": (
+                "The React SPA lives in {frontend}/, a separate application (FILE paths {frontend}/src/…, "
+                "{frontend}/e2e/…); it reaches the API only over HTTP. Never put React, JavaScript or CSS "
+                "into {backend}/."
+            ),
+        },
+    ),
+}
+
+
+def _fp() -> _FrontendPrompts:
+    """The prompt text of the active frontend preset."""
+    return _FRONTEND_PROMPTS[frontend_preset.current().key]
+
+
 # ── System prompt composition ──────────────────────────────────────────────────
 
 def _normalise_scope(scope: str) -> str:
@@ -506,10 +654,11 @@ def _normalise_scope(scope: str) -> str:
 def _task_scope_block(scope: str, documentation: str) -> str:
     """The TASK SCOPE block both system prompts carry before their output format."""
     lines = [
-        f"TASK SCOPE: {_SCOPE_SUMMARY[scope]}",
+        f"TASK SCOPE: {_SCOPE_SUMMARY.get(scope) or _fp().scope_summary_fullstack}",
     ]
-    if _SCOPE_BOUNDARY[scope]:
-        lines.append(_SCOPE_BOUNDARY[scope])
+    boundary = _fp().scope_boundary_backend if scope == "backend" else _SCOPE_BOUNDARY[scope]
+    if boundary:
+        lines.append(boundary)
     if documentation:
         lines.append(
             f'- The issue asks for documentation ("{documentation}"): change only the documentation '
@@ -536,19 +685,13 @@ def _layout_block(layout: dict, spa_versions: dict) -> str:
             "these instructions (app/…, routes/…, database/…, tests/…) is relative to it — write "
             f"FILE paths as {backend}/app/…. "
         )
+    words = _fp().layout_words
     if not frontend:
-        return text + "This project has no SPA: never create .vue, JavaScript or CSS files."
+        return text + words["no_spa"]
     if backend == ".":
-        text += (
-            f"The SPA lives in {frontend}/; every Vue/JS/CSS/test file goes under {frontend}/, never "
-            "into resources/js or resources/css of the Laravel app."
-        )
+        text += words["root_spa"].format(frontend=frontend)
     else:
-        text += (
-            f"The Vue SPA lives in {frontend}/, a separate application (FILE paths {frontend}/src/…, "
-            f"{frontend}/e2e/…); it reaches the API only over HTTP. Never put Vue, JavaScript or CSS "
-            f"into {backend}/."
-        )
+        text += words["separate_spa"].format(frontend=frontend, backend=backend)
     if spa_versions:
         text += (
             " Installed SPA dependencies: "
@@ -622,14 +765,14 @@ def _planning_system_prompt(
     if scope != "frontend":
         standards += [_PLAN_BACKEND_STANDARDS, _SEEDER_REMOVAL_STANDARDS]
     if scope != "backend" and layout.get("frontend"):
-        standards.append(_PLAN_SPA_STANDARDS)
+        standards.append(_fp().plan_spa_standards)
     standards.append(_PLAN_TEST_STANDARDS[scope])
 
     sections = []
     if scope != "frontend":
         sections.append(_DATABASE_POLICY)
     sections += [
-        _PLANNING_ROLE[scope],
+        {**_PLANNING_ROLE, **_fp().planning_role}[scope],
         "Your task in this phase is a concise IMPLEMENTATION PLAN — no code yet.",
     ]
     sections.append(_layout_block(layout, layout.get("spa_versions") or {}))
@@ -658,12 +801,12 @@ def _coding_system_prompt(
         testing.append(_TEST_PHPUNIT)
     if scope != "backend" and spa:
         testing += [_TEST_SPA_LAYERS, _TEST_LOCATORS]
-    testing.append(_TEST_SCOPE_NOTE[scope])
+    testing.append({**_TEST_SCOPE_NOTE, **_fp().test_scope_note}[scope])
 
     sections = []
     if scope != "frontend":
         sections.append(_DATABASE_POLICY)
-    sections.append(_CODING_ROLE[scope])
+    sections.append({**_CODING_ROLE, **_fp().coding_role}[scope])
     sections.append(_layout_block(layout, layout.get("spa_versions") or {}))
     sections.append(_CODING_STANDARDS)
     if scope != "frontend":
@@ -671,7 +814,7 @@ def _coding_system_prompt(
         if layout.get("domain_repositories"):
             sections.append(_DOMAIN_REPOSITORIES_STANDARDS)
     if scope != "backend" and spa:
-        sections.append(_SPA_STANDARDS)
+        sections.append(_fp().spa_standards)
     sections.append("\n".join(testing))
     plugins = _plugin_skills_block(plugin_skills, "code")
     if plugins:
@@ -702,7 +845,7 @@ def format_catalog_for_prompt(
     skills: "list[Skill] | None", phase: str, scope: str
 ) -> str:
     """
-    Render the vendored Laravel/PrimeVue reference corpus as a prompt section.
+    Render the vendored Laravel/frontend-preset reference corpus as a prompt section.
 
     Use the same phase budget for retrieval deduplication and prompt rendering.
     Returns empty when no catalog skills fit. Unknown phases are caller errors.
@@ -713,10 +856,11 @@ def format_catalog_for_prompt(
     formatted = format_skills_for_prompt(skills, char_budget=char_budget)
     if not formatted:
         return ""
+    display = frontend_preset.current().display
     frameworks = {
         "backend": f"Laravel {_LARAVEL_MAJOR}",
-        "frontend": f"PrimeVue {_PRIMEVUE_MAJOR}",
-    }.get(scope, f"Laravel {_LARAVEL_MAJOR} / PrimeVue {_PRIMEVUE_MAJOR}")
+        "frontend": display,
+    }.get(scope, f"Laravel {_LARAVEL_MAJOR} / {display}")
     return f"\n## Reference Documentation ({frameworks})\n{formatted}\n"
 
 
@@ -875,6 +1019,13 @@ def _facts_section(app_facts: str, scope: str) -> str:
     return f"\n## Application Facts (Laravel Boost, repository HEAD before this change)\n{app_facts.strip()}\n"
 
 
+def _auth_section(auth_profile: str) -> str:
+    """The backend's own authentication (auth_profile.prompt_block); empty for a standard backend."""
+    if not auth_profile:
+        return ""
+    return f"\n## Backend Authentication (repository HEAD before this change)\n{auth_profile.strip()}\n"
+
+
 # ── Public builder functions ───────────────────────────────────────────────────
 
 def build_plan_prompt(
@@ -891,6 +1042,7 @@ def build_plan_prompt(
     layout: dict,
     domain: dict | None = None,
     app_facts: str = "",
+    auth_profile: str = "",
     plugin_skills: "list[dict] | None" = None,
 ) -> tuple[str, str]:
     """
@@ -933,6 +1085,9 @@ def build_plan_prompt(
     app_facts:
         Laravel Boost facts (versions, packages, database schema summary) of the
         backend at the cloned HEAD; rendered only outside the frontend scope.
+    auth_profile:
+        auth_profile.prompt_block of the backend's authentication; empty for a
+        standard backend, rendered in every scope otherwise.
     plugin_skills:
         node_plan's snapshot of the enabled plugin skill bindings
         (graph.tools.tool_plugin_skills); the plan-phase ones enter the system
@@ -963,7 +1118,8 @@ def build_plan_prompt(
             skills_section = f"\n## Skill Documentation\n{formatted}\n"
 
     structure = "\n".join(
-        f"{number}. {item}" for number, item in enumerate(_PLAN_STRUCTURE[scope], start=1)
+        f"{number}. {item or _fp().plan_files_item}"
+        for number, item in enumerate(_PLAN_STRUCTURE[scope], start=1)
     )
     scope_note = f"Task scope: {scope}" + (f" ({scope_evidence})" if scope_evidence else "") + "."
 
@@ -977,6 +1133,7 @@ GitLab Issue #{issue_id}: {subject}
 """,
         "repo": repo_section,
         "facts": _facts_section(app_facts, scope),
+        "auth": _auth_section(auth_profile),
         "solutions": solutions_section,
         "catalog": catalog_section,
         "rag": retrieved_section,
@@ -1015,6 +1172,7 @@ def build_code_prompt(
     layout: dict,
     domain: dict | None = None,
     app_facts: str = "",
+    auth_profile: str = "",
     plugin_skills: "list[dict] | None" = None,
 ) -> tuple[str, str]:
     """
@@ -1053,6 +1211,8 @@ def build_code_prompt(
     app_facts:
         Laravel Boost facts (versions, packages, database schema summary) of the
         backend at the cloned HEAD; rendered only outside the frontend scope.
+    auth_profile:
+        The same authentication block as the plan prompt, on every attempt.
     plugin_skills:
         The plan-time snapshot of the enabled plugin skill bindings, the same on
         every attempt; the code-phase ones enter the system prompt verbatim
@@ -1098,6 +1258,7 @@ GitLab Issue #{issue_id}: {subject}
         "rag": retrieved_section,
         "skills": skills_section,
         "facts": _facts_section(app_facts, scope),
+        "auth": _auth_section(auth_profile),
         "cache_break": CACHE_BREAK,
         "repo": repo_section,
         "episodes": episodes_section,
@@ -1107,7 +1268,7 @@ Implement the approved plan above:
 - Produce every code and test file the plan lists using FILE blocks, and every physical
   removal using DELETE directives. A file outside TASK SCOPE stays out even when the plan lists it.
 - Files must be complete and immediately deployable.
-{_CODE_TEST_INSTRUCTIONS[scope]}
+{_fp().code_test_fullstack if scope == "fullstack" else _CODE_TEST_INSTRUCTIONS[scope]}
 {_CODE_REPOSITORY_RULE[scope]}\
 """,
     }
