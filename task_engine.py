@@ -210,7 +210,7 @@ class TaskEngine:
                 f"💥 Graph crashed on issue <b>#{issue_id}</b> – <i>{subject}</i>\n"
                 f"<code>{type(exc).__name__}: {exc}</code>"
             )
-            tool_issue_set_status(issue_id, "new", note=f"AI Developer crashed: {exc}")
+            tool_issue_set_status(issue_id, "new", note=f"Nesti developer crashed: {exc}")
             return False
         finally:
             stats.end()

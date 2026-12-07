@@ -2238,7 +2238,7 @@ rerun.issues[32]["description"] = None
 
 def _mark_failed(iid, author=15, head="h1"):
     issue = rerun.issues[iid]
-    rerun.add_note(iid, "AI Developer failed to produce passing tests (PHPUnit).\n\n"
+    rerun.add_note(iid, "Nesti developer failed to produce passing tests (PHPUnit).\n\n"
                    + nodes.failed_run_marker(issue["title"], issue["description"] or "", head),
                    author=author)
 
@@ -3651,8 +3651,8 @@ with tempfile.TemporaryDirectory(prefix="nesti-g0b-") as _root, \
           "HTTPS mode: the remote URL is token-less and .git/config holds no token after clone + push")
     _cfg = _repo.config_reader()
     check((_cfg.get_value("user", "name"), _cfg.get_value("user", "email"))
-          == ("AI Developer", "nesti@yourdomain.com"),
-          "empty NESTI_GIT_AUTHOR_NAME/EMAIL fall back to AI Developer <nesti@yourdomain.com>")
+          == ("Nesti developer", "nesti@yourdomain.com"),
+          "empty NESTI_GIT_AUTHOR_NAME/EMAIL fall back to Nesti developer <nesti@yourdomain.com>")
 
 # G0b item 2: the auth header goes through the per-call environment; git error text is redacted.
 import git_auth  # noqa: E402

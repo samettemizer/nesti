@@ -85,7 +85,7 @@ def _fetch_skill(url: str) -> tuple[Optional[Skill], Optional[str]]:
         resp = requests.get(
             url,
             timeout=_REQUEST_TIMEOUT,
-            headers={"User-Agent": "AI-Developer-Orchestrator/1.0"},
+            headers={"User-Agent": "Nesti-Developer-Orchestrator/1.0"},
             allow_redirects=True,
         )
         resp.raise_for_status()

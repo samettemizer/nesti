@@ -1,5 +1,5 @@
 """
-graph – LangGraph pipeline for the AI Developer orchestrator,
+graph – LangGraph pipeline for the Nesti developer orchestrator,
 extended with the layered frontend test pipeline
 
 Modules:

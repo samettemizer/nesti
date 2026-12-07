@@ -244,10 +244,8 @@ valid_path() {
     [ ! -e "$path" ] || [ -d "$path" ] || { echo "  exists and is not a directory" >&2; return 1; }
 }
 
-ENV_CREATED=0
 if [ ! -f "$ENV_FILE" ]; then
     cp .env.example "$ENV_FILE"
-    ENV_CREATED=1
     echo "Created .env from .env.example."
 fi
 chmod 600 "$ENV_FILE"
@@ -256,16 +254,12 @@ chmod 600 "$ENV_FILE"
 
 # --- 3. Prompts ----------------------------------------------------------------
 STEP="prompts"
-# Forge choice default: the environment, else github on a fresh install, else the saved forge
+# Forge choice default: the environment, else the saved forge, else .env.example's github
 # (github-enterprise when the saved GitHub URLs are not github.com's).
 if [ -z "${NESTI_FORGE-}" ]; then
-    if [ "$ENV_CREATED" -eq 1 ]; then
-        NESTI_FORGE=github
-    else
-        NESTI_FORGE=$(default_for NESTI_FORGE)
-        if [ "$NESTI_FORGE" = github ] && { [ -n "$(default_for NESTI_GITHUB_URL)" ] || [ -n "$(default_for NESTI_GITHUB_API_URL)" ]; }; then
-            NESTI_FORGE=github-enterprise
-        fi
+    NESTI_FORGE=$(default_for NESTI_FORGE)
+    if [ "$NESTI_FORGE" = github ] && { [ -n "$(default_for NESTI_GITHUB_URL)" ] || [ -n "$(default_for NESTI_GITHUB_API_URL)" ]; }; then
+        NESTI_FORGE=github-enterprise
     fi
 fi
 ask NESTI_FORGE "Forge (github, github-enterprise or gitlab)" valid_forge
@@ -355,10 +349,19 @@ fi
 # Providers: y/N each. Order and active/inactive are changed later in the nesti menu.
 PRIORITY_NOW=$(default_for NESTI_PROVIDER_PRIORITY | tr -d '[:space:]')
 SELECTED="" SELECTED_CONSUMERS=""
-for name in claude chatgpt; do
+for name in claude chatgpt antigravity; do
     def=n
     case ",$PRIORITY_NOW," in *",$name,"*) def=y ;; esac
     if yes_no "Use your $name subscription (consumer; login follows once the containers run)?" "$def"; then
+        if [ "$name" = antigravity ]; then
+            if [ "$INTERACTIVE" -eq 1 ]; then
+                echo "Antigravity login needs the IDE's public OAuth client, e.g. from https://github.com/NoeFabris/opencode-antigravity-auth/blob/main/src/constants.ts"
+            fi
+            ask ANTIGRAVITY_CLIENT_ID "Antigravity OAuth client id" valid_nonempty
+            env_set ANTIGRAVITY_CLIENT_ID "$REPLY_VALUE"
+            ask_secret ANTIGRAVITY_CLIENT_SECRET "Antigravity OAuth client secret" required
+            env_set ANTIGRAVITY_CLIENT_SECRET "$REPLY_VALUE"
+        fi
         SELECTED="$SELECTED $name" SELECTED_CONSUMERS="$SELECTED_CONSUMERS $name"
     fi
 done
@@ -403,10 +406,10 @@ for api in OPENROUTER ANTHROPIC; do
         env_set "${api}_API_ENABLED" false
     fi
 done
-# Kept: current entries still chosen (antigravity and deepseek are not asked), then new picks in question order.
+# Kept: current entries still chosen (deepseek is not asked), then new picks in question order.
 NESTI_PROVIDER_PRIORITY=""
 for name in $(printf '%s' "$PRIORITY_NOW" | tr ',' ' ') $SELECTED; do
-    case " antigravity deepseek $SELECTED " in *" $name "*) ;; *) continue ;; esac
+    case " deepseek $SELECTED " in *" $name "*) ;; *) continue ;; esac
     case ",$NESTI_PROVIDER_PRIORITY," in *",$name,"*) continue ;; esac
     NESTI_PROVIDER_PRIORITY="${NESTI_PROVIDER_PRIORITY:+$NESTI_PROVIDER_PRIORITY,}$name"
 done

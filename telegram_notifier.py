@@ -53,7 +53,7 @@ class TelegramNotifier:
             url = f"{_TELEGRAM_API_BASE}/bot{self.token}/sendMessage"
             payload = {
                 "chat_id": self.chat_id,
-                "text": f"🤖 <b>AI Developer</b>\n\n{message}",
+                "text": f"🤖 <b>Nesti developer</b>\n\n{message}",
                 "parse_mode": "HTML",
             }
             resp = requests.post(url, json=payload, timeout=_REQUEST_TIMEOUT)

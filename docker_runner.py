@@ -8,7 +8,7 @@ Responsibilities:
   export, greenfield bootstrap, Scramble install or starter-kit install — inside the container.
 - Return stdout/stderr and a boolean success flag.
 
-The AI developer never runs code on the host machine directly.
+The Nesti developer never runs code on the host machine directly.
 """
 
 import logging

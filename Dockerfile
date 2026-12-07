@@ -1,4 +1,4 @@
-# Orchestrator image – runs the Python AI Developer agent
+# Orchestrator image – runs the Python Nesti developer agent
 FROM python:3.12-slim
 
 WORKDIR /orchestrator

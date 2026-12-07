@@ -2007,7 +2007,7 @@ def node_commit(state: IssueState) -> dict:
 
     commit_message = (
         f"feat: resolve issue #{issue_id} – {subject}\n\n"
-        f"Automated implementation by AI Developer.\n"
+        f"Automated implementation by Nesti developer.\n"
         f"Closes #{issue_id}"
     )
     pushed = tool_gitlab_commit_and_push(
@@ -2022,7 +2022,7 @@ def node_commit(state: IssueState) -> dict:
             f"💥 Commit/push failed for issue <b>#{issue_id}</b> – "
             f"<i>{subject}</i>\n<code>{pushed['error']}</code>"
         )
-        note = f"AI Developer crashed: {pushed['error']}"
+        note = f"Nesti developer crashed: {pushed['error']}"
         if pushed.get("mr_url") and state.get("base_sha"):
             # The open MR stays until a human acts; re-running every poll would only repeat this note.
             issue = state.get("issue") or {}
@@ -2036,7 +2036,7 @@ def node_commit(state: IssueState) -> dict:
     if not pushed["result"]["pushed"]:
         # Nothing was staged – reopened with the same note.
         logger.warning("Nothing was pushed for issue #%s.", issue_id)
-        tool_issue_set_status(issue_id, "new", note="AI Developer: no files were generated.")
+        tool_issue_set_status(issue_id, "new", note="Nesti developer: no files were generated.")
         logger.debug("← node_commit (nothing pushed)")
         return {"failure_reason": "No files were generated."}
 
@@ -2084,7 +2084,7 @@ def node_commit(state: IssueState) -> dict:
 
     mr_url = mr["result"]["mr_url"]
     tool_issue_set_status(
-        issue_id, "closed", note=f"AI Developer opened {forge.term('mr')}: {mr_url}"
+        issue_id, "closed", note=f"Nesti developer opened {forge.term('mr')}: {mr_url}"
         + (f"\n\n{state['frontend_note']}" if state.get("frontend_note") else ""),
     )
     _notify_plugins(issue_id, subject, mr["result"].get("mr") or {})
@@ -2126,7 +2126,7 @@ def node_failure(state: IssueState) -> dict:
         # node_plan's error: unusable plugin skills or every planning provider exhausted.
         error = state.get("error", "") or "no plan was produced."
         reason = f"Planning failed – {error.splitlines()[0]}"
-        note = f"AI Developer: planning failed.\n{error}"
+        note = f"Nesti developer: planning failed.\n{error}"
         telegram_notify(
             f"❌ Planning failed for issue <b>#{issue_id}</b> – <i>{subject}</i>\n"
             f"<code>{error}</code>\n"
@@ -2136,7 +2136,7 @@ def node_failure(state: IssueState) -> dict:
         layer, failure_output = _last_failure_output(state)
         reason = f"{layer} failed after {attempts} attempt(s)."
         note = (
-            f"AI Developer failed to produce passing tests ({layer}).\n\n"
+            f"Nesti developer failed to produce passing tests ({layer}).\n\n"
             f"{condense(failure_output, _MAX_NOTE_CHARS)}"
         )
         telegram_notify(

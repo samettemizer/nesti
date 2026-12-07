@@ -1,5 +1,5 @@
 """
-main.py – entry point for the AI Developer orchestrator.
+main.py – entry point for the Nesti developer orchestrator.
 
 Usage:
     python main.py            # process one issue and exit
@@ -117,7 +117,7 @@ def main() -> None:
     _setup_logging()
 
     parser = argparse.ArgumentParser(
-        description="AI Developer – autonomous PHP developer powered by Claude Sonnet."
+        description="Nesti developer – autonomous PHP developer powered by Claude Sonnet."
     )
     parser.add_argument(
         "--loop",
@@ -165,7 +165,7 @@ def main() -> None:
     engine = TaskEngine(poll_interval=args.poll_interval if args.loop else 0)
 
     if args.loop:
-        logger.info("AI Developer started in loop mode (poll interval: %ds).", args.poll_interval)
+        logger.info("Nesti developer started in loop mode (poll interval: %ds).", args.poll_interval)
         while True:
             try:
                 engine.run_once()
@@ -177,7 +177,7 @@ def main() -> None:
             logger.info("Waiting %d seconds before next poll …", args.poll_interval)
             time.sleep(args.poll_interval)
     else:
-        logger.info("AI Developer started in single-run mode.")
+        logger.info("Nesti developer started in single-run mode.")
         result = engine.run_once()
         sys.exit(0 if result else 1)
 

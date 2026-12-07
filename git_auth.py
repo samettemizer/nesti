@@ -85,7 +85,7 @@ class GitRepoClient:
                 repo = git.Repo.clone_from(url, target_path, env=self._git_env)
             else:
                 repo = git.Repo.clone_from(url, target_path, branch=self.default_branch, env=self._git_env)
-            name = os.environ.get("NESTI_GIT_AUTHOR_NAME") or "AI Developer"
+            name = os.environ.get("NESTI_GIT_AUTHOR_NAME") or "Nesti developer"
             email = os.environ.get("NESTI_GIT_AUTHOR_EMAIL") or "nesti@yourdomain.com"
             repo.config_writer().set_value("user", "name", name).release()
             repo.config_writer().set_value("user", "email", email).release()
