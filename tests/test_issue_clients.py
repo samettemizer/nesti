@@ -667,6 +667,7 @@ def preflight_checks() -> None:
             getattr(session, method).configure_mock(
                 return_value=response, side_effect=response if isinstance(response, Exception) else None)
         sessions.append(session)
+        client.session, client.base_url = session, "https://gitlab.test"  # the GitLab check's GET /user
         out = io.StringIO()
         with patch.object(forge, "issue_client", return_value=client), \
                 patch.object(ghc, "api_session", return_value=session), contextlib.redirect_stdout(out):
@@ -680,7 +681,8 @@ def preflight_checks() -> None:
     push = {"permissions": {"push": True}}
     heartbeat = "/actions/variables/NESTI_POLL_HEARTBEAT"
     healthy = {"/branches/main": _Response({"name": "main"}),
-               heartbeat: _Response({"name": "NESTI_POLL_HEARTBEAT", "value": "beat"})}
+               heartbeat: _Response({"name": "NESTI_POLL_HEARTBEAT", "value": "beat"}),
+               "/user": _Response({"login": "nesti-bot"})}
     failed, out = run(preflight.check_github, {"permissions": {"push": False}}, healthy)
     check(failed and "FAIL  Token may push" in out, "check_github fails without push permission")
     failed, out = run(preflight.check_github, {**push, "delete_branch_on_merge": False},
@@ -718,6 +720,11 @@ def preflight_checks() -> None:
     failed, out = run(preflight.check_github, push, healthy, {"patch": requests.ConnectionError("down")})
     check(not failed and "WARN  Actions variables – ConnectionError: down;" in out,
           "a connection error in the write probe is a WARN line, not a traceback")
+    failed, out = run(preflight.check_github, {**push, "owner": {"login": "Nesti-Bot", "type": "User"}}, healthy)
+    check(not failed and "WARN  Token owner – nesti-bot owns this personal repository" in out,
+          "check_github warns when the token's user owns the personal repository")
+    failed, out = run(preflight.check_github, {**push, "owner": {"login": "acme", "type": "Organization"}}, healthy)
+    check(not failed and "OK    Token owner – nesti-bot" in out, "an organisation repository names the token owner")
     with patch.dict(os.environ, {"NESTI_GITHUB_REPOSITORY": "owner/repo"}):
         failed, out = run(preflight.check_configuration, {})
     check(failed and "FAIL  NESTI_GITHUB_REPOSITORY configured" in out,
@@ -726,6 +733,13 @@ def preflight_checks() -> None:
     url = "https://gitlab.test/api/v4/projects/ai%2Fhello-world"
     failed, out = run(preflight.check_gitlab, requests.HTTPError(response=_Response({}, 404, url=url)))
     check(failed and f"GET {url} → HTTP 404" in out, "an unreachable project names the URL it fetched")
+    gitlab = {"permissions": {"project_access": {"access_level": 30}}}
+    user = {"/api/v4/user": _Response({"username": "alice"})}
+    failed, out = run(preflight.check_gitlab, {**gitlab, "namespace": {"kind": "user", "path": "alice"}}, user)
+    check(not failed and "WARN  Token owner – alice owns this personal repository" in out,
+          "check_gitlab warns when the token's user owns the personal namespace")
+    failed, out = run(preflight.check_gitlab, {**gitlab, "namespace": {"kind": "group", "path": "alice"}}, user)
+    check(not failed and "OK    Token owner – alice" in out, "a group project names the token owner")
 
 
 def gitlab_default() -> None:

@@ -432,9 +432,33 @@ def _asked(body: str) -> tuple[Question, list[str]] | None:
     return None
 
 
+def _self_reply(mine: list[dict]) -> dict | None:
+    """
+    The newest note by the token's own account answering its latest open question, else None.
+
+    Nesti's own notes carry a marker comment or name Nesti; anything else naming an option is a human
+    reply posted with Nesti's token, which ``answer`` can never accept.
+    """
+    questions = [(n, _asked(n.get("body") or "")) for n in mine]
+    questions = [(n, asked) for n, asked in questions if asked is not None]
+    if not questions:
+        return None
+    latest, (question, options) = max(questions, key=lambda pair: pair[0]["id"])
+    for note in sorted(mine, key=lambda n: n["id"], reverse=True):
+        body = note.get("body") or ""
+        if note["id"] <= latest["id"]:
+            return None
+        if "<!--" not in body and "nesti" not in body.lower() and parse_answer(body, options, question):
+            return note
+    return None
+
+
 def reconcile(client) -> dict:
-    """Resume answered domain and scaffold questions, re-ask unmatched replies, report the waiting ones."""
-    summary: dict = {"resumed": [], "asked": [], "waiting": [], "errors": []}
+    """
+    Resume answered domain and scaffold questions, re-ask unmatched replies, report the waiting ones
+    and the replies posted with Nesti's own token (``self_replies``), which never resume an issue.
+    """
+    summary: dict = {"resumed": [], "asked": [], "waiting": [], "errors": [], "self_replies": []}
     issues = client.list_issues(state="opened", labels=[client.issue_label, client.pause_label])
     if not issues:
         return summary
@@ -446,7 +470,11 @@ def reconcile(client) -> dict:
             mine = [n for n in notes if n.get("author_id") == user_id]
             latest = max(mine, key=lambda n: n["id"]) if mine else None
             asked = _asked(latest.get("body") or "") if latest else None
-            if latest is None or asked is None:
+            if asked is None:
+                own = _self_reply(mine)
+                if own is not None:
+                    summary["self_replies"].append(
+                        {"issue_id": iid, "note_id": own["id"], "author": own.get("author")})
                 continue
             question, options = asked
             if not any(n.get("trusted") is True and n.get("author_id") != user_id and n["id"] > latest["id"]

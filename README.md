@@ -159,6 +159,10 @@ nesti update --check   # installed vs latest release; exit 0 up to date, 3 updat
 nesti update           # fast-forward to the latest release, rebuild, restart, refresh .venv
 ```
 
+### GitLab
+
+- Use a **dedicated bot account** (e.g. a project access token), not a maintainer's personal account.
+
 ### GitHub
 
 Set `NESTI_FORGE=github` and fill the `NESTI_GITHUB_*` block of `.env.example`:

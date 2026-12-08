@@ -484,9 +484,9 @@ if [ "$NESTI_FORGE" = github ]; then
     github_check labels || die "GitHub check failed."
 else
     STEP="GitLab check"
-    NESTI_GL_TOKEN=$GITLAB_TOKEN NESTI_GL_URL=$GITLAB_URL NESTI_GL_PROJECT=$GITLAB_PROJECT_PATH \
+    GL_LOGIN=$(NESTI_GL_TOKEN=$GITLAB_TOKEN NESTI_GL_URL=$GITLAB_URL NESTI_GL_PROJECT=$GITLAB_PROJECT_PATH \
     NESTI_GL_LABEL=$NESTI_ISSUE_LABEL NESTI_GL_VERIFY=$(default_for GITLAB_SSL_VERIFY) \
-    "${PYTHON[@]}" - <<'PY' || die "GitLab check failed."
+    "${PYTHON[@]}" - <<'PY'
 import json, os, ssl, sys, urllib.error, urllib.parse, urllib.request
 
 base = os.environ["NESTI_GL_URL"] + "/api/v4"
@@ -520,16 +520,26 @@ if level < 30:
     sys.exit(f"  access level {level} on {info['path_with_namespace']}; Developer (30) or higher is required")
 if not info.get("issues_enabled"):
     sys.exit("  issues are disabled on this project")
-print(f"GitLab: {info['web_url']} (access level {level})")
+login = call("GET", "/user")["username"]
+print(f"GitLab: {info['web_url']} (access level {level}, token owner '{login}')", file=sys.stderr)
 if info.get("empty_repo"):
-    print("  The repository is empty: Nesti will create the first commit.")
+    print("  The repository is empty: Nesti will create the first commit.", file=sys.stderr)
 labels = call("GET", f"/projects/{project}/labels?search={urllib.parse.quote(label)}&per_page=100")
 if any(item["name"] == label for item in labels):
-    print(f"  Label '{label}' exists.")
+    print(f"  Label '{label}' exists.", file=sys.stderr)
 else:
     call("POST", f"/projects/{project}/labels", {"name": label, "color": "#1f75cb"})
-    print(f"  Label '{label}' created.")
+    print(f"  Label '{label}' created.", file=sys.stderr)
+print(login, end="")
 PY
+    ) || die "GitLab check failed."
+    # A personal token makes the maintainer's own replies look like Nesti's notes (domain answers never resolve).
+    if [ "$INTERACTIVE" -eq 1 ]; then
+        yes_no "Is '$GL_LOGIN' a dedicated bot account for Nesti?" n \
+            || die "use a dedicated bot account's token: with a personal token your own replies count as Nesti's notes."
+    else
+        echo "Warning: '$GL_LOGIN' must be a dedicated bot account; with a personal token your own replies count as Nesti's notes." >&2
+    fi
 fi
 
 # --- 5. Project checkout ---------------------------------------------------------

@@ -208,11 +208,30 @@ def _project_info(client, label: str) -> dict:
         _fail(label, f"{type(exc).__name__}: {exc}")
 
 
+def _check_token_owner(login: str | None, owner: str, personal: bool) -> None:
+    """Warn when the token's user owns the personal namespace of the project: its replies are ignored."""
+    if not login:
+        _warn("Token owner", "GET /user failed; Nesti needs a dedicated bot account's token")
+    elif personal and login.lower() == owner.lower():
+        _warn("Token owner", f"{login} owns this personal repository: the token likely belongs to a personal "
+                             "account; Nesti needs a dedicated bot account (replies from it are ignored)")
+    else:
+        _ok("Token owner", login)
+
+
 def check_gitlab() -> None:
     print("\n── GitLab ──")
-    project = _project_info(forge.issue_client(), "GitLab project reachable")
+    client = forge.issue_client()
+    project = _project_info(client, "GitLab project reachable")
     _ok("GitLab project", project["path_with_namespace"])
     _ok("Default branch", project.get("default_branch") or "(empty repository)")
+    try:
+        response = client.session.get(f"{client.base_url}/api/v4/user", timeout=_REQUEST_TIMEOUT)
+        login = response.json().get("username") if response.ok else None
+    except Exception:  # pylint: disable=broad-except
+        login = None
+    namespace = project.get("namespace") or {}
+    _check_token_owner(login, namespace.get("path") or "", namespace.get("kind") == "user")
 
     permissions = project.get("permissions") or {}
     levels = [
@@ -251,6 +270,13 @@ def check_github() -> None:
 
     branch, base = forge.default_branch(), f"{api_url()}/repos/{forge.path()}"
     with api_session() as session:
+        try:
+            response = session.get(f"{api_url()}/user", timeout=_REQUEST_TIMEOUT)
+            login = response.json().get("login") if response.ok else None
+        except Exception:  # pylint: disable=broad-except
+            login = None
+        owner = repo.get("owner") or {}
+        _check_token_owner(login, owner.get("login") or "", owner.get("type") == "User")
         if _github_get(session, f"{base}/branches/{quote(branch)}", "Target branch exists", (404,)).ok:
             _ok("Target branch", branch)
         else:

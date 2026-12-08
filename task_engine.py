@@ -65,6 +65,7 @@ class TaskEngine:
         self._instance = f"{socket.gethostname()}-{secrets.token_hex(3)}"
         self._foreign_polls = 0
         self._heartbeat_failing = False
+        self._self_replies_seen: set[tuple[int, int]] = set()
 
     def _check_other_pollers(self) -> None:
         """Swap the project's poll heartbeat; warn once per streak of another live poller."""
@@ -113,6 +114,17 @@ class TaskEngine:
             r = questions["result"]
             logger.info("Issue questions: resumed %s, asked again %s, waiting %s, errors %s",
                         r["resumed"], r["asked"], r["waiting"], r["errors"])
+            for reply in r["self_replies"]:
+                if (reply["issue_id"], reply["note_id"]) in self._self_replies_seen:
+                    continue
+                self._self_replies_seen.add((reply["issue_id"], reply["note_id"]))
+                message = (
+                    f"Issue #{reply['issue_id']}: the reply by {reply['author']} was ignored because it "
+                    f"comes from the {forge.term('forge')} token's own account; Nesti needs a dedicated "
+                    f"bot account."
+                )
+                logger.warning(message)
+                telegram_notify(f"⚠️ {html.escape(message)}")
 
         # ── 2. Fetch next pending issue ───────────────────────────────────
         listing = tool_issue_list_pending()

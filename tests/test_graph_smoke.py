@@ -3257,6 +3257,23 @@ check(r["asked"] == [41] and len(http2.notes[41]) == 3 and "previous reply" in h
 check(r["resumed"] == r["waiting"] == r["errors"] == []
       and http2.issues[42]["labels"] == ["nesti", "nesti::pause"] and len(http2.notes[42]) == 1,
       "a manual pause is never lifted or commented")
+check(r["self_replies"] == [], "a human reply from another account is no self-reply")
+http5 = _IssueHTTP()
+_opts = ["Announcements", "Members"]
+http5.add_issue(45, ["nesti", "nesti::pause"])
+http5.add_note(45, issue_domain.format_question(_opts), author=15)
+_own = http5.add_note(45, "2", author=15)
+http5.add_issue(46, ["nesti", "nesti::pause"])
+http5.add_note(46, issue_domain.format_question(_opts), author=15)
+http5.add_note(46, issue_domain.format_question(_opts, retry=True), author=15)
+http5.add_issue(47, ["nesti", "nesti::pause"])
+http5.add_note(47, issue_domain.format_question(_opts), author=15)
+http5.add_note(47, "Nesti does not develop this project: Members renders Blade views.", author=15)
+r = issue_domain.reconcile(http5.client())
+check(r["self_replies"] == [{"issue_id": 45, "note_id": _own["id"], "author": None}]
+      and r["resumed"] == r["asked"] == r["errors"] == [] and r["waiting"] == [46]
+      and http5.issues[45]["labels"] == ["nesti", "nesti::pause"] and len(http5.notes[45]) == 2,
+      "a reply posted with Nesti's own token is reported, never resumed; Nesti's retry and refusal notes are not")
 
 # ═════ Scenario 35: webservice scaffold, .frontend SPA, starter kit, empty repository ═════
 print("\n── Scenario 35: starter kit, layouts and empty-repository start ──")
@@ -4287,12 +4304,23 @@ task_engine.tool_issue_list_pending = lambda: {
     "result": [{"id": 111, "subject": "Wrapper test", "description": "d"}]}
 task_engine.tool_issue_set_status = nodes.tool_issue_set_status
 task_engine.tool_issue_reconcile_questions = lambda: {
-    "success": True, "result": {"resumed": [], "asked": [], "waiting": [], "errors": []}}
+    "success": True, "result": {"resumed": [], "asked": [], "waiting": [], "errors": [], "self_replies": []}}
 engine = task_engine.TaskEngine()
 check(engine.run_once() is True, "run_once returns True when MR opened")
 check(calls["docker"] == 1, "graph executed via wrapper")
 task_engine.tool_issue_list_pending = lambda: {"success": True, "result": []}
 check(engine.run_once() is False, "run_once returns False when no pending issues")
+_self_alerts: list = []
+_quiet_reconcile = task_engine.tool_issue_reconcile_questions
+task_engine.tool_issue_reconcile_questions = lambda: {
+    "success": True, "result": {"resumed": [], "asked": [], "waiting": [], "errors": [],
+                                "self_replies": [{"issue_id": 45, "note_id": 7, "author": "maintainer"}]}}
+with patch.object(task_engine, "telegram_notify", _self_alerts.append):
+    engine.run_once()
+    engine.run_once()
+task_engine.tool_issue_reconcile_questions = _quiet_reconcile
+check(len(_self_alerts) == 1 and "#45" in _self_alerts[0] and "dedicated bot account" in _self_alerts[0],
+      "a reply from the token's own account alerts once per issue note, not every poll")
 
 # ═════ Duplicate-poller warning (heartbeat in a GitLab CI/CD variable) ═════
 print("\n── Duplicate-poller heartbeat ──")
