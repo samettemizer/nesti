@@ -1,21 +1,24 @@
 """
 scripts/oauth.py - Nesti provider CLI ("nesti /provider", "nesti /usage").
 
-OpenRouter model management:
-    nesti /provider models openrouter [search] [--json]
-    nesti /provider openrouter models [search] [--json]
-    nesti /provider model openrouter [model-id|--reset]
+Model management (openrouter, claude, chatgpt, antigravity):
+    nesti /provider models <name> [search] [--json]
+    nesti /provider <name> models [search] [--json]
+    nesti /provider model <name> [model-id|--reset|--json]
 
-The public catalog lists text-input/text-output model IDs, context sizes and
-indicative USD prices per million tokens. It never makes an inference call.
-Model selection is shared by planning and coding, persists without a TTL at
-nesti:provider:model:openrouter, and overrides OPENROUTER_MODEL. A running
-orchestrator reads it on each OpenRouter call; --reset restores the environment
-setting. No implicit model is selected and no API enable flag is changed.
-If Redis cannot be read, inference fails closed rather than billing a different
-model. OAuth credentials remain consumer-only; /usage also reads OpenRouter's
-API-key USD budget. Provider/model --json output is a credential-free host-menu
-transport. Browsing never changes the selected model or enables billing.
+OpenRouter lists its public catalog: text-input/text-output model IDs, context
+sizes and indicative USD prices per million tokens. A consumer subscription
+lists the models its stored session can use, fetched live with that session
+(renewed and saved first); they carry no per-token price. Listing never makes
+an inference call. A selection is shared by planning and coding, persists
+without a TTL at nesti:provider:model:<name>, and overrides the provider's
+.env model (OPENROUTER_MODEL, NESTI_CLAUDE_CONSUMER_MODEL → ANTHROPIC_MODEL,
+NESTI_CHATGPT_MODEL, NESTI_ANTIGRAVITY_MODEL). A running orchestrator reads it
+on each call; --reset restores the environment setting. No implicit OpenRouter
+model is selected and no API enable flag is changed. If Redis cannot be read,
+inference fails closed rather than using a different model. /usage also reads
+OpenRouter's API-key USD budget. Provider/model --json output is a
+credential-free host-menu transport.
 
 Provider status as of 2026-09-20 (see RISK_NOTICES below for citations):
 
@@ -71,7 +74,17 @@ _INACTIVE_KEY = "nesti:provider:inactive"
 PRIORITY_PROVIDERS = ("claude", "chatgpt", "antigravity", "openrouter", "deepseek", "anthropic")
 PLATFORM_PROVIDERS = ("openrouter", "deepseek", "anthropic")
 _API_ENABLED_DEFAULTS = {"openrouter": "false", "deepseek": "true", "anthropic": "false"}
-MODEL_ENV_VARS = {"openrouter": "OPENROUTER_MODEL"}
+# Environment model settings per provider, first non-empty wins; a `nesti /provider model` selection overrides them.
+MODEL_ENV_VARS = {
+    "openrouter": ("OPENROUTER_MODEL",),
+    "claude": ("NESTI_CLAUDE_CONSUMER_MODEL", "ANTHROPIC_MODEL"),
+    "chatgpt": ("NESTI_CHATGPT_MODEL",),
+    "antigravity": ("NESTI_ANTIGRAVITY_MODEL",),
+}
+# Used when no selection and no environment setting exist; absent = empty (openrouter: none, antigravity: agy's own).
+_MODEL_DEFAULTS = {"claude": "claude-sonnet-4-6", "chatgpt": "gpt-6.1-sol"}
+# Consumer model lists: at most this many seconds per request / agy session.
+_MODEL_LIST_TIMEOUT = 30
 OPENROUTER_API_BASE = "https://openrouter.ai/api/v1"
 # The official Antigravity CLI: installed into the nesti_antigravity_data volume
 # (mounted at /root/.gemini), next to its Google credential and settings.
@@ -108,6 +121,13 @@ class ConsumerProvider(Protocol):
         returns the updated dict; returns the input
         unchanged when nothing had to be renewed. Callers persist the result
         when it differs so the renewed credential outlives the process.
+        """
+        ...
+
+    def list_models(self, token_data: Dict[str, Any]) -> list[dict]:
+        """Models this signed-in session can use, as listing rows (see _consumer_model_rows).
+
+        *token_data* must already be fresh (list_consumer_models renews and saves it first).
         """
         ...
 
@@ -170,6 +190,33 @@ def _window_usage(windows: list[dict[str, Any]], source: str) -> Dict[str, Any]:
     }
 
 
+def _consumer_model_rows(
+    models: object, id_key: str, name_key: str, context_key: str | None, source: str
+) -> list[dict]:
+    """Listing rows for a subscription's models; malformed entries are skipped.
+
+    Rows keep the OpenRouter keys; prices are None and ``free`` False because a
+    subscription bills its quota, not a per-token USD price. An id that is not
+    plain printable text is skipped: it could not be shown or selected safely.
+    """
+    if not isinstance(models, list):
+        raise RuntimeError(f"{source} returned an invalid model list.")
+    rows = []
+    for model in models:
+        if not isinstance(model, dict):
+            continue
+        model_id = model.get(id_key)
+        if not isinstance(model_id, str) or not model_id or _display_text(model_id) != model_id:
+            continue
+        context = model.get(context_key) if context_key else None
+        rows.append({
+            "id": model_id, "name": _display_text(model.get(name_key)),
+            "context": context if type(context) is int and context > 0 else None,
+            "input_price": None, "output_price": None, "free": False,
+        })
+    return rows
+
+
 class ClaudeProvider:
     """
     Claude Pro/Max via the same public OAuth client (client_id) and
@@ -187,6 +234,7 @@ class ClaudeProvider:
     _AUTH_URL = "https://claude.ai/oauth/authorize"
     _TOKEN_URL = "https://platform.claude.com/v1/oauth/token"
     _USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
+    _MODELS_URL = "https://api.anthropic.com/v1/models"
     _REDIRECT_URI = "https://platform.claude.com/oauth/code/callback"
     _SCOPES = "user:inference user:profile user:sessions:claude_code user:mcp_servers"
     # The token endpoint has been observed taking 40-60s under load; the
@@ -318,6 +366,24 @@ class ClaudeProvider:
             if (window := payload.get(key)) and window.get("utilization") is not None
         ]
         return _window_usage(windows, self._USAGE_URL)
+
+    def list_models(self, token_data: Dict[str, Any]) -> list[dict]:
+        """GET /v1/models with the same OAuth headers ClaudeConsumerClient sends."""
+        resp = requests.get(
+            self._MODELS_URL,
+            params={"limit": 1000},
+            headers={
+                "Authorization": f"Bearer {token_data.get('access_token')}",
+                "anthropic-version": "2023-06-01",
+                "anthropic-beta": "oauth-2025-04-20",
+            },
+            timeout=_MODEL_LIST_TIMEOUT,
+        )
+        if not resp.ok:
+            raise RuntimeError(f"{self.name} model list request failed (HTTP {resp.status_code}).")
+        payload = resp.json()
+        models = payload.get("data") if isinstance(payload, dict) else None
+        return _consumer_model_rows(models, "id", "display_name", "max_input_tokens", self.name)
 
 
 def agy_binary() -> str | None:
@@ -559,6 +625,7 @@ class AntigravityProvider:
     QUESTION = "Sign in with your Google account (the only option)? [y/N] "
     _LOGOUT_TIMEOUT = 30
     _OUTPUT_TAIL = 400
+    _ACP_AUTH_REQUIRED = -32000
 
     def fresh_credentials(self, token_data: Dict[str, Any]) -> Dict[str, Any]:
         """agy renews its own tokens; the stored marker never changes."""
@@ -606,6 +673,24 @@ class AntigravityProvider:
         with AcpConnection(binary, self._LOGOUT_TIMEOUT) as acp:
             acp.request("logout", {})
 
+    def list_models(self, token_data: Dict[str, Any]) -> list[dict]:
+        """`models.availableModels` of a fresh ACP session (`initialize` → `session/new`); no prompt is sent."""
+        binary = agy_binary()
+        if binary is None:
+            raise RuntimeError("the Antigravity CLI (agy) is not installed; run 'nesti /provider login antigravity'.")
+        with AcpConnection(binary, _MODEL_LIST_TIMEOUT) as acp:
+            try:
+                session = acp.request("session/new", {"cwd": acp.cwd, "mcpServers": []})
+            except AcpError as exc:
+                if exc.code == self._ACP_AUTH_REQUIRED:
+                    raise RuntimeError(
+                        f"agy is not signed in ({exc.message}); run 'nesti /provider login antigravity'."
+                    ) from exc
+                raise
+        models = session.get("models")
+        available = models.get("availableModels") if isinstance(models, dict) else None
+        return _consumer_model_rows(available, "modelId", "name", None, "agy")
+
 
 class ChatGPTProvider:
     """
@@ -635,6 +720,11 @@ class ChatGPTProvider:
     # What the official Codex CLI's /status reads (openai/codex,
     # backend-client rate_limit_status_url). Undocumented, like Claude's.
     _USAGE_URL = "https://chatgpt.com/backend-api/wham/usage"
+    # The Codex backend's model catalog requires a Codex CLI semver (missing/invalid → HTTP 400)
+    # and offers newer models only to newer clients: one pinned release (openai/codex rust-v0.174.0).
+    _MODELS_URL = "https://chatgpt.com/backend-api/codex/models"
+    _CLIENT_VERSION = "0.174.0"
+    _ORIGINATOR = "codex_cli_rs"
     _REDIRECT_URI = "http://localhost:1455/auth/callback"
     _SCOPES = "openid profile email offline_access"
 
@@ -791,6 +881,34 @@ class ChatGPTProvider:
         ]
         return _window_usage(windows, self._USAGE_URL)
 
+    def list_models(self, token_data: Dict[str, Any]) -> list[dict]:
+        """The Codex catalog (`models[]`: slug, display_name, context_window), picker and hidden models, by priority."""
+        account_id = token_data.get("account_id")
+        if not account_id:
+            raise RuntimeError("stored session carries no account_id — run 'nesti /provider login chatgpt' again.")
+        resp = requests.get(
+            self._MODELS_URL,
+            params={"client_version": self._CLIENT_VERSION},
+            headers={
+                "Authorization": f"Bearer {token_data.get('access_token')}",
+                "chatgpt-account-id": account_id,
+                "originator": self._ORIGINATOR,
+                "Accept": "application/json",
+            },
+            timeout=_MODEL_LIST_TIMEOUT,
+        )
+        if not resp.ok:
+            raise RuntimeError(f"{self.name} model list request failed (HTTP {resp.status_code}).")
+        payload = resp.json()
+        models = payload.get("models") if isinstance(payload, dict) else None
+        if isinstance(models, list):
+            # visibility "list" = Codex picker, "hide" = usable by id; "none" is not offered.
+            models = sorted(
+                (m for m in models if isinstance(m, dict) and m.get("visibility") != "none"),
+                key=lambda m: m["priority"] if type(m.get("priority")) is int else sys.maxsize,
+            )
+        return _consumer_model_rows(models, "slug", "display_name", "context_window", self.name)
+
     @staticmethod
     def _window_label(seconds: int) -> str:
         """'7 Day' / '5 Hour' for a window length, matching Claude's labels."""
@@ -809,9 +927,9 @@ PROVIDERS: Dict[str, ConsumerProvider] = {
 
 
 def list_provider_models(provider_name: str, search: str = "") -> list[dict]:
-    """Fetch selectable text models from the provider's live public catalog."""
-    if provider_name not in MODEL_ENV_VARS:
-        raise ValueError(f"Model discovery is not supported for '{provider_name}'. Supported: openrouter")
+    """Fetch selectable text models from OpenRouter's live public catalog."""
+    if provider_name != "openrouter":
+        raise ValueError(f"Catalog discovery is not supported for '{provider_name}'. Supported: openrouter")
     response = requests.get(
         f"{OPENROUTER_API_BASE}/models",
         params={"output_modalities": "text", "input_modalities": "text"},
@@ -957,13 +1075,31 @@ class TokenStore:
             self._memory[_INACTIVE_KEY] = value
 
 
-def configured_model(store: TokenStore, provider_name: str) -> str:
-    """Resolve CLI selection before environment; never guess during a Redis outage."""
+def model_setting(store: TokenStore, provider_name: str) -> tuple[str, str]:
+    """``(model, source)``: the `nesti /provider model` selection, else the first non-empty
+    MODEL_ENV_VARS setting, else _MODEL_DEFAULTS ("" = none). Never guesses during a Redis outage."""
     if provider_name not in MODEL_ENV_VARS:
-        raise ValueError(f"Model selection is not supported for '{provider_name}'. Supported: openrouter")
+        raise ValueError(
+            f"Model selection is not supported for '{provider_name}'. Supported: {', '.join(MODEL_ENV_VARS)}"
+        )
     if not store.available:
         raise RuntimeError("Cannot read model selection: Redis is unavailable.")
-    return store.get_model(provider_name) or os.environ.get(MODEL_ENV_VARS[provider_name], "").strip()
+    try:
+        selected = store.get_model(provider_name)
+    except redis.RedisError as exc:
+        raise RuntimeError(f"Cannot read model selection: {exc}") from exc
+    if selected:
+        return selected, f"'nesti /provider model {provider_name}'"
+    for var in MODEL_ENV_VARS[provider_name]:
+        value = os.environ.get(var, "").strip()
+        if value:
+            return value, var
+    return _MODEL_DEFAULTS.get(provider_name, ""), "default"
+
+
+def configured_model(store: TokenStore, provider_name: str) -> str:
+    """The effective model of *provider_name* (see model_setting)."""
+    return model_setting(store, provider_name)[0]
 
 
 def platform_enabled(name: str) -> bool:
@@ -998,11 +1134,26 @@ def fetch_usage(store: TokenStore, name: str, token_data: Dict[str, Any]) -> Dic
     """
     provider = PROVIDERS[name]
     if provider.usage_needs_fresh_credentials:
-        fresh = provider.fresh_credentials(token_data)
-        if fresh != token_data:
-            store.save_token(name, fresh)
-        token_data = fresh
+        token_data = _fresh_session(store, name, token_data)
     return provider.get_usage(token_data)
+
+
+def _fresh_session(store: TokenStore, name: str, token_data: Dict[str, Any]) -> Dict[str, Any]:
+    """*token_data* renewed by its provider, saved first when it changed."""
+    fresh = PROVIDERS[name].fresh_credentials(token_data)
+    if fresh != token_data:
+        store.save_token(name, fresh)
+    return fresh
+
+
+def list_consumer_models(store: TokenStore, name: str, search: str = "") -> list[dict]:
+    """Models the stored *name* session can use (listing rows), fetched live; case-insensitive id/name *search*."""
+    token_data = store.get_token(name)
+    if not token_data:
+        raise RuntimeError(f"{name} is not signed in; run 'nesti /provider login {name}'.")
+    rows = PROVIDERS[name].list_models(_fresh_session(store, name, token_data))
+    query = search.casefold()
+    return [row for row in rows if not query or query in f"{row['id']} {row['name']}".casefold()]
 
 
 # ---------------------------------------------------------
@@ -1016,11 +1167,12 @@ def print_help() -> None:
     print("  /provider [--json]                     List provider status (host menu opens a chooser)")
     print("  /provider login <name>                 Log in to a consumer provider")
     print("  /provider logout <name>                Log out of a consumer provider")
-    print("  /provider models <name> [search]       List text models and USD prices per 1M tokens")
+    print("  /provider models <name> [search]       List models: OpenRouter catalog with USD prices per 1M tokens,")
+    print("                                         or what a signed-in claude/chatgpt/antigravity session can use")
     print("  /provider <name> models [search]       Alias for models-first; both accept --json")
-    print("  /provider model <name>                 Show the selected planner/coder model")
-    print("  /provider model <name> <model-id>      Persist a model selection (currently: openrouter)")
-    print("  /provider model <name> --reset        Restore the environment model setting")
+    print("  /provider model <name> [--json]        Show the effective planner/coder model")
+    print("  /provider model <name> <model-id>      Persist a model selection (openrouter, claude, chatgpt, antigravity)")
+    print("  /provider model <name> --reset         Restore the environment model setting")
     print("  /provider priority [--json]            Show the order of authenticated consumers and enabled Platform APIs")
     print("  /provider priority <a,b,...>           Put these providers first, in this order (next issue)")
     print("  /provider priority --reset             Restore the NESTI_PROVIDER_PRIORITY order")
@@ -1070,8 +1222,17 @@ def _model_metadata(model: dict) -> dict:
     }
 
 
-def _cmd_provider_models(provider_name: str, search: str = "", json_output: bool = False) -> None:
-    models = [_model_metadata(model) for model in list_provider_models(provider_name, search)]
+def _model_rows(store: TokenStore | None, provider_name: str, search: str = "") -> list[dict]:
+    """Listing rows: a consumer's live session list (needs *store*), else the OpenRouter catalog."""
+    if provider_name in PROVIDERS and store is not None:
+        return list_consumer_models(store, provider_name, search)
+    return [_model_metadata(model) for model in list_provider_models(provider_name, search)]
+
+
+def _cmd_provider_models(
+    provider_name: str, search: str = "", json_output: bool = False, store: TokenStore | None = None
+) -> None:
+    models = _model_rows(store, provider_name, search)
     if json_output:
         print(json.dumps(models))
         return
@@ -1079,6 +1240,13 @@ def _cmd_provider_models(provider_name: str, search: str = "", json_output: bool
         print("No matching text models.")
         return
     width = max(len(model["id"]) for model in models)
+    if provider_name in PROVIDERS:
+        print(f"{'Model ID':<{width}}  {'Context':>10}  Name")
+        for model in models:
+            context = f"{model['context']:,}" if model["context"] is not None else "unknown"
+            print(f"{model['id']:<{width}}  {context:>10}  {model['name']}".rstrip())
+        print(f"Billed to the {provider_name} subscription quota; no per-token USD price.")
+        return
     print(f"{'Model ID':<{width}}  {'Context':>10}  {'Input $/1M':>12}  {'Output $/1M':>12}")
     color = sys.stdout.isatty() and "NO_COLOR" not in os.environ
     for model in models:
@@ -1096,7 +1264,7 @@ def _provider_metadata(store: TokenStore) -> list[dict]:
     ] + [
         {"name": name, "kind": "platform", "authenticated": bool(
             os.environ.get(f"{name.upper()}_API_KEY", "").strip())}
-        for name in MODEL_ENV_VARS
+        for name in MODEL_ENV_VARS if name in PLATFORM_PROVIDERS
     ]
 
 
@@ -1156,13 +1324,17 @@ def _openrouter_usage() -> str:
 
 
 def _cmd_provider_model(store: TokenStore, provider_name: str, model_id: str | None) -> None:
+    """Show (`--json`: one credential-free row for the host menu), select (validated) or reset a model."""
     current = configured_model(store, provider_name)
+    if model_id == "--json":
+        print(json.dumps([{"name": provider_name, "model": current or None}]))
+        return
     if model_id == "--reset":
         store.delete_model(provider_name)
         if store.get_model(provider_name) is not None:
             raise RuntimeError("Model reset could not be verified.")
     elif model_id is not None:
-        if not any(model["id"] == model_id for model in list_provider_models(provider_name)):
+        if not any(model["id"] == model_id for model in _model_rows(store, provider_name)):
             raise ValueError(
                 f"Unknown or non-text model '{model_id}'. "
                 f"Use 'nesti /provider models {provider_name}' for selectable IDs."
@@ -1171,11 +1343,17 @@ def _cmd_provider_model(store: TokenStore, provider_name: str, model_id: str | N
         if store.get_model(provider_name) != model_id:
             raise RuntimeError("Model selection could not be verified.")
     else:
-        print(f"{provider_name}: {current or 'not selected'} (planner and coder)")
+        print(f"{provider_name}: {_model_label(provider_name, current)} (planner and coder)")
         return
     effective = configured_model(store, provider_name)
-    print(f"{provider_name}: {effective or 'not selected'} (planner and coder)")
+    print(f"{provider_name}: {_model_label(provider_name, effective)} (planner and coder)")
     print("Effective on the next provider call; API enable flags are unchanged.")
+
+
+def _model_label(provider_name: str, model: str) -> str:
+    if model:
+        return model
+    return "agy's current model" if provider_name == "antigravity" else "not selected"
 
 
 def _login_antigravity(store: "TokenStore", provider: AntigravityProvider) -> None:
@@ -1414,7 +1592,7 @@ def main() -> None:
 
     if cmd == "/provider" and len(args) >= 2 and args[1] == "models":
         args = ["models", args[0], *args[2:]]
-    # The public catalog needs neither Redis nor a configured API key.
+    # The public OpenRouter catalog needs neither Redis nor a configured API key; a subscription's list needs its session.
     if cmd == "/provider" and args and args[0] == "models":
         json_output = "--json" in args
         if json_output:
@@ -1422,8 +1600,17 @@ def main() -> None:
         if len(args) not in (2, 3):
             print_help()
             sys.exit(1)
+        store = None
+        if args[1] in PROVIDERS:
+            store = TokenStore()
+            if not store.available:
+                print("Error: cannot reach Redis — provider state cannot be read or saved.", file=sys.stderr)
+                sys.exit(1)
         try:
-            _cmd_provider_models(args[1], args[2] if len(args) == 3 else "", json_output)
+            _cmd_provider_models(args[1], args[2] if len(args) == 3 else "", json_output, store)
+        except (RuntimeError, redis.RedisError) as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            sys.exit(1)
         except (requests.RequestException, ValueError, KeyError, TypeError) as exc:
             print(f"Error fetching models ({type(exc).__name__}); check provider name and container connectivity.",
                   file=sys.stderr)

@@ -1068,6 +1068,7 @@ model_rows = [
 ]
 ui = MenuUI()
 with mock.patch.object(nm, "_metadata", return_value=model_rows) as metadata, \
+        mock.patch.object(nm, "_selected_model", return_value=None), \
         mock.patch.object(nm, "_ask", side_effect=[
             "filter", "NVIDIA", model_rows[0], "Back", "filter", "absent", "filter", None, "back",
         ]), mock.patch.object(nm, "_run") as action, contextlib.redirect_stdout(io.StringIO()) as out:
@@ -1103,6 +1104,7 @@ for confirmation in (True, False, None):
               "model confirmation defaults to no and identifies the affected roles and ID")
 for status in (1, 130):
     with mock.patch.object(nm, "_metadata", return_value=model_rows) as metadata, \
+            mock.patch.object(nm, "_selected_model", return_value=None) as selected_model, \
             mock.patch.object(nm, "_ask", side_effect=[
                 model_rows[0], "Use this model for Nesti", True,
                 "filter", "paid", model_rows[1], "Use this model for Nesti", True, "back",
@@ -1112,8 +1114,8 @@ for status in (1, 130):
         check(action.call_args_list == [
             mock.call(["/provider", "model", "openrouter", "nvidia/free"]),
             mock.call(["/provider", "model", "openrouter", "vendor/paid"]),
-        ] and metadata.call_count == 1,
-              "failed/interrupted model setter leaves filtering and the next selection usable")
+        ] and metadata.call_count == 1 and selected_model.call_count == 2,
+              "failed/interrupted model setter leaves filtering usable; only an applied one re-reads the selection")
         check("success" not in out.getvalue().lower(),
               "menu leaves setter success reporting to the existing CLI")
 
@@ -1123,48 +1125,74 @@ class TtyOut(io.StringIO):
         return True
 
 
-def browse(env_bytes, replies, stdout=None):
-    """Run _models_menu against a temp ROOT; returns (choice lists, printed text)."""
-    with tempfile.TemporaryDirectory() as root:
-        if env_bytes is not None:
-            Path(root, ".env").write_bytes(env_bytes)
-        menu = MenuUI()
-        with mock.patch.object(nm, "ROOT", root), mock.patch.object(nm, "_metadata", return_value=model_rows), \
-                mock.patch.object(nm, "_ask", side_effect=replies), mock.patch.object(nm, "_run"), \
-                mock.patch.dict(os.environ), contextlib.redirect_stdout(stdout or io.StringIO()) as out:
-            os.environ.pop("NO_COLOR", None)
-            nm._models_menu(menu, "openrouter")
-        return [p[2]["choices"] for p in menu.prompts if p[0] == "select" and p[1] == "openrouter models"], out.getvalue()
+def browse(selection, replies, stdout=None, rows=None, name="openrouter"):
+    """Run _models_menu with *selection* as the `/provider model <name> --json` transport; returns (choice lists, printed text)."""
+    rows = model_rows if rows is None else rows
+    menu = MenuUI()
+    with mock.patch.object(nm, "_metadata", side_effect=lambda args: rows if args[1] == "models" else selection), \
+            mock.patch.object(nm, "_ask", side_effect=replies), mock.patch.object(nm, "_run"), \
+            mock.patch.dict(os.environ), contextlib.redirect_stdout(stdout or io.StringIO()) as out:
+        os.environ.pop("NO_COLOR", None)
+        nm._models_menu(menu, name)
+    return [p[2]["choices"] for p in menu.prompts if p[0] == "select" and p[1] == "%s models" % name], out.getvalue()
 
 
-lists, _ = browse(b"# c\nOPENROUTER_MODEL='vendor/paid'  # pick\n", ["filter", "/", "back"])
+lists, _ = browse([{"name": "openrouter", "model": "vendor/paid"}], ["filter", "/", "back"])
 check(lists[1][1]["title"].startswith("[FREE] nvidia/free") and "[SELECTED]" not in lists[1][1]["title"]
       and lists[1][2]["title"].startswith("[SELECTED] vendor/paid"),
-      "only the model whose id equals OPENROUTER_MODEL in .env gets the [SELECTED] prefix")
-lists, printed = browse(b"OPENROUTER_MODEL=nvidia/free\n", ["filter", "/", model_rows[0], None])
+      "only the model whose id equals the effective selection gets the [SELECTED] prefix")
+lists, printed = browse([{"name": "openrouter", "model": "nvidia/free"}], ["filter", "/", model_rows[0], None])
 check(lists[1][1]["title"].startswith("[SELECTED] [FREE] nvidia/free")
       and "[SELECTED]" not in lists[1][2]["title"] and printed.startswith("[SELECTED] [FREE] nvidia/free"),
       "a free selected model shows [SELECTED] [FREE] in the list and the details print")
-lists, _ = browse(b"OPENROUTER_MODEL=nvidia/free\n", ["filter", "/", "back"], TtyOut())
+lists, _ = browse([{"name": "openrouter", "model": "nvidia/free"}], ["filter", "/", "back"], TtyOut())
 check(lists[1][1]["title"][:2] == [("fg:#ff8700", "[SELECTED] "), ("bold fg:ansigreen", "[FREE] ")]
       and lists[1][1]["title"][2][0] == "" and lists[1][2]["title"].startswith("vendor/paid"),
       "on a TTY [SELECTED] is an orange (not bold) fragment in front of [FREE]")
 from prompt_toolkit.styles import Style  # noqa: E402
 check(Style.from_dict({"x": "fg:#ff8700"}) is not None, "the orange style string is valid for prompt_toolkit")
-for env_bytes in (None, b"OTHER=1\n", b"OPENROUTER_MODEL=\n", b"\xff\xfe\x00bad"):
-    lists, _ = browse(env_bytes, ["filter", "/", "back"])
+for selection in (None, [], [{"name": "openrouter", "model": None}], [{"name": "openrouter", "model": ""}]):
+    lists, _ = browse(selection, ["filter", "/", "back"])
     check(not any("[SELECTED]" in str(c["title"]) for c in lists[1]),
-          "a missing, empty or unreadable .env marks nothing and never crashes")
+          "a failed, empty or unset selection transport marks nothing and never crashes")
+consumer_rows = [{"id": "claude-a", "name": "Claude A", "context": 200000,
+                  "input_price": None, "output_price": None, "free": False},
+                 {"id": "claude-b", "name": "Claude B", "context": None,
+                  "input_price": None, "output_price": None, "free": False}]
+lists, printed = browse([{"name": "claude", "model": "claude-b"}], ["filter", "claude", consumer_rows[1], None],
+                        rows=consumer_rows, name="claude")
+check(lists[1][2]["title"] == "[SELECTED] claude-b — Claude B | context unknown"
+      and lists[1][1]["title"] == "claude-a — Claude A | context 200,000"
+      and "$" not in printed and "per 1M" not in printed and "[FREE]" not in printed
+      and "subsequent claude calls" in printed,
+      "consumer models render without price text and mark the effective subscription model")
+selection = [[{"name": "claude", "model": "claude-a"}], [{"name": "claude", "model": "claude-b"}]]
+with mock.patch.object(nm, "_metadata", side_effect=lambda args: consumer_rows if args[1] == "models"
+                       else selection.pop(0)) as metadata, \
+        mock.patch.object(nm, "_ask", side_effect=[consumer_rows[1], "Use this model for Nesti", True, "back"]), \
+        mock.patch.object(nm, "_run", return_value=0) as action, contextlib.redirect_stdout(io.StringIO()):
+    ui = MenuUI()
+    nm._models_menu(ui, "claude")
+    titles = [c["title"] for c in [p for p in ui.prompts if p[0] == "select" and p[1] == "claude models"][-1][2]["choices"]]
+    check(action.call_args_list == [mock.call(["/provider", "model", "claude", "claude-b"])]
+          and mock.call(["/provider", "model", "claude"]) in metadata.call_args_list
+          and any(str(t).startswith("[SELECTED] claude-b") for t in titles),
+          "using a consumer model runs the setter and re-reads the effective model through the container CLI")
 providers = json.loads(provider_output)
 ui = MenuUI()
 with mock.patch.object(nm, "_metadata", return_value=providers), \
-        mock.patch.object(nm, "_ask", side_effect=[providers[0], providers[2], None]), \
-        mock.patch.object(nm, "_models_menu") as models, mock.patch.object(nm, "_run") as action:
+        mock.patch.object(nm, "_ask", side_effect=[providers[0], providers[1], providers[2], None]), \
+        mock.patch.object(nm, "_models_menu") as models, mock.patch.object(nm, "_run") as action, \
+        contextlib.redirect_stdout(io.StringIO()) as out:
     nm._provider_menu(ui)
     titles = [c["title"] for c in ui.prompts[0][2]["choices"]]
     check("openrouter (Authenticated)" in titles
-          and models.call_args == mock.call(ui, "openrouter") and not action.called,
-          "provider picker opens model browser but defers consumer changes")
+          and models.call_args_list == [mock.call(ui, "future-provider"), mock.call(ui, "openrouter")]
+          and not action.called,
+          "provider picker opens the model browser for an authenticated consumer and a platform API")
+    check("other-provider is not logged in" in out.getvalue()
+          and "nesti /provider login other-provider" in out.getvalue(),
+          "an unauthenticated consumer is told to log in instead of browsing models")
 priority_rows = [{"name": "claude", "kind": "consumer", "active": True},
                  {"name": "openrouter", "kind": "platform", "active": True}]
 for replies, expected in (([1, -1, None], ["/provider", "priority", "openrouter,claude"]),
