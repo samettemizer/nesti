@@ -173,11 +173,14 @@ class MenuItem(ListItem):
 
 
 class ChoiceScreen(ModalScreen):
-    """Pick one option (with an optional plain-text body); Back or Escape returns None."""
+    """Pick one option (with an optional plain-text body); Back or Escape returns None.
+
+    An option is ``(label, value)``, or ``(label, value, reason)`` to show it disabled with *reason*.
+    """
 
     BINDINGS = [Binding("escape", "dismiss", "Back")]
 
-    def __init__(self, heading: str, options: list[tuple[Text | str, Any]], body: str = "") -> None:
+    def __init__(self, heading: str, options: list[tuple], body: str = "") -> None:
         super().__init__()
         self.heading, self.options, self.body = heading, options, body
 
@@ -186,9 +189,14 @@ class ChoiceScreen(ModalScreen):
             dialog.border_title = self.heading
             if self.body:
                 yield Static(self.body, markup=False, classes="body")
-            yield OptionList(*[Option(label if isinstance(label, Text) else Text(label), id=str(i))
-                               for i, (label, _) in enumerate(self.options)],
-                             Option(Text("Back", style="dim"), id="back"), classes="content")
+            options = []
+            for i, (label, _, *reason) in enumerate(self.options):
+                text = label if isinstance(label, Text) else Text(label)
+                disabled = bool(reason and reason[0])
+                if disabled:
+                    text = Text.assemble(text, ("  " + reason[0], "italic"))
+                options.append(Option(text, id=str(i), disabled=disabled))
+            yield OptionList(*options, Option(Text("Back", style="dim"), id="back"), classes="content")
         yield Footer()
 
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
@@ -419,6 +427,24 @@ class PriorityScreen(Screen):
 
     def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
         self.refresh_bindings()
+
+    def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
+        event.stop()
+        self.row_menu(event.cursor_row)
+
+    @work(exclusive=True)
+    async def row_menu(self, index: int) -> None:
+        """Enter or a click on the highlighted row: the same move/toggle actions as the keys, as a menu."""
+        row = self.rows[index]
+        choice = await self.app.push_screen_wait(ChoiceScreen(row["name"], [
+            ("Move up", -1, "Already first" if index == 0 else None),
+            ("Move down", 1, "Already last" if index == len(self.rows) - 1 else None),
+            ("Deactivate" if row["active"] else "Activate", "toggle"),
+        ]))
+        if choice == "toggle":
+            await self.action_toggle()
+        elif choice is not None:
+            await self.action_move(choice)
 
     async def action_move(self, step: int) -> None:
         i = self.query_one(DataTable).cursor_row

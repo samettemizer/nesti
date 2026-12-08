@@ -1116,8 +1116,9 @@ class Menu:
         waiting = set()
         if len(stack) > 1:
             waiting.add("open_action")
-        if isinstance(stack[-1], nm.ModalScreen) and any(isinstance(s, nm.ModelsScreen) for s in stack):
-            waiting.add("choose")
+        if isinstance(stack[-1], nm.ModalScreen) and any(isinstance(s, (nm.ModelsScreen, nm.PriorityScreen))
+                                                         for s in stack):
+            waiting.update(("choose", "row_menu"))
         return (all(worker.is_finished or worker.name in waiting for worker in self.app.workers)
                 and not any(widget.loading for widget in self.app.screen.query(".content")))
 
@@ -1452,6 +1453,51 @@ for keys, expected in ((["u"], []), (["down", "d"], []), (["down", "u"], [["/pro
 menu = Menu(metadata=lambda args: []).run(scripted(("choose", "priority")))
 check((nm.NO_PRIORITY, "warning") in menu.notes and not isinstance(menu.final_screen, nm.PriorityScreen),
       "an empty priority list explains how to add a provider")
+
+
+def row_menu(keys, then):
+    """Open the priority row menu with *keys*, record its options, then run *then* (option index or key list)."""
+    async def script(menu):
+        await menu.choose("priority")
+        await menu.screen(nm.PriorityScreen)
+        await menu.idle()
+        await menu.pilot.press(*keys)
+        dialog = await menu.screen(nm.ChoiceScreen)
+        options = dialog.query_one(nm.OptionList)
+        menu.heading = dialog.heading
+        menu.options = [(str(options.get_option_at_index(i).prompt), options.get_option_at_index(i).disabled)
+                        for i in range(options.option_count)]
+        if isinstance(then, int):
+            options.highlighted = then
+            await menu.pilot.press("enter")
+            await menu.pilot.pause()
+            menu.still_open = isinstance(menu.app.screen, nm.ChoiceScreen)
+            if menu.still_open:
+                await menu.pilot.press("escape")
+        else:
+            await menu.pilot.press(*then)
+        await menu.screen(nm.PriorityScreen)
+        await menu.idle()
+        menu.cursor = menu.app.screen.query_one(nm.DataTable).cursor_row
+    return Menu().run(script)
+
+
+menu = row_menu(["down", "enter"], 0)
+check(menu.heading == "openrouter" and menu.options[0] == ("Move up", False)
+      and menu.options[1] == ("Move down  Already last", True) and menu.options[2] == ("Deactivate", False)
+      and menu.captured == [["/provider", "priority", "openrouter,claude"]] and menu.suspends.call_count == 0
+      and ("captured", "information") in menu.notes and menu.metadata_calls.call_count == 2,
+      "Enter on a row opens its action menu; Move up runs the captured priority change and notifies")
+menu = row_menu(["enter"], 0)
+check(menu.options[0] == ("Move up  Already first", True) and menu.still_open and not menu.captured,
+      "the first row's Move up is disabled with its reason and runs nothing")
+menu = row_menu(["enter"], 2)
+check(menu.captured == [["/provider", "deactivate", "claude"]] and menu.suspends.call_count == 0 and menu.cursor == 0,
+      "Deactivate from the row menu runs the same captured command and keeps the cursor on that provider")
+for then in (["escape"], 3):
+    menu = row_menu(["enter"], then)
+    check(not menu.captured and not menu.launched and menu.options[3] == ("Back", False),
+          "%s in the row menu runs nothing" % ("Escape" if then == ["escape"] else "Back"))
 
 
 async def metadata_error(menu):
