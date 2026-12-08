@@ -22,6 +22,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 from unittest import mock
@@ -31,6 +32,7 @@ sys.path.insert(0, str(REPO / "scripts"))
 
 import nesti_plugins as np  # noqa: E402
 import nesti_menu as nm  # noqa: E402
+from textual.worker import WorkerFailed  # noqa: E402
 
 _failures = 0
 _TMP = tempfile.TemporaryDirectory(prefix="nesti-plugins-test-")
@@ -1066,10 +1068,10 @@ class Menu:
     """Drive nesti_menu.NestiMenu headless through Textual's Pilot; scripts/nesti is never run."""
 
     def __init__(self, entries=None, running=True, consumers=None, metadata=metadata_for, selected=None,
-                 capture_status=0, overview_error=None):
+                 capture_status=0, overview_error=None, capture=None):
         self.entries = [menu_entry] if entries is None else entries
         self.running, self.consumers, self.metadata, self.selected = running, consumers, metadata, selected
-        self.capture_status, self.overview_error = capture_status, overview_error
+        self.capture_status, self.overview_error, self.capture = capture_status, overview_error, capture
         self.launched, self.captured, self.notes = [], [], []
 
     def run(self, script):
@@ -1095,8 +1097,8 @@ class Menu:
                 mock.patch.object(nm, "_selected_model", return_value=self.selected) as self.selected_calls, \
                 mock.patch.object(nm, "_launch", side_effect=lambda args, stdin_text=None:
                                   self.launched.append((args, stdin_text)) or 0), \
-                mock.patch.object(nm, "_capture", side_effect=lambda args:
-                                  self.captured.append(args) or (self.capture_status, "captured")), \
+                mock.patch.object(nm, "_capture", side_effect=self.capture or (lambda args:
+                                  self.captured.append(args) or (self.capture_status, "captured"))), \
                 mock.patch.object(nm.NestiMenu, "notify", record), \
                 mock.patch.object(nm.NestiMenu, "suspend", mock.MagicMock(side_effect=contextlib.nullcontext)) \
                 as self.suspends:
@@ -1494,6 +1496,115 @@ check(menu.options[0] == ("Move up  Already first", True) and menu.still_open an
 menu = row_menu(["enter"], 2)
 check(menu.captured == [["/provider", "deactivate", "claude"]] and menu.suspends.call_count == 0 and menu.cursor == 0,
       "Deactivate from the row menu runs the same captured command and keeps the cursor on that provider")
+class SlowCapture:
+    """A _capture stand-in that records each call as it starts and blocks until released; outcomes per call."""
+
+    def __init__(self, *outcomes):
+        self.calls, self.gate, self.outcomes = [], threading.Event(), list(outcomes)
+
+    def __call__(self, args):
+        self.calls.append(args)
+        if not self.gate.wait(10):
+            raise AssertionError("capture never released")
+        outcome = self.outcomes.pop(0) if self.outcomes else 0
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome, "captured"
+
+
+def busy(first, during, after=(), outcomes=(0,), down=False, row_action=False):
+    """Start a slow priority change with *first*, press *during* (or run a row-menu action) while it runs."""
+    fake = SlowCapture(*outcomes)
+
+    async def script(menu):
+        await menu.choose("priority")
+        menu.priority = await menu.screen(nm.PriorityScreen)
+        await menu.idle()
+        if down:
+            await menu.pilot.press("down")
+        await menu.pilot.press(first)
+        await menu.until(lambda: fake.calls)
+        menu.dimmed = (menu.priority.check_action("toggle", ()) is None
+                       and menu.priority.check_action("move", (-1,)) is None)
+        await menu.pilot.press(*during)
+        if row_action:  # what a row-menu choice calls; the table itself is behind the loading indicator now
+            menu.priority.action_toggle()
+        await menu.pilot.pause()
+        menu.during = list(fake.calls)
+        fake.gate.set()
+        await menu.until(lambda: not menu.app.screen_stack or not menu.priority.busy)
+        await menu.idle()
+        if after and menu.app.screen_stack:
+            await menu.pilot.press(*after)
+            await menu.until(lambda: len(fake.calls) > len(menu.during))
+            await menu.idle()
+
+    menu = Menu(capture=fake)
+    menu.error = None
+    try:
+        with contextlib.redirect_stderr(io.StringIO()):  # Textual prints the crashing worker's traceback
+            menu.run(script)
+    except WorkerFailed as exc:
+        menu.error = exc.error
+    return menu, fake.calls
+
+
+deactivate = ["/provider", "deactivate", "claude"]
+menu, calls = busy("space", ["space"])
+check(menu.dimmed and menu.during == [deactivate] and calls == [deactivate] and not menu.priority.busy,
+      "space twice during one capture runs exactly one deactivate; the keys are dimmed meanwhile")
+menu, calls = busy("u", ["d"], down=True)
+check(calls == [["/provider", "priority", "openrouter,claude"]], "u then d during one capture runs one change")
+menu, calls = busy("space", [], row_action=True)
+check(calls == [deactivate], "a row-menu action during a capture runs nothing")
+menu, calls = busy("space", ["space"], after=["space"])
+check(calls == [deactivate, deactivate] and not menu.priority.busy, "after a capture finishes the next key works again")
+menu, calls = busy("space", [], after=["space"], outcomes=(1, 0))
+check(calls == [deactivate, deactivate] and ("captured", "error") in menu.notes,
+      "a failing capture clears the busy state")
+menu, calls = busy("space", [], outcomes=(RuntimeError("boom"),))
+check(str(menu.error) == "boom" and calls == [deactivate] and not menu.priority.busy,
+      "a raising capture still clears the busy state before the error ends the menu")
+
+
+def leave_during_capture(key):
+    """Press *key* while a slow (failing) capture runs; record what stays open, then release the capture."""
+    fake = SlowCapture(1)
+
+    async def script(menu):
+        await menu.choose("priority")
+        menu.priority = await menu.screen(nm.PriorityScreen)
+        await menu.idle()
+        await menu.pilot.press("space")
+        await menu.until(lambda: fake.calls)
+        menu.back_dimmed = menu.priority.check_action("dismiss", ()) is None
+        await menu.pilot.press(key)
+        await menu.pilot.pause()
+        menu.open_during = bool(menu.app.screen_stack) and menu.app.screen is menu.priority
+        fake.gate.set()
+        if menu.app.screen_stack:
+            await menu.until(lambda: not menu.priority.busy)
+            await menu.idle()
+            await menu.pilot.press("escape")
+            await menu.pilot.pause()
+            menu.open_after = isinstance(menu.app.screen, nm.PriorityScreen)
+
+    menu = Menu(capture=fake)
+    with contextlib.redirect_stderr(io.StringIO()) as err:
+        menu.run(script)
+    menu.stderr = err.getvalue()
+    return menu
+
+
+menu = leave_during_capture("escape")
+check(menu.back_dimmed and menu.open_during and ("captured", "error") in menu.notes and not menu.open_after,
+      "Esc during a capture keeps the screen open until its outcome is shown; Esc afterwards closes it")
+for key in ("q", "ctrl+c"):
+    menu = leave_during_capture(key)
+    check(menu.app.return_code == 0 and not menu.app.is_running and "Traceback" not in menu.stderr,
+          "%s during a capture exits cleanly with code 0" % key)
+
+
 for then in (["escape"], 3):
     menu = row_menu(["enter"], then)
     check(not menu.captured and not menu.launched and menu.options[3] == ("Back", False),

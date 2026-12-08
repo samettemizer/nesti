@@ -395,6 +395,7 @@ class PriorityScreen(Screen):
     def __init__(self, rows: list[dict]) -> None:
         super().__init__()
         self.rows = rows
+        self.busy = False  # a captured change and its re-read are in flight; further changes are dropped
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -418,6 +419,8 @@ class PriorityScreen(Screen):
         self.refresh_bindings()
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
+        if action in ("move", "toggle", "dismiss") and self.busy:
+            return None
         if action == "move":
             step = parameters[0]
             assert isinstance(step, int)
@@ -442,33 +445,46 @@ class PriorityScreen(Screen):
             ("Deactivate" if row["active"] else "Activate", "toggle"),
         ]))
         if choice == "toggle":
-            await self.action_toggle()
+            self.action_toggle()
         elif choice is not None:
-            await self.action_move(choice)
+            self.action_move(choice)
 
-    async def action_move(self, step: int) -> None:
+    def action_move(self, step: int) -> None:
         i = self.query_one(DataTable).cursor_row
         names = [row["name"] for row in self.rows]
         names[i], names[i + step] = names[i + step], names[i]
-        await self._apply(["/provider", "priority", ",".join(names)], names[i + step])
+        self._apply(["/provider", "priority", ",".join(names)], names[i + step])
 
-    async def action_toggle(self) -> None:
+    def action_toggle(self) -> None:
         row = self.rows[self.query_one(DataTable).cursor_row]
-        await self._apply(["/provider", "deactivate" if row["active"] else "activate", row["name"]], row["name"])
+        self._apply(["/provider", "deactivate" if row["active"] else "activate", row["name"]], row["name"])
 
-    async def _apply(self, args: list[str], name: str) -> None:
+    def _apply(self, args: list[str], name: str) -> None:
+        """The one path of every key and row-menu change: dropped (not queued) while another is in flight."""
+        if self.busy:
+            return
+        self.busy = True
+        self.refresh_bindings()
+        self._capture_and_reload(args, name)
+
+    @work(group="apply")
+    async def _capture_and_reload(self, args: list[str], name: str) -> None:
         app = self.app
         assert isinstance(app, NestiMenu)
-        await app.capture(args)
-        rows = await app.background(_metadata, ["/provider", "priority"])
-        if not rows:
-            if rows == []:
-                app.notify(NO_PRIORITY, severity="warning")
-            self.dismiss()
-            return
-        self.rows = rows
-        names = [row["name"] for row in rows]
-        self._populate(names.index(name) if name in names else 0)
+        try:
+            await app.capture(args)
+            rows = await app.background(_metadata, ["/provider", "priority"])
+            if not rows:
+                if rows == []:
+                    app.notify(NO_PRIORITY, severity="warning")
+                self.dismiss()
+                return
+            self.rows = rows
+            names = [row["name"] for row in rows]
+            self._populate(names.index(name) if name in names else 0)
+        finally:
+            self.busy = False
+            self.refresh_bindings()
 
 
 class NestiMenu(App):
@@ -477,7 +493,7 @@ class NestiMenu(App):
     TITLE = "Nesti"
     SUB_TITLE = "host menu"
     ENABLE_COMMAND_PALETTE = False
-    BINDINGS = [Binding("q", "quit", "Quit"), Binding("escape", "quit", "Quit", show=False),
+    BINDINGS = [Binding("q", "quit", "Quit"), Binding("escape", "leave", "Quit", show=False),
                 Binding("ctrl+c", "quit", "Quit", show=False, priority=True)]
     CSS = """
     #status { height: 1; padding: 0 2; }
@@ -508,6 +524,11 @@ class NestiMenu(App):
     def on_mount(self) -> None:
         self.begin_capture_print(self)
         self.reload()
+
+    def action_leave(self) -> None:
+        """Escape quits from the main menu only; on a screen whose Back is disabled (busy) it does nothing."""
+        if len(self.screen_stack) == 1:
+            self.exit()
 
     def on_print(self, event: events.Print) -> None:
         """Container CLI errors printed by the helpers appear as notifications, not under the screen."""
