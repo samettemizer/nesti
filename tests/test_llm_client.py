@@ -10,7 +10,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
@@ -40,6 +40,21 @@ def _response(request, data, status=200, stream=False):
     if not stream:
         response._content = body
     return response
+
+
+class _DictRedis(dict):
+    def set(self, key, value):
+        self[key] = value
+
+    def delete(self, key):
+        return self.pop(key, None) is not None
+
+
+def _model_store():
+    """A real TokenStore over an in-process dict 'Redis' (selections persist like Redis)."""
+    store = oauth.TokenStore.__new__(oauth.TokenStore)
+    store._available, store._memory, store._redis = True, {}, _DictRedis()
+    return store
 
 
 class ProviderBoundaryTests(unittest.TestCase):
@@ -110,6 +125,8 @@ class ProviderBoundaryTests(unittest.TestCase):
                         {"type": "text", "text": _SYSTEM, "cache_control": {"type": "ephemeral"}},
                     ])
                     with patch.object(llm._ConsumerLLMBase, "_credentials", return_value=credentials), \
+                            patch.object(llm, "_token_store"), \
+                            patch.object(llm, "configured_model", return_value="test-model"), \
                             patch("requests.adapters.HTTPAdapter.send", autospec=True, side_effect=send):
                         client._call("", "Say ok")
                     self.assertEqual(json.loads(captured[-1].body)["system"],
@@ -182,6 +199,7 @@ class ProviderBoundaryTests(unittest.TestCase):
         with patch.object(llm._ConsumerLLMBase, "_credentials",
                           return_value={"access_token": "t", "account_id": "a"}), \
                 patch.object(llm, "_token_store"), \
+                patch.object(llm, "configured_model", return_value="test-model"), \
                 patch("requests.adapters.HTTPAdapter.send", autospec=True, side_effect=send):
             client.generate_plan(_SYSTEM, "plan request")
             client.generate_code(_SYSTEM, "code request")
@@ -280,6 +298,7 @@ class ProviderBoundaryTests(unittest.TestCase):
         with patch.object(llm._ConsumerLLMBase, "_credentials",
                           return_value={"access_token": "t", "account_id": "a"}), \
                 patch.object(llm, "_token_store"), \
+                patch.object(llm, "configured_model", return_value="test-model"), \
                 patch.object(llm, "telegram_notify"), \
                 patch("requests.adapters.HTTPAdapter.send", autospec=True, side_effect=send):
             self.assertEqual(chain.generate_code(_SYSTEM, prompt), "ok")
@@ -289,6 +308,50 @@ class ProviderBoundaryTests(unittest.TestCase):
         ]}])
         self.assertEqual(bodies[1]["input"][0]["content"][0]["text"], "STABLEVOLATILE")
         self.assertNotIn(llm.CACHE_BREAK, json.dumps(bodies[1]))
+
+    def test_consumer_model_selection_is_read_on_every_call(self):
+        """A `nesti /provider model` change reaches the next request without a new client; reset returns to .env."""
+        stream = b"data: " + json.dumps({"type": "response.output_text.delta", "delta": "ok"}).encode() + b"\n\n"
+        env = {"NESTI_CLAUDE_CONSUMER_MODEL": "", "ANTHROPIC_MODEL": "env-claude", "NESTI_CHATGPT_MODEL": ""}
+        for client, default in ((llm.ClaudeConsumerClient(), "env-claude"), (llm.ChatGPTConsumerClient(), "gpt-6.1-sol")):
+            with self.subTest(provider=client.name):
+                sent = []
+
+                def send(adapter, request, **kwargs):
+                    sent.append(json.loads(request.body)["model"])
+                    if "anthropic" in request.url:
+                        return _response(request, {"content": [{"type": "text", "text": "ok"}]})
+                    return _response(request, stream, stream=True)
+
+                store = _model_store()
+                with patch.dict(os.environ, env), patch.object(llm, "_token_store", return_value=store), \
+                        patch.object(llm._ConsumerLLMBase, "_credentials",
+                                     return_value={"access_token": "t", "account_id": "a"}), \
+                        patch("requests.adapters.HTTPAdapter.send", autospec=True, side_effect=send):
+                    for model in ("model-a", "model-b", None):
+                        if model:
+                            store.save_model(client.provider_key, model)
+                        else:
+                            store.delete_model(client.provider_key)
+                        self.assertEqual(client.generate_code(_SYSTEM, "prompt"), "ok")
+                        self.assertEqual(client.model, model or default)
+                self.assertEqual(sent, ["model-a", "model-b", default])
+
+    def test_unreadable_model_selection_fails_closed_before_credentials(self):
+        degraded = llm.TokenStore.__new__(llm.TokenStore)
+        degraded._available = False
+        broken = _model_store()
+        broken._redis.get = Mock(side_effect=oauth.redis.ConnectionError("down"))
+        for outage, store in (("degraded store", degraded), ("redis error", broken)):
+            for client in (llm.ClaudeConsumerClient(), llm.ChatGPTConsumerClient()):
+                with self.subTest(provider=client.name, outage=outage), \
+                        patch.object(llm, "_token_store", return_value=store), \
+                        patch.object(llm._ConsumerLLMBase, "_credentials") as credentials, \
+                        patch("requests.adapters.HTTPAdapter.send", autospec=True) as send:
+                    with self.assertRaisesRegex(RuntimeError, "Cannot read model selection"):
+                        client.generate_code(_SYSTEM, "prompt")
+                    credentials.assert_not_called()
+                    send.assert_not_called()
 
 
 FAKE_AGY = REPO / "tests" / "fixtures" / "fake_agy.py"
@@ -306,6 +369,7 @@ class AgyAcpClientTests(unittest.TestCase):
         agy.chmod(0o755)
         self.agy = str(agy)
         self.client = None
+        self.store = _model_store()
         self.settings = Path(tmp.name) / "antigravity-cli" / "settings.json"
         settings_patch = patch.object(oauth, "AGY_SETTINGS_PATH", str(self.settings))
         settings_patch.start()
@@ -313,7 +377,8 @@ class AgyAcpClientTests(unittest.TestCase):
 
     def call(self, mode, model="", timeout=None):
         env = {"FAKE_AGY_MODE": mode, "FAKE_AGY_LOG": str(self.log), "NESTI_ANTIGRAVITY_MODEL": model}
-        with patch.dict(os.environ, env), patch.object(llm, "agy_binary", return_value=self.agy):
+        with patch.dict(os.environ, env), patch.object(llm, "agy_binary", return_value=self.agy), \
+                patch.object(llm, "_token_store", return_value=self.store):
             self.client = llm.AntigravityConsumerClient()
             if timeout is not None:
                 self.client.timeout = timeout
@@ -352,8 +417,25 @@ class AgyAcpClientTests(unittest.TestCase):
         with self.assertRaises(RuntimeError) as raised:
             self.call("ok", model="bogus-model")
         self.assertIn("bogus-model", str(raised.exception))
+        self.assertIn("from NESTI_ANTIGRAVITY_MODEL", str(raised.exception))
         self.assertIn("gemini-4-hydrogen-high, gemini-4-hydrogen-low", str(raised.exception))
         self.assertNotIn("session/prompt", [m.get("method") for m in self.received()])
+
+    def test_cli_selection_wins_per_call_and_a_rejection_names_it(self):
+        self.store.save_model("antigravity", "gemini-4-hydrogen-low")
+        self.assertEqual(self.call("ok", model="gemini-4-hydrogen-high"), "Hello from agy")
+        set_model = [m for m in self.received() if m.get("method") == "session/set_model"]
+        self.assertEqual([m["params"]["modelId"] for m in set_model], ["gemini-4-hydrogen-low"])
+        self.assertEqual(self.client.model, "gemini-4-hydrogen-low")
+        self.store.save_model("antigravity", "bogus-model")
+        with self.assertRaisesRegex(RuntimeError, "'bogus-model' from 'nesti /provider model antigravity'"):
+            self.call("ok", model="gemini-4-hydrogen-high")
+
+    def test_unreadable_selection_never_starts_agy(self):
+        self.store._available = False
+        with self.assertRaisesRegex(RuntimeError, "Cannot read model selection"):
+            self.call("ok")
+        self.assertFalse(self.log.exists())
 
     def test_signed_out_agy_raises_with_the_login_hint(self):
         with self.assertRaisesRegex(RuntimeError, "nesti /provider login antigravity"):

@@ -20,6 +20,23 @@ sys.path.insert(0, str(REPO))
 from scripts import oauth
 
 REAL_TOKEN_STORE = oauth.TokenStore
+FAKE_AGY = REPO / "tests" / "fixtures" / "fake_agy.py"
+FAR_FUTURE = 4102444800  # 2100-01-01: no renewal
+
+
+class DictRedis(dict):
+    def set(self, key, value):
+        self[key] = value
+
+    def delete(self, key):
+        return self.pop(key, None) is not None
+
+
+def real_store():
+    """A real TokenStore over an in-process dict 'Redis'."""
+    store = REAL_TOKEN_STORE.__new__(REAL_TOKEN_STORE)
+    store._available, store._memory, store._redis = True, {}, DictRedis()
+    return store
 
 
 class ProviderCLITest(unittest.TestCase):
@@ -54,15 +71,7 @@ class ProviderCLITest(unittest.TestCase):
         return code, out.getvalue(), err.getvalue()
 
     def test_priority_and_activation_persist_and_validate(self):
-        class DictRedis(dict):
-            def set(self, key, value):
-                self[key] = value
-
-            def delete(self, key):
-                return self.pop(key, None) is not None
-
-        store = REAL_TOKEN_STORE.__new__(REAL_TOKEN_STORE)
-        store._available, store._memory, store._redis = True, {}, DictRedis()
+        store = real_store()
         store.save_token("claude", {"access_token": "a"})
         store.save_token("chatgpt", {"access_token": "b"})
         env = {"ANTHROPIC_API_ENABLED": "true", "ANTHROPIC_API_KEY": "k", "OPENROUTER_API_ENABLED": "true",
@@ -314,6 +323,125 @@ class ProviderCLITest(unittest.TestCase):
         self.store.get_all_tokens.return_value = {}
         with patch.dict(os.environ, {"OPENROUTER_API_KEY": ""}):
             self.assertIn("No authenticated providers", self.cli("/usage")[1])
+
+    def test_claude_models_use_a_renewed_session_and_skip_malformed_entries(self):
+        self.store.get_token.return_value = {"access_token": "old-secret", "refresh_token": "r", "expires_at": 0}
+        self.http.return_value.json.return_value = {"data": [
+            {"id": "claude-a", "display_name": "Claude A", "max_input_tokens": 200000},
+            {"id": 5}, None, {"id": "bad\x1b[2J"}, {"id": "claude-b", "max_input_tokens": True},
+        ]}
+        renewed = {"access_token": "new-secret", "refresh_token": "r2", "expires_in": 3600}
+        with patch.object(oauth.ClaudeProvider, "_refresh_tokens", return_value=renewed):
+            code, out, err = self.cli("/provider", "models", "claude", "--json")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out), [
+            {"id": "claude-a", "name": "Claude A", "context": 200000,
+             "input_price": None, "output_price": None, "free": False},
+            {"id": "claude-b", "name": "", "context": None, "input_price": None, "output_price": None, "free": False},
+        ])
+        self.assertEqual(self.store.save_token.call_args.args[1]["access_token"], "new-secret")
+        (url,), kwargs = self.http.call_args
+        self.assertEqual(url, "https://api.anthropic.com/v1/models")
+        self.assertEqual(kwargs["headers"], {"Authorization": "Bearer new-secret", "anthropic-version": "2023-06-01",
+                                             "anthropic-beta": "oauth-2025-04-20"})
+        self.assertNotIn("secret", out + err)
+
+    def test_chatgpt_models_send_client_version_and_keep_picker_and_hidden_models(self):
+        self.store.get_token.return_value = {"access_token": "chat-secret", "account_id": "acct",
+                                             "refresh_token": "r", "expires_at": FAR_FUTURE}
+        self.http.return_value.json.return_value = {"models": [
+            {"slug": "gpt-a", "display_name": "GPT A", "context_window": 272000, "visibility": "list", "priority": 5},
+            {"slug": "gpt-hidden", "display_name": "Hidden", "visibility": "hide", "priority": 1},
+            {"slug": "gpt-none", "visibility": "none", "priority": 0}, {"slug": ""}, "x",
+        ]}
+        code, out, err = self.cli("/provider", "models", "chatgpt", "--json")
+        self.assertEqual((code, [row["id"] for row in json.loads(out)]), (0, ["gpt-hidden", "gpt-a"]), err)
+        (url,), kwargs = self.http.call_args
+        self.assertEqual(url, "https://chatgpt.com/backend-api/codex/models")
+        self.assertRegex(kwargs["params"]["client_version"], r"^\d+\.\d+\.\d+$")
+        self.assertEqual((kwargs["headers"]["Authorization"], kwargs["headers"]["chatgpt-account-id"],
+                          kwargs["headers"]["originator"]), ("Bearer chat-secret", "acct", "codex_cli_rs"))
+        self.store.save_token.assert_not_called()
+        code, out, _ = self.cli("/provider", "chatgpt", "models", "gpt a")
+        self.assertEqual(code, 0)
+        self.assertIn("gpt-a", out)
+        self.assertIn("272,000", out)
+        self.assertIn("Billed to the chatgpt subscription quota", out)
+        for text in ("gpt-hidden", "$", "[FREE]", "chat-secret"):
+            self.assertNotIn(text, out)
+
+    def test_consumer_models_need_a_session_and_report_http_status_only(self):
+        code, out, err = self.cli("/provider", "models", "claude")
+        self.assertEqual(code, 1)
+        self.assertIn("run 'nesti /provider login claude'", err)
+        self.http.assert_not_called()
+        self.store.get_token.return_value = {"access_token": "consumer-secret", "expires_at": FAR_FUTURE}
+        self.http.return_value.ok = False
+        self.http.return_value.status_code = 401
+        self.http.return_value.text = "consumer-secret echoed"
+        code, out, err = self.cli("/provider", "models", "claude", "--json")
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("HTTP 401", err)
+        self.assertNotIn("consumer-secret", err)
+        self.store.available = False
+        code, _, err = self.cli("/provider", "models", "claude")
+        self.assertEqual(code, 1)
+        self.assertIn("cannot reach Redis", err)
+
+    def test_antigravity_models_come_from_an_acp_session(self):
+        self.store.get_token.return_value = {"provider": "antigravity", "auth": "agy"}
+        with tempfile.TemporaryDirectory() as tmp:
+            log, agy = Path(tmp) / "agy.log", Path(tmp) / "agy"
+            agy.write_text("#!/bin/sh\nexec %s %s \"$@\"\n" % (shlex.quote(sys.executable), shlex.quote(str(FAKE_AGY))))
+            agy.chmod(0o755)
+            with patch.object(oauth, "agy_binary", return_value=str(agy)), \
+                    patch.dict(os.environ, {"FAKE_AGY_MODE": "ok", "FAKE_AGY_LOG": str(log)}):
+                code, out, err = self.cli("/provider", "models", "antigravity", "--json")
+                self.assertEqual(code, 0, err)
+                self.assertEqual([(r["id"], r["name"]) for r in json.loads(out)], [
+                    ("gemini-4-hydrogen-high", "Gemini 4 Hydrogen (High)"),
+                    ("gemini-4-hydrogen-low", "Gemini 4 Hydrogen (Low)")])
+                methods = [json.loads(line).get("method") for line in log.read_text().splitlines()[1:]]
+                self.assertEqual(methods, ["initialize", "session/new"])
+                os.environ["FAKE_AGY_MODE"] = "auth"
+                code, out, err = self.cli("/provider", "models", "antigravity")
+            self.assertEqual(code, 1)
+            self.assertIn("run 'nesti /provider login antigravity'", err)
+
+    def test_consumer_model_select_validates_reads_back_and_resets(self):
+        store = real_store()
+        store.save_token("claude", {"access_token": "a", "refresh_token": "r", "expires_at": FAR_FUTURE})
+        self.http.return_value.json.return_value = {"data": [{"id": "claude-a"}, {"id": "claude-b"}]}
+        env = {"NESTI_CLAUDE_CONSUMER_MODEL": "", "ANTHROPIC_MODEL": "", "NESTI_CHATGPT_MODEL": "",
+               "NESTI_ANTIGRAVITY_MODEL": ""}
+        with patch.dict(os.environ, env), patch.object(oauth, "TokenStore", return_value=store):
+            def effective(name):
+                code, out, _ = self.cli("/provider", "model", name, "--json")
+                self.assertEqual(code, 0)
+                return json.loads(out)
+
+            self.assertEqual(effective("claude"), [{"name": "claude", "model": "claude-sonnet-4-6"}])
+            self.assertEqual(effective("chatgpt"), [{"name": "chatgpt", "model": "gpt-6.1-sol"}])
+            self.assertEqual(effective("antigravity"), [{"name": "antigravity", "model": None}])
+            self.assertIn("antigravity: agy's current model", self.cli("/provider", "model", "antigravity")[1])
+            code, out, _ = self.cli("/provider", "model", "claude", "claude-b")
+            self.assertEqual(code, 0, out)
+            self.assertEqual((store.get_model("claude"), effective("claude")[0]["model"]), ("claude-b", "claude-b"))
+            code, out, _ = self.cli("/provider", "model", "claude", "claude-bogus")
+            self.assertEqual(code, 1)
+            self.assertIn("nesti /provider models claude", out)
+            self.assertEqual(store.get_model("claude"), "claude-b")
+            code, out, _ = self.cli("/provider", "model", "chatgpt", "gpt-a")
+            self.assertEqual(code, 1)
+            self.assertIn("run 'nesti /provider login chatgpt'", out)
+            self.assertIsNone(store.get_model("chatgpt"))
+            self.assertEqual(self.cli("/provider", "model", "claude", "--reset")[0], 0)
+            self.assertIsNone(store.get_model("claude"))
+            os.environ["ANTHROPIC_MODEL"] = "env-anthropic"
+            self.assertEqual(effective("claude")[0]["model"], "env-anthropic")
+            os.environ["NESTI_CLAUDE_CONSUMER_MODEL"] = "env-consumer"
+            self.assertEqual(effective("claude")[0]["model"], "env-consumer")
+            self.assertEqual(store.get_token("claude")["access_token"], "a")
 
 
 

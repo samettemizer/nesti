@@ -207,6 +207,7 @@ subscription bills, and an unpriced model is not proof of zero cost.*
 Supported providers: `openrouter`, `claude`, `antigravity`, `chatgpt`. Reorder or
 switch them off in the `nesti` menu (Provider priority). On test
 failures Nesti checks quota and sends low-capacity Telegram warnings when configured.
+List a provider's models with `nesti /provider models <name>`; pick one with `nesti /provider model <name> <id>`.
 
 <table>
   <tr>

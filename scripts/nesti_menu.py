@@ -65,18 +65,17 @@ def _consumers() -> list[tuple[str, bool]] | None:
 
 def _model_title(model: dict) -> str:
     context = f"{model['context']:,}" if model["context"] is not None else "unknown"
-    return (f"{model['id']} — {model['name']} | context {context} | "
-            f"in ${model['input_price']} / out ${model['output_price']} per 1M")
+    title = f"{model['id']} — {model['name']} | context {context}"
+    if model.get("input_price") is None:  # a subscription's model: billed to its quota, no USD price
+        return title
+    return f"{title} | in ${model['input_price']} / out ${model['output_price']} per 1M"
 
 
-def _configured_model(name: str) -> str | None:
-    """The OPENROUTER_MODEL id from the checkout's .env; None when absent or unreadable."""
-    if name != "openrouter":
-        return None
-    try:
-        return nesti_plugins._read_env(os.path.join(ROOT, ".env")).get("OPENROUTER_MODEL") or None
-    except nesti_plugins.PluginError:
-        return None
+def _selected_model(name: str) -> str | None:
+    """The provider's effective model (Redis selection, else .env) via the container CLI; None when unknown."""
+    rows = _metadata(["/provider", "model", name])
+    model = rows[0].get("model") if rows else None
+    return model if isinstance(model, str) and model else None
 
 
 def _badges(model: dict, configured: str | None) -> list[tuple[str, str]]:
@@ -99,7 +98,7 @@ def _models_menu(q, name: str) -> None:
     models = _metadata(["/provider", "models", name])
     if models is None:
         return
-    configured = _configured_model(name)
+    configured = _selected_model(name)
     query = ""
     while True:
         matches = [m for m in models if query.casefold() in f"{m['id']} {m['name']}".casefold()]
@@ -119,15 +118,16 @@ def _models_menu(q, name: str) -> None:
                 query = value.strip()
         else:
             print("".join(label for _, label in _badges(selected, configured)) + _model_title(selected))
-            print("Catalog prices are indicative; routed provider pricing may differ.")
-            print("Selecting a model affects subsequent OpenRouter calls; API enable flags and provider priority stay unchanged.")
+            if selected.get("input_price") is not None:
+                print("Catalog prices are indicative; routed provider pricing may differ.")
+            print(f"Selecting a model affects subsequent {name} calls; API enable flags and provider priority stay unchanged.")
             action = _ask(q.select("Model details", choices=["Use this model for Nesti", "Back"]))
             if action is None:
                 return
             if action == "Use this model for Nesti" and _ask(q.confirm(
                 f"Use {selected['id']} for Nesti's planner and coder?", default=False
-            )):
-                _run(["/provider", "model", name, selected["id"]])
+            )) and _run(["/provider", "model", name, selected["id"]]) == 0:
+                configured = _selected_model(name)
 
 
 def _provider_menu(q) -> None:
@@ -143,10 +143,11 @@ def _provider_menu(q) -> None:
         selected = _ask(q.select("Choose a provider", choices=choices))
         if selected is None or selected == "back":
             return
-        if selected["kind"] == "platform":
+        if selected["kind"] == "platform" or selected.get("authenticated") is True:
             _models_menu(q, selected["name"])
         else:
-            print("Consumer account changes here are deferred; existing login/logout commands are unchanged.")
+            print(f"{selected['name']} is not logged in; use 'Log in to a provider' "
+                  f"or 'nesti /provider login {selected['name']}'.")
 
 
 def _priority_menu(q) -> None:

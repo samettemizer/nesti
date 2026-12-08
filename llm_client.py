@@ -38,7 +38,7 @@ import requests
 from prompt_builder import CACHE_BREAK
 from scripts.oauth import (
     OPENROUTER_API_BASE, PROVIDERS, AcpConnection, AcpError, TokenStore, agy_binary, configured_model,
-    ensure_agy_strict_permissions, platform_enabled, provider_priority,
+    ensure_agy_strict_permissions, model_setting, platform_enabled, provider_priority,
 )
 import stats
 from telegram_notifier import notify as telegram_notify
@@ -653,6 +653,15 @@ class _ConsumerLLMBase(BaseLLMClient):
         except Exception:  # pylint: disable=broad-except
             return False
 
+    def _model(self) -> str:
+        """The effective model (`nesti /provider model` selection, else .env), read on every call.
+
+        Recorded in ``self.model`` for labels and stats. An unreadable selection
+        raises RuntimeError: the attempt fails closed and the cascade moves on.
+        """
+        self.model = configured_model(_token_store(), self.provider_key)
+        return self.model
+
     def _credentials(self) -> dict:
         """Stored credentials, renewed when they are at or near expiry.
 
@@ -722,19 +731,13 @@ class ClaudeConsumerClient(_ConsumerLLMBase):
     _API_URL = "https://api.anthropic.com/v1/messages"
     _SYSTEM_PREFIX = "You are Claude Code, Anthropic's official CLI for Claude."
 
-    def __init__(self) -> None:
-        super().__init__()
-        self.model: str = os.environ.get(
-            "NESTI_CLAUDE_CONSUMER_MODEL",
-            os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-4-6"),
-        )
-
     def _call(
         self,
         system_prompt: str,
         user_prompt: str,
         messages: list[dict] | None = None,
     ) -> str:
+        model = self._model()
         token = self._credentials()["access_token"]
         # Anthropic rejects system-role entries inside `messages`.
         msg_list = _cache_marked([
@@ -754,7 +757,7 @@ class ClaudeConsumerClient(_ConsumerLLMBase):
                 "anthropic-beta": "oauth-2025-04-20",
             },
             json={
-                "model": self.model,
+                "model": model,
                 "max_tokens": _DEFAULT_MAX_TOKENS,
                 "system": system,
                 "messages": msg_list,
@@ -793,7 +796,6 @@ class ChatGPTConsumerClient(_ConsumerLLMBase):
 
     def __init__(self) -> None:
         super().__init__()
-        self.model: str = os.environ.get("NESTI_CHATGPT_MODEL", "gpt-6.1-sol")
         # one cache affinity per process: runs follow each other within minutes, so they share the cached prompt prefix
         self._session_id = str(uuid.uuid4())
 
@@ -803,6 +805,7 @@ class ChatGPTConsumerClient(_ConsumerLLMBase):
         user_prompt: str,
         messages: list[dict] | None = None,
     ) -> str:
+        model = self._model()
         creds = self._credentials()
         account_id = creds.get("account_id")
         if not account_id:
@@ -834,7 +837,7 @@ class ChatGPTConsumerClient(_ConsumerLLMBase):
             )
 
         payload = {
-            "model": self.model,
+            "model": model,
             "instructions": "\n\n".join(part for part in instructions if part),
             "input": input_items,
             "tool_choice": "auto",
@@ -933,12 +936,6 @@ class AntigravityConsumerClient(_ConsumerLLMBase):
     _AGY_WARNING = re.compile(r"\s*⚠.*\(#\d+\)\s*", re.S)
     _AUTH_REQUIRED = -32000
 
-    def __init__(self) -> None:
-        super().__init__()
-        # Empty = agy's current model; the label then shows the one agy reported.
-        self._model_choice = os.environ.get("NESTI_ANTIGRAVITY_MODEL", "").strip()
-        self.model: str = self._model_choice
-
     @property
     def available(self) -> bool:
         return agy_binary() is not None and super().available
@@ -955,6 +952,8 @@ class AntigravityConsumerClient(_ConsumerLLMBase):
                 f"{self.name}: the Antigravity CLI (agy) is not installed "
                 "(run 'nesti /provider login antigravity')."
             )
+        model, source = model_setting(_token_store(), self.provider_key)
+        self.model = model
         ensure_agy_strict_permissions()  # every tool action must reach the permission request rejected below
         history = self._history(user_prompt, messages)
         blocks = [self._TEXT_ONLY]
@@ -982,18 +981,19 @@ class AntigravityConsumerClient(_ConsumerLLMBase):
                 raise
             session_id = session.get("sessionId")
             models = session.get("models") if isinstance(session.get("models"), dict) else {}
-            if self._model_choice:
+            if model:
                 try:
-                    acp.request("session/set_model", {"sessionId": session_id, "modelId": self._model_choice})
+                    acp.request("session/set_model", {"sessionId": session_id, "modelId": model})
                 except AcpError as exc:
                     ids = ", ".join(
                         str(m.get("modelId")) for m in models.get("availableModels") or [] if isinstance(m, dict)
                     )
                     raise RuntimeError(
-                        f"{self.name}: agy rejected NESTI_ANTIGRAVITY_MODEL={self._model_choice!r} "
+                        f"{self.name}: agy rejected model {model!r} from {source} "
                         f"({exc.message}); available: {ids or 'none reported'}."
                     ) from exc
-            self.model = self._model_choice or str(models.get("currentModelId") or "")
+            # Empty = agy's current model; the label then shows the one agy reported.
+            self.model = model or str(models.get("currentModelId") or "")
             result = acp.request(
                 "session/prompt",
                 {"sessionId": session_id, "prompt": [{"type": "text", "text": "\n\n".join(blocks)}]},
