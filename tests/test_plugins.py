@@ -10,6 +10,7 @@ Run:  .venv/bin/python tests/test_plugins.py
 """
 
 import ast
+import asyncio
 import contextlib
 import io
 import json
@@ -611,14 +612,14 @@ menu_root = BASE / "menu-root"
 (menu_root / ".venv" / "bin").mkdir(parents=True)
 shutil.copyfile(REPO / "scripts" / "nesti", menu_root / "scripts" / "nesti")
 stub = menu_root / ".venv" / "bin" / "python"
-stub.write_text('#!/bin/sh\ncase "$*" in "-c import questionary") exit ${FAKE_Q:-0};; esac\necho "menu $*"\n')
+stub.write_text('#!/bin/sh\ncase "$*" in "-c import textual") exit ${FAKE_Q:-0};; esac\necho "menu $*"\n')
 stub.chmod(0o755)
 code, out = terminal(["sh", str(menu_root / "scripts" / "nesti")], dict(env, FAKE_Q="0"))
 check(code == 0 and "menu %s/scripts/nesti_menu.py" % menu_root in out and "docker" not in out,
       "TTY without arguments opens the checkout-venv menu")
 code, out = terminal(["sh", str(menu_root / "scripts" / "nesti")], dict(env, FAKE_Q="1"))
-check(code == 0 and "docker exec -it nesti-orchestrator nesti" in out and "needs Questionary" in out,
-      "missing Questionary falls back to the command list with guidance")
+check(code == 0 and "docker exec -it nesti-orchestrator nesti" in out and "needs Textual" in out,
+      "missing Textual falls back to the command list with guidance")
 result = launcher("/plugin", "list")
 check(result.returncode == 0 and "docker" not in result.stdout + result.stderr, "/plugin runs the host module, never docker exec")
 result = launcher("/plugin")
@@ -987,61 +988,28 @@ for failing_command in ("up", "ps", "stop", "network"):
 print("\n[13] Host menu actions and optional installer")
 ast.parse((REPO / "scripts" / "nesti_menu.py").read_text(), feature_version=(3, 9))
 
-
-class MenuUI:
-    def __init__(self):
-        self.prompts = []
-
-    def Choice(self, title, value=None, disabled=False):
-        return {"title": title, "value": value, "disabled": disabled}
-
-    def Separator(self, title):
-        return {"title": title, "separator": True}
-
-    def select(self, message, **kwargs):
-        self.prompts.append(("select", message, kwargs))
-
-    def password(self, message, **kwargs):
-        self.prompts.append(("password", message, kwargs))
-
-    def text(self, message, **kwargs):
-        self.prompts.append(("text", message, kwargs))
-
-    def confirm(self, message, **kwargs):
-        self.prompts.append(("confirm", message, kwargs))
-
-
-ui = MenuUI()
-secret = entry["settings"][1]
-public = entry["settings"][0]
-for name in ("stats", "arch", "boost", "provider", "usage"):
-    with mock.patch.object(nm, "_ask", side_effect=[secret, "menu-secret"]), mock.patch.object(nm, "_run") as action:
-        nm._plugin_menu(ui, dict(entry, name=name))
-        check(action.call_args == mock.call(["/plugin", "settings", name, "API_KEY", "-"], stdin_text="menu-secret\n"),
-              "conflicting plugin %s stays host-routed and keeps secrets off argv" % name)
-for replies in ([None], ["back"], [secret, None], [secret, ""], [public, None]):
-    with mock.patch.object(nm, "_ask", side_effect=replies), mock.patch.object(nm, "_run") as action:
-        nm._plugin_menu(ui, entry)
-        check(not action.called, "plugin cancellation/back never runs an action")
-for replies, expected in (([public, "c/d"], ["/plugin", "settings", "multibox", "MODEL", "c/d"]),
-                           (["enable"], ["/plugin", "enable", "multibox"]),
-                           (["disable"], ["/plugin", "disable", "multibox"])):
-    with mock.patch.object(nm, "_ask", side_effect=replies), mock.patch.object(nm, "_run") as action:
-        nm._plugin_menu(ui, entry)
-        check(action.call_args == mock.call(expected), "plugin selection runs the direct command")
-free = dict(public, choices=None)
-with mock.patch.object(nm, "_ask", side_effect=[free, "free/value"]), mock.patch.object(nm, "_run") as action:
-    nm._plugin_menu(ui, dict(entry, settings=[free]))
-    validate = ui.prompts[-1][2]["validate"]
-    check(validate("free/value") is True and validate("bad value") is not True
-          and action.call_args == mock.call(["/plugin", "settings", "multibox", "MODEL", "free/value"]),
-          "free text validates and routes a declared key")
 with mock.patch.object(nm.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "")) as child:
     check(nm._run(["/plugin", "settings", "multibox", "API_KEY", "-"], "hidden\n") == 0
           and child.call_args == mock.call(["sh", nm.LAUNCHER, "/plugin", "settings", "multibox", "API_KEY", "-"],
                                           input="hidden\n", text=True), "secret reaches child stdin, not argv")
 with mock.patch.object(nm.subprocess, "run", side_effect=KeyboardInterrupt):
     check(nm._run(["/provider"]) == 130, "interrupted child preserves status 130")
+with mock.patch.object(nm, "_run", return_value=3) as child, mock.patch("builtins.input", side_effect=EOFError) as enter, \
+        contextlib.redirect_stdout(io.StringIO()) as out:
+    status = nm._launch(["/plugin", "settings", "multibox", "API_KEY", "-"], "hidden\n")
+check(status == 3 and child.call_args == mock.call(["/plugin", "settings", "multibox", "API_KEY", "-"], "hidden\n")
+      and "hidden" not in out.getvalue() and "Exit status 3." in enter.call_args[0][0],
+      "a suspended command keeps its stdin, reports its status and waits for Enter (EOF tolerated)")
+for completed, expected in ((subprocess.CompletedProcess([], 0, "Priority saved.\n\n", ""), (0, "Priority saved.")),
+                            (subprocess.CompletedProcess([], 0, "", ""), (0, "Done.")),
+                            (subprocess.CompletedProcess([], 2, "out\n", "bad provider\n"), (2, "bad provider")),
+                            (subprocess.CompletedProcess([], 1, "only stdout\n", ""), (1, "only stdout")),
+                            (subprocess.CompletedProcess([], 5, "", ""), (5, "Exit status 5."))):
+    with mock.patch.object(nm.subprocess, "run", return_value=completed) as child:
+        check(nm._capture(["/provider", "priority", "openrouter,claude"]) == expected
+              and child.call_args == mock.call(["sh", nm.LAUNCHER, "/provider", "priority", "openrouter,claude"],
+                                              stdin=nm.subprocess.DEVNULL, capture_output=True, text=True),
+              "a captured state change runs the same launcher argv without the terminal: %r" % (expected,))
 provider_output = json.dumps([
     {"name": "future-provider", "kind": "consumer", "authenticated": True},
     {"name": "other-provider", "kind": "consumer", "authenticated": False},
@@ -1059,207 +1027,447 @@ for invalid in ("not json", "{}", "[null]"):
             contextlib.redirect_stderr(io.StringIO()) as err:
         check(nm._consumers() is None and "update the orchestrator CLI" in err.getvalue(),
               "invalid provider transport cancels with upgrade guidance")
+for outcome in (OSError("no docker"), subprocess.TimeoutExpired("docker", 10)):
+    with mock.patch.object(nm.subprocess, "run", side_effect=outcome):
+        check(not nm._orchestrator_running(), "unavailable Docker disables container actions")
 
+public = dict(entry["settings"][0], choices=["a/b", "c/d"])
+secret = entry["settings"][1]
+menu_entry = dict(entry, enabled=False, error=None, settings=[public, secret])
+providers = json.loads(provider_output)
 model_rows = [
     {"id": "nvidia/free", "name": "Nemotron", "context": 1000000,
      "input_price": "0", "output_price": "0", "free": True},
     {"id": "vendor/paid", "name": "Other", "context": None,
      "input_price": "0.15", "output_price": "variable", "free": False},
+    {"id": "a/cheap", "name": "Zed", "context": 5000,
+     "input_price": "0.01", "output_price": "0.02", "free": False},
 ]
-ui = MenuUI()
-with mock.patch.object(nm, "_metadata", return_value=model_rows) as metadata, \
-        mock.patch.object(nm, "_selected_model", return_value=None), \
-        mock.patch.object(nm, "_ask", side_effect=[
-            "filter", "NVIDIA", model_rows[0], "Back", "filter", "absent", "filter", None, "back",
-        ]), mock.patch.object(nm, "_run") as action, contextlib.redirect_stdout(io.StringIO()) as out:
-    nm._models_menu(ui, "openrouter")
-    lists = [p[2]["choices"] for p in ui.prompts if p[0] == "select" and p[1] == "openrouter models"]
-    check(metadata.call_count == 1 and not action.called, "model browsing fetches once and never mutates configuration")
-    check(len(lists[1]) == 3 and lists[1][1]["value"] == model_rows[0],
-          "local filter matches model IDs case-insensitively")
-    check(any("No matching" in c["title"] for c in lists[-1]),
-          "empty model filter stays safe when filter edit is cancelled")
-    check("[FREE]" in out.getvalue() and "context 1,000,000" in out.getvalue()
-          and "in $0 / out $0 per 1M" in out.getvalue() and "unchanged" in out.getvalue(),
-          "model details show free/context/prices without changing configuration")
-for replies in ([None], ["back"], ["filter", None, None], [model_rows[0], None],
-                ["filter", "nemotron", None]):
-    with mock.patch.object(nm, "_metadata", return_value=model_rows), \
-            mock.patch.object(nm, "_ask", side_effect=replies), mock.patch.object(nm, "_run") as action:
-        nm._models_menu(MenuUI(), "openrouter")
-        check(not action.called, "model filter/detail cancellation does not perform actions")
-for confirmation in (True, False, None):
-    ui = MenuUI()
-    with mock.patch.object(nm, "_metadata", return_value=model_rows), \
-            mock.patch.object(nm, "_ask", side_effect=[
-                model_rows[0], "Use this model for Nesti", confirmation, "back",
-            ]), mock.patch.object(nm, "_run", return_value=0) as action:
-        nm._models_menu(ui, "openrouter")
-        check(action.call_args_list == (
-            [mock.call(["/provider", "model", "openrouter", "nvidia/free"])] if confirmation else []
-        ), "only approved model selection invokes the existing setter exactly once")
-        prompt = next(p for p in ui.prompts if p[0] == "confirm")
-        check(prompt[2]["default"] is False and "nvidia/free" in prompt[1]
-              and "planner and coder" in prompt[1],
-              "model confirmation defaults to no and identifies the affected roles and ID")
-for status in (1, 130):
-    with mock.patch.object(nm, "_metadata", return_value=model_rows) as metadata, \
-            mock.patch.object(nm, "_selected_model", return_value=None) as selected_model, \
-            mock.patch.object(nm, "_ask", side_effect=[
-                model_rows[0], "Use this model for Nesti", True,
-                "filter", "paid", model_rows[1], "Use this model for Nesti", True, "back",
-            ]), mock.patch.object(nm, "_run", side_effect=[status, 0]) as action, \
-            contextlib.redirect_stdout(io.StringIO()) as out:
-        nm._models_menu(MenuUI(), "openrouter")
-        check(action.call_args_list == [
-            mock.call(["/provider", "model", "openrouter", "nvidia/free"]),
-            mock.call(["/provider", "model", "openrouter", "vendor/paid"]),
-        ] and metadata.call_count == 1 and selected_model.call_count == 2,
-              "failed/interrupted model setter leaves filtering usable; only an applied one re-reads the selection")
-        check("success" not in out.getvalue().lower(),
-              "menu leaves setter success reporting to the existing CLI")
-
-
-class TtyOut(io.StringIO):
-    def isatty(self):
-        return True
-
-
-def browse(selection, replies, stdout=None, rows=None, name="openrouter"):
-    """Run _models_menu with *selection* as the `/provider model <name> --json` transport; returns (choice lists, printed text)."""
-    rows = model_rows if rows is None else rows
-    menu = MenuUI()
-    with mock.patch.object(nm, "_metadata", side_effect=lambda args: rows if args[1] == "models" else selection), \
-            mock.patch.object(nm, "_ask", side_effect=replies), mock.patch.object(nm, "_run"), \
-            mock.patch.dict(os.environ), contextlib.redirect_stdout(stdout or io.StringIO()) as out:
-        os.environ.pop("NO_COLOR", None)
-        nm._models_menu(menu, name)
-    return [p[2]["choices"] for p in menu.prompts if p[0] == "select" and p[1] == "%s models" % name], out.getvalue()
-
-
-lists, _ = browse([{"name": "openrouter", "model": "vendor/paid"}], ["filter", "/", "back"])
-check(lists[1][1]["title"].startswith("[FREE] nvidia/free") and "[SELECTED]" not in lists[1][1]["title"]
-      and lists[1][2]["title"].startswith("[SELECTED] vendor/paid"),
-      "only the model whose id equals the effective selection gets the [SELECTED] prefix")
-lists, printed = browse([{"name": "openrouter", "model": "nvidia/free"}], ["filter", "/", model_rows[0], None])
-check(lists[1][1]["title"].startswith("[SELECTED] [FREE] nvidia/free")
-      and "[SELECTED]" not in lists[1][2]["title"] and printed.startswith("[SELECTED] [FREE] nvidia/free"),
-      "a free selected model shows [SELECTED] [FREE] in the list and the details print")
-lists, _ = browse([{"name": "openrouter", "model": "nvidia/free"}], ["filter", "/", "back"], TtyOut())
-check(lists[1][1]["title"][:2] == [("fg:#ff8700", "[SELECTED] "), ("bold fg:ansigreen", "[FREE] ")]
-      and lists[1][1]["title"][2][0] == "" and lists[1][2]["title"].startswith("vendor/paid"),
-      "on a TTY [SELECTED] is an orange (not bold) fragment in front of [FREE]")
-from prompt_toolkit.styles import Style  # noqa: E402
-check(Style.from_dict({"x": "fg:#ff8700"}) is not None, "the orange style string is valid for prompt_toolkit")
-for selection in (None, [], [{"name": "openrouter", "model": None}], [{"name": "openrouter", "model": ""}]):
-    lists, _ = browse(selection, ["filter", "/", "back"])
-    check(not any("[SELECTED]" in str(c["title"]) for c in lists[1]),
-          "a failed, empty or unset selection transport marks nothing and never crashes")
 consumer_rows = [{"id": "claude-a", "name": "Claude A", "context": 200000,
                   "input_price": None, "output_price": None, "free": False},
                  {"id": "claude-b", "name": "Claude B", "context": None,
                   "input_price": None, "output_price": None, "free": False}]
-lists, printed = browse([{"name": "claude", "model": "claude-b"}], ["filter", "claude", consumer_rows[1], None],
-                        rows=consumer_rows, name="claude")
-check(lists[1][2]["title"] == "[SELECTED] claude-b — Claude B | context unknown"
-      and lists[1][1]["title"] == "claude-a — Claude A | context 200,000"
-      and "$" not in printed and "per 1M" not in printed and "[FREE]" not in printed
-      and "subsequent claude calls" in printed,
-      "consumer models render without price text and mark the effective subscription model")
-selection = [[{"name": "claude", "model": "claude-a"}], [{"name": "claude", "model": "claude-b"}]]
-with mock.patch.object(nm, "_metadata", side_effect=lambda args: consumer_rows if args[1] == "models"
-                       else selection.pop(0)) as metadata, \
-        mock.patch.object(nm, "_ask", side_effect=[consumer_rows[1], "Use this model for Nesti", True, "back"]), \
-        mock.patch.object(nm, "_run", return_value=0) as action, contextlib.redirect_stdout(io.StringIO()):
-    ui = MenuUI()
-    nm._models_menu(ui, "claude")
-    titles = [c["title"] for c in [p for p in ui.prompts if p[0] == "select" and p[1] == "claude models"][-1][2]["choices"]]
-    check(action.call_args_list == [mock.call(["/provider", "model", "claude", "claude-b"])]
-          and mock.call(["/provider", "model", "claude"]) in metadata.call_args_list
-          and any(str(t).startswith("[SELECTED] claude-b") for t in titles),
-          "using a consumer model runs the setter and re-reads the effective model through the container CLI")
-providers = json.loads(provider_output)
-ui = MenuUI()
-with mock.patch.object(nm, "_metadata", return_value=providers), \
-        mock.patch.object(nm, "_ask", side_effect=[providers[0], providers[1], providers[2], None]), \
-        mock.patch.object(nm, "_models_menu") as models, mock.patch.object(nm, "_run") as action, \
-        contextlib.redirect_stdout(io.StringIO()) as out:
-    nm._provider_menu(ui)
-    titles = [c["title"] for c in ui.prompts[0][2]["choices"]]
-    check("openrouter (Authenticated)" in titles
-          and models.call_args_list == [mock.call(ui, "future-provider"), mock.call(ui, "openrouter")]
-          and not action.called,
-          "provider picker opens the model browser for an authenticated consumer and a platform API")
-    check("other-provider is not logged in" in out.getvalue()
-          and "nesti /provider login other-provider" in out.getvalue(),
-          "an unauthenticated consumer is told to log in instead of browsing models")
 priority_rows = [{"name": "claude", "kind": "consumer", "active": True},
                  {"name": "openrouter", "kind": "platform", "active": True}]
-for replies, expected in (([1, -1, None], ["/provider", "priority", "openrouter,claude"]),
-                          ([0, "toggle", None], ["/provider", "deactivate", "claude"])):
-    with mock.patch.object(nm, "_metadata", return_value=priority_rows) as rows_call, \
-            mock.patch.object(nm, "_ask", side_effect=replies), mock.patch.object(nm, "_run") as action:
-        nm._priority_menu(MenuUI())
-    check(action.call_args_list == [mock.call(expected)] and rows_call.call_args == mock.call(["/provider", "priority"]),
-          "the priority menu moves a provider or toggles it through the CLI")
-for outcome in (OSError("no docker"), subprocess.TimeoutExpired("docker", 10)):
-    with mock.patch.object(nm.subprocess, "run", side_effect=outcome):
-        check(not nm._orchestrator_running(), "unavailable Docker disables container actions")
+
+metadata_original = nm._metadata
 
 
-def menu_session(replies, entries=None, running=True, consumers=None):
-    ui = MenuUI()
-    with mock.patch.dict(sys.modules, {"questionary": ui}), mock.patch.object(nm, "_ask", side_effect=replies), \
-            mock.patch.object(nm, "_orchestrator_running", return_value=running), \
-            mock.patch.object(np, "plugin_overview", return_value=[entry] if entries is None else entries) as overview, \
-            mock.patch.object(nm, "_consumers", return_value=consumers), mock.patch.object(nm, "_run") as action:
-        code = nm.main()
-    return code, ui, action, overview
+def metadata_for(args):
+    """The container's --json transport for the menu tests."""
+    if args == ["/provider"]:
+        return providers
+    if args == ["/provider", "priority"]:
+        return priority_rows
+    return consumer_rows if args[-1] == "claude" else model_rows
 
 
-code, ui, action, overview = menu_session(["/usage", "exit"])
-check(code == 0 and action.call_args == mock.call(["/usage"]) and overview.call_count == 2, "state refreshes after actions")
-code, ui, action, _ = menu_session(["exit"], running=False)
-choices = ui.prompts[0][2]["choices"]
-check(all(c["disabled"] == nm.NOT_RUNNING for c in choices if c.get("value") in
-          ("/provider", "login", "logout", "/usage", "/stats", "/arch", "/boost"))
-      and not next(c for c in choices if c.get("value") == entry)["disabled"], "stopped container disables only provider/project actions")
-for replies in (["logout", "future-provider", False, "exit"], ["/boost", False, "exit"],
-                ["login", None, "exit"], [None]):
-    code, ui, action, _ = menu_session(replies, consumers=[("future-provider", True)])
-    check(code == 0 and not action.called and all(p[2]["default"] is False for p in ui.prompts if p[0] == "confirm"),
-          "cancellation and default-false confirmations never act")
-for replies, expected in ((["login", "other-provider", "exit"], ["/provider", "login", "other-provider"]),
-                           (["logout", "future-provider", True, "exit"], ["/provider", "logout", "future-provider"]),
-                           (["/boost", True, "exit"], ["/boost"]), (["/stats", "exit"], ["/stats"]),
-                           (["/arch", "exit"], ["/arch"])):
-    code, ui, action, _ = menu_session(replies, consumers=[("future-provider", True), ("other-provider", False)])
-    check(code == 0 and action.call_args == mock.call(expected), "provider/project action preserves direct CLI arguments")
-    if replies[0] == "logout":
-        check(ui.prompts[1][2]["choices"] == ["future-provider"], "logout offers only authenticated consumers")
-with contextlib.redirect_stdout(io.StringIO()) as out:
-    code, _, action, _ = menu_session(["logout", "exit"], consumers=[])
-check("No consumer provider is logged in." in out.getvalue() and not action.called, "empty logout explains state")
-with mock.patch.object(nm, "_provider_menu") as provider_menu:
-    code, ui, action, _ = menu_session(["/provider", "exit"])
-    check(code == 0 and provider_menu.call_args == mock.call(ui) and not action.called,
-          "Provider status opens interactive provider selection instead of printing the CLI list")
-code, ui, _, _ = menu_session(["exit"], entries=[])
-check(any("No plugins installed" in c["title"] and c["disabled"] for c in ui.prompts[0][2]["choices"]),
+class Menu:
+    """Drive nesti_menu.NestiMenu headless through Textual's Pilot; scripts/nesti is never run."""
+
+    def __init__(self, entries=None, running=True, consumers=None, metadata=metadata_for, selected=None,
+                 capture_status=0, overview_error=None):
+        self.entries = [menu_entry] if entries is None else entries
+        self.running, self.consumers, self.metadata, self.selected = running, consumers, metadata, selected
+        self.capture_status, self.overview_error = capture_status, overview_error
+        self.launched, self.captured, self.notes = [], [], []
+
+    def run(self, script):
+        notify = nm.NestiMenu.notify
+
+        def record(app, message, **kwargs):
+            self.notes.append((message, kwargs.get("severity", "information")))
+            return notify(app, message, **kwargs)
+
+        async def session():
+            self.app = nm.NestiMenu()
+            async with self.app.run_test(size=(120, 40)) as self.pilot:
+                await self.idle()
+                await script(self)
+                self.final_screen = self.app.screen_stack[-1] if self.app.screen_stack else None
+            return self.app
+
+        overview = dict(side_effect=self.overview_error) if self.overview_error else dict(return_value=self.entries)
+        with mock.patch.object(nm, "_orchestrator_running", return_value=self.running), \
+                mock.patch.object(np, "plugin_overview", **overview) as self.overview, \
+                mock.patch.object(nm, "_metadata", side_effect=self.metadata) as self.metadata_calls, \
+                mock.patch.object(nm, "_consumers", return_value=self.consumers), \
+                mock.patch.object(nm, "_selected_model", return_value=self.selected) as self.selected_calls, \
+                mock.patch.object(nm, "_launch", side_effect=lambda args, stdin_text=None:
+                                  self.launched.append((args, stdin_text)) or 0), \
+                mock.patch.object(nm, "_capture", side_effect=lambda args:
+                                  self.captured.append(args) or (self.capture_status, "captured")), \
+                mock.patch.object(nm.NestiMenu, "notify", record), \
+                mock.patch.object(nm.NestiMenu, "suspend", mock.MagicMock(side_effect=contextlib.nullcontext)) \
+                as self.suspends:
+            asyncio.run(session())
+        return self
+
+    async def until(self, condition):
+        for _ in range(500):
+            if condition():
+                return
+            await self.pilot.pause(0.01)
+        raise AssertionError("menu did not reach the expected state")
+
+    def settled(self):
+        """No worker or loading indicator is busy, except flows waiting for a dialog they opened."""
+        stack = self.app.screen_stack
+        waiting = set()
+        if len(stack) > 1:
+            waiting.add("open_action")
+        if isinstance(stack[-1], nm.ModalScreen) and any(isinstance(s, nm.ModelsScreen) for s in stack):
+            waiting.add("choose")
+        return (all(worker.is_finished or worker.name in waiting for worker in self.app.workers)
+                and not any(widget.loading for widget in self.app.screen.query(".content")))
+
+    async def idle(self):
+        await self.until(lambda: not self.app.screen_stack or self.settled())
+        await self.pilot.pause()
+        if self.app.screen_stack:
+            main = self.app.screen_stack[0]
+            self.rows = [(item.value, item.disabled, str(item.query_one(nm.Label).render()))
+                         for item in main.query_one("#menu").children]
+            self.status = str(main.query_one("#status").render())
+
+    async def screen(self, kind):
+        await self.until(lambda: isinstance(self.app.screen, kind))
+        return self.app.screen
+
+    async def choose(self, value):
+        """Highlight the main-menu row for *value* (a plugin name or an action) and press Enter."""
+        menu = self.app.query_one("#menu")
+        menu.index = next(i for i, item in enumerate(menu.children) if nm._menu_key(item.value) == value)
+        await self.pilot.press("enter")
+
+    async def pick(self, index):
+        """Choose option *index* of the open ChoiceScreen."""
+        options = (await self.screen(nm.ChoiceScreen)).query_one(nm.OptionList)
+        options.highlighted = index
+        await self.pilot.press("enter")
+
+    async def type_into(self, kind, value):
+        dialog = await self.screen(kind)
+        dialog.query_one(nm.Input).value = value
+        await self.pilot.press("enter")
+
+
+def scripted(*steps):
+    """A Menu script from (method, argument) steps, ending once the menu is idle again."""
+    async def script(menu):
+        for step, argument in steps:
+            if step == "press":
+                await menu.pilot.press(*argument)
+            else:
+                await getattr(menu, step)(argument)
+        await menu.idle()
+    return script
+
+
+for name in ("stats", "arch", "boost", "provider", "usage"):
+    async def secret_script(menu, name=name):
+        await menu.choose(name)
+        await menu.pick(1)
+        await menu.type_into(nm.SettingScreen, "menu-secret")
+        await menu.idle()
+    menu = Menu(entries=[dict(menu_entry, name=name)]).run(secret_script)
+    check(menu.launched == [(["/plugin", "settings", name, "API_KEY", "-"], "menu-secret\n")]
+          and menu.suspends.call_count == 1,
+          "conflicting plugin %s stays host-routed and keeps the secret on stdin, never argv" % name)
+
+
+async def cancel_choice(menu):
+    await menu.choose("multibox")
+    await menu.screen(nm.ChoiceScreen)
+    await menu.pilot.press("escape")
+    await menu.idle()
+
+
+async def cancel_back(menu):
+    await menu.choose("multibox")
+    await menu.pick(3)
+    await menu.idle()
+
+
+async def cancel_setting(menu):
+    await menu.choose("multibox")
+    await menu.pick(1)
+    await menu.screen(nm.SettingScreen)
+    await menu.pilot.press("escape")
+    await menu.idle()
+
+
+async def empty_secret(menu):
+    await menu.choose("multibox")
+    await menu.pick(1)
+    await menu.type_into(nm.SettingScreen, "")
+    await menu.idle()
+
+
+for script in (cancel_choice, cancel_back, cancel_setting, empty_secret):
+    menu = Menu().run(script)
+    check(not menu.launched and not menu.captured and not isinstance(menu.final_screen, nm.ModalScreen),
+          "plugin cancellation (%s) never runs an action and returns to the menu" % script.__name__)
+
+
+async def choose_value(menu):
+    await menu.choose("multibox")
+    await menu.pick(0)
+    dialog = await menu.screen(nm.SettingScreen)
+    dialog.query_one(nm.Select).value = "c/d"
+    await menu.pilot.pause()
+    await menu.pilot.click("#save")
+    await menu.idle()
+
+
+menu = Menu().run(choose_value)
+check(menu.launched == [(["/plugin", "settings", "multibox", "MODEL", "c/d"], None)],
+      "a choice setting is picked from a list and runs the direct command")
+for enabled, expected in ((False, "enable"), (True, "disable")):
+    async def toggle_plugin(menu):
+        await menu.choose("multibox")
+        await menu.pick(2)
+        await menu.idle()
+    menu = Menu(entries=[dict(menu_entry, enabled=enabled)]).run(toggle_plugin)
+    check(menu.launched == [(["/plugin", expected, "multibox"], None)] and menu.suspends.call_count == 1,
+          "plugin %s runs suspended with its output visible" % expected)
+
+
+async def free_text(menu):
+    await menu.choose("multibox")
+    await menu.pick(0)
+    await menu.type_into(nm.SettingScreen, "bad value")
+    await menu.pilot.pause()
+    menu.rejected = (isinstance(menu.app.screen, nm.SettingScreen) and not menu.launched
+                     and nm.VALUE_HINT in str(menu.app.screen.query_one("#error").render()))
+    await menu.type_into(nm.SettingScreen, "free/value")
+    await menu.idle()
+
+
+menu = Menu(entries=[dict(menu_entry, settings=[dict(public, choices=None)])]).run(free_text)
+check(menu.rejected and menu.launched == [(["/plugin", "settings", "multibox", "MODEL", "free/value"], None)],
+      "free text is validated in place and only a valid value routes the declared key")
+
+menu = Menu(running=False).run(scripted())
+rows = {nm._menu_key(value): (disabled, text) for value, disabled, text in menu.rows if value is not None}
+check(all(rows[action][0] and nm.STOPPED_REASON in rows[action][1]
+          for action in ("/provider", "priority", "login", "logout", "/usage", "/stats", "/arch", "/boost"))
+      and not rows["multibox"][0] and not rows["exit"][0] and nm.NOT_RUNNING in menu.status,
+      "stopped container disables only provider/project actions, each showing the reason")
+menu = Menu().run(scripted(("choose", "/usage")))
+check(menu.launched == [(["/usage"], None)] and menu.overview.call_count == 2, "state refreshes after actions")
+for action in ("/stats", "/arch"):
+    menu = Menu().run(scripted(("choose", action)))
+    check(menu.launched == [([action], None)], "%s runs the direct CLI command" % action)
+
+
+def confirmed(action, answer, consumers=None):
+    """Open *action*, reach its confirmation, record the focused button, then answer with *answer*."""
+    async def script(menu):
+        await menu.choose(action)
+        if action == "logout":
+            await menu.pick(0)
+        dialog = await menu.screen(nm.ConfirmScreen)
+        await menu.pilot.pause()
+        menu.focused = dialog.focused.id if dialog.focused else None
+        await menu.pilot.press(*answer)
+        await menu.idle()
+    return Menu(consumers=consumers).run(script)
+
+
+for action, expected in (("logout", ["/provider", "logout", "future-provider"]), ("/boost", ["/boost"])):
+    for answer, acts in ((["enter"], False), (["escape"], False), (["n"], False), (["y"], True),
+                         (["tab", "enter"], True)):
+        menu = confirmed(action, answer, consumers=[("future-provider", True), ("other-provider", False)])
+        check(menu.focused == "no" and menu.launched == ([(expected, None)] if acts else []),
+              "%s needs an explicit Yes (default No); %s %s" % (action, "+".join(answer), "acts" if acts else "cancels"))
+
+
+async def logout_offer(menu):
+    await menu.choose("logout")
+    dialog = await menu.screen(nm.ChoiceScreen)
+    menu.offered = [dialog.options[i][0] for i in range(len(dialog.options))]
+    await menu.pilot.press("escape")
+    await menu.idle()
+
+
+menu = Menu(consumers=[("future-provider", True), ("other-provider", False)]).run(logout_offer)
+check(menu.offered == ["future-provider"] and not menu.launched, "logout offers only authenticated consumers")
+menu = Menu(consumers=[("future-provider", True), ("other-provider", False)]).run(
+    scripted(("choose", "login"), ("pick", 1)))
+check(menu.launched == [(["/provider", "login", "other-provider"], None)], "login runs without confirmation")
+menu = Menu(consumers=[]).run(scripted(("choose", "logout")))
+check(("No consumer provider is logged in.", "warning") in menu.notes and not menu.launched, "empty logout explains state")
+menu = Menu(entries=[]).run(scripted())
+check(any("No plugins installed" in text and disabled for _, disabled, text in menu.rows),
       "empty plugin list offers installation guidance")
-with mock.patch.dict(sys.modules, {"questionary": MenuUI()}), mock.patch.object(nm, "_orchestrator_running", return_value=False), \
-        mock.patch.object(np, "plugin_overview", side_effect=np.PluginError("broken registry")), \
-        mock.patch.object(nm, "_ask", return_value="exit"):
-    check(nm.main() == 0, "broken registry does not prevent menu exit")
-for exception in (type("NoConsoleScreenBufferError", (Exception,), {})(), ValueError("unrelated")):
-    with mock.patch.dict(sys.modules, {"questionary": MenuUI()}), \
-            mock.patch.object(nm, "_orchestrator_running", side_effect=exception), \
-            contextlib.redirect_stderr(io.StringIO()) as err:
-        try:
-            code = nm.main()
-            check(code == 1 and "winpty nesti" in err.getvalue(), "Windows console failure gives guidance")
-        except ValueError:
-            check(type(exception) is ValueError, "unrelated menu exceptions propagate")
+for keys in (["q"], ["ctrl+c"], ["escape"]):
+    menu = Menu(overview_error=np.PluginError("broken registry")).run(scripted(("press", keys)))
+    check(menu.app.return_code == 0 and not menu.launched
+          and any("Plugins: broken registry" in text and disabled for _, disabled, text in menu.rows),
+          "a broken registry shows a disabled row and %s still exits cleanly" % "+".join(keys))
+
+
+def browse(script, selected=None, name="openrouter", capture_status=0):
+    """Open ModelsScreen for *name* through Provider status and run *script* on it."""
+    async def run(menu):
+        await menu.choose("/provider")
+        await menu.pick([p["name"] for p in providers].index(name) if name != "claude" else 0)
+        menu.models = await menu.screen(nm.ModelsScreen)
+        await menu.idle()
+        await script(menu)
+        await menu.idle()
+    metadata = metadata_for if name != "claude" else (
+        lambda args: [{"name": "claude", "kind": "consumer", "authenticated": True}] if args == ["/provider"]
+        else metadata_for(args))
+    return Menu(selected=selected, metadata=metadata, capture_status=capture_status).run(run)
+
+
+def table_ids(menu):
+    table = menu.models.query_one(nm.DataTable)
+    return [table.coordinate_to_cell_key((row, 0)).row_key.value for row in range(table.row_count)]
+
+
+def cell(menu, row_key, column):
+    return menu.models.query_one(nm.DataTable).get_cell(row_key, column)
+
+
+async def filter_models(menu):
+    menu.models.query_one("#filter").value = "NVIDIA"
+    await menu.pilot.pause()
+    menu.filtered = table_ids(menu)
+    menu.models.query_one("#filter").value = "absent"
+    await menu.pilot.pause()
+    menu.absent = (table_ids(menu), menu.models.query_one("#empty").display)
+    menu.models.query_one("#filter").value = ""
+    await menu.pilot.pause()
+    menu.badges = {key: cell(menu, key, "badges") for key in table_ids(menu)}
+    menu.orders = []
+    for _ in range(5):
+        await menu.pilot.press("s")
+        menu.orders.append(table_ids(menu))
+
+
+menu = browse(filter_models, selected="vendor/paid")
+check(menu.metadata_calls.call_args_list[-1] == mock.call(["/provider", "models", "openrouter"])
+      and menu.filtered == ["nvidia/free"] and menu.absent == ([], True),
+      "the live filter matches model IDs case-insensitively and an empty result says so")
+check(menu.badges["vendor/paid"].plain == "SELECTED" and menu.badges["nvidia/free"].plain == "FREE"
+      and menu.badges["a/cheap"].plain == ""
+      and str(menu.badges["vendor/paid"].spans[0].style) == "#ff8700"
+      and str(menu.badges["nvidia/free"].spans[0].style) == "bold green",
+      "only the effective selection is marked SELECTED (orange), free models FREE (bold green)")
+check(menu.orders == [["a/cheap", "nvidia/free", "vendor/paid"], ["nvidia/free", "vendor/paid", "a/cheap"],
+                      ["a/cheap", "nvidia/free", "vendor/paid"], ["nvidia/free", "a/cheap", "vendor/paid"],
+                      ["nvidia/free", "a/cheap", "vendor/paid"]],
+      "columns sort by ID, name, context and prices; unknown values sort last")
+check(not menu.launched and not menu.captured, "model browsing never mutates configuration")
+for selection in (None, ""):
+    menu = browse(filter_models, selected=selection)
+    check(not any("SELECTED" in badge.plain for badge in menu.badges.values()),
+          "an unset or empty selection marks nothing")
+
+
+def use_model(answer, model="nvidia/free"):
+    async def script(menu):
+        table = menu.models.query_one(nm.DataTable)
+        table.move_cursor(row=table.get_row_index(model))
+        await menu.pilot.press("enter")
+        menu.details = str((await menu.screen(nm.ChoiceScreen)).query_one(".body").render())
+        await menu.pick(0)
+        dialog = await menu.screen(nm.ConfirmScreen)
+        await menu.pilot.pause()
+        menu.question, menu.focused = dialog.question, dialog.focused.id
+        await menu.pilot.press(answer)
+        await menu.until(lambda: isinstance(menu.app.screen, nm.ModelsScreen))
+        await menu.idle()
+        menu.badges = {key: cell(menu, key, "badges").plain for key in table_ids(menu)}
+        menu.prices = {key: cell(menu, key, "input_price").plain for key in table_ids(menu)}
+    return script
+
+
+for answer, status in (("enter", 0), ("y", 0), ("y", 1), ("y", 130)):
+    menu = browse(use_model(answer), capture_status=status)
+    applied = answer == "y"
+    check(menu.focused == "no" and "nvidia/free" in menu.question and "planner and coder" in menu.question
+          and menu.captured == ([["/provider", "model", "openrouter", "nvidia/free"]] if applied else [])
+          and menu.suspends.call_count == 0
+          and menu.selected_calls.call_count == (2 if applied and status == 0 else 1),
+          "model selection needs an explicit Yes, runs captured and re-reads the selection only on success "
+          "(%s, status %d)" % (answer, status))
+check("[FREE] nvidia/free — Nemotron | context 1,000,000 | in $0 / out $0 per 1M" in menu.details
+      and "Catalog prices are indicative" in menu.details and "unchanged" in menu.details,
+      "model details show badges, context, prices and the effect note")
+menu = browse(use_model("y", "claude-b"), selected="claude-a", name="claude")
+check("$" not in menu.details and "per 1M" not in menu.details and "subsequent claude calls" in menu.details
+      and menu.captured == [["/provider", "model", "claude", "claude-b"]]
+      and menu.prices["claude-a"] == "—",
+      "subscription models render without prices and select through the existing setter")
+
+
+async def provider_picks(menu):
+    await menu.choose("/provider")
+    await menu.pick(1)
+    await menu.pick(2)
+    menu.opened = (await menu.screen(nm.ModelsScreen)).provider
+    await menu.pilot.press("escape")
+    await menu.pick(0)
+    await menu.screen(nm.ModelsScreen)
+    await menu.pilot.press("escape")
+    await menu.screen(nm.ChoiceScreen)
+    await menu.pilot.press("escape")
+    await menu.idle()
+
+
+menu = Menu().run(provider_picks)
+check(menu.opened == "openrouter"
+      and [c for c in menu.metadata_calls.call_args_list if c[0][0][1:2] == ["models"]]
+      == [mock.call(["/provider", "models", "openrouter"]), mock.call(["/provider", "models", "future-provider"])]
+      and not menu.launched and not menu.captured,
+      "provider status opens the model browser for a platform API and an authenticated consumer")
+check(any("other-provider is not logged in" in note and "nesti /provider login other-provider" in note
+          and severity == "warning" for note, severity in menu.notes),
+      "an unauthenticated consumer is told to log in instead of browsing models")
+
+
+def priority(*keys):
+    async def script(menu):
+        await menu.choose("priority")
+        screen = await menu.screen(nm.PriorityScreen)
+        await menu.idle()
+        menu.first_up = screen.check_action("move", (-1,))
+        await menu.pilot.press(*keys)
+        await menu.idle()
+    return Menu().run(script)
+
+
+for keys, expected in ((["u"], []), (["down", "d"], []), (["down", "u"], [["/provider", "priority", "openrouter,claude"]]),
+                       (["d"], [["/provider", "priority", "openrouter,claude"]]),
+                       (["space"], [["/provider", "deactivate", "claude"]])):
+    menu = priority(*keys)
+    check(menu.first_up is None and menu.captured == expected and menu.suspends.call_count == 0
+          and not menu.launched and (not expected or ("captured", "information") in menu.notes)
+          and menu.metadata_calls.call_count == (2 if expected else 1),
+          "priority %s runs captured without suspending, notifies and re-reads the order" % "+".join(keys))
+menu = Menu(metadata=lambda args: []).run(scripted(("choose", "priority")))
+check((nm.NO_PRIORITY, "warning") in menu.notes and not isinstance(menu.final_screen, nm.PriorityScreen),
+      "an empty priority list explains how to add a provider")
+
+
+async def metadata_error(menu):
+    with mock.patch.object(nm.subprocess, "run", return_value=subprocess.CompletedProcess([], 1, "", "reason\n")):
+        menu.result = await menu.app.background(metadata_original, ["/provider"])
+    await menu.pilot.pause()
+    await menu.idle()
+
+
+menu = Menu().run(metadata_error)
+check(menu.result is None and ("reason", "error") in menu.notes,
+      "a container CLI error inside the menu becomes a notification instead of text under the screen")
+with mock.patch.object(nm.sys, "platform", "win32"), mock.patch.object(nm, "_windows_console", return_value=False), \
+        mock.patch.object(nm, "NestiMenu") as app, contextlib.redirect_stderr(io.StringIO()) as err:
+    check(nm.main() == 1 and "winpty nesti" in err.getvalue() and not app.called,
+          "a Windows terminal without a console gets guidance instead of a hung menu")
 
 installer = (REPO / "install.sh").read_text()
 install_function = installer[installer.index("install_menu() {"):installer.index('LAUNCHER="$HOME/.local/bin/nesti"')]

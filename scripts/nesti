@@ -100,13 +100,13 @@ if [ -n "$host" ]; then
     exit 1
 fi
 if [ "$#" = 0 ] && [ -t 0 ] && [ -t 1 ]; then
-    # Interactive menu: only ./.venv, where install.sh puts Questionary.
+    # Interactive menu: only ./.venv, where install.sh puts Textual.
     for py in "$here/.venv/Scripts/python.exe" "$here/.venv/bin/python"; do
-        if "$py" -c 'import questionary' </dev/null >/dev/null 2>&1; then
+        if "$py" -c 'import textual' </dev/null >/dev/null 2>&1; then
             exec "$py" "$pyroot/scripts/nesti_menu.py"
         fi
     done
-    echo "nesti: the interactive menu needs Questionary in .venv (run ./install.sh); showing the command list." >&2
+    echo "nesti: the interactive menu needs Textual in .venv (run ./install.sh); showing the command list." >&2
 fi
 if [ -t 0 ]; then tty=-it; else tty=-i; fi
 docker exec $tty nesti-orchestrator nesti "$@"
