@@ -80,7 +80,7 @@ scripts/                     oauth.py (`nesti` CLI), nesti (host launcher), fetc
                              and NESTI_PLUGIN_CONTEXT (other packages' skills); enable recreates, list flags stale;
                              `nesti /<name> settings|<value>|<KEY> <value>` shows/switches a native plugin's declared
                              settings (one `args` for a plain skill package); secrets only via `-`
-                             nesti_menu.py: argument-less host `nesti` on a TTY → Questionary menu
+                             nesti_menu.py: argument-less host `nesti` on a TTY → Textual menu
                              (./.venv only, Python 3.9+, requirements-host.txt); every action re-runs scripts/nesti
                              nesti_update.py: host `nesti update [--check]` (Python 3.6+ stdlib) → ff-only to the latest
                              GitHub Release tag, then rebuild/restart/.venv; launcher notice cached in state/update-check.json
