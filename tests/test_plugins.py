@@ -1257,8 +1257,21 @@ check(all(rows[action][0] and nm.STOPPED_REASON in rows[action][1]
           for action in ("/provider", "priority", "login", "logout", "/usage", "/stats", "/arch", "/boost"))
       and not rows["multibox"][0] and not rows["exit"][0] and nm.NOT_RUNNING in menu.status,
       "stopped container disables only provider/project actions, each showing the reason")
-menu = Menu().run(scripted(("choose", "/usage")))
-check(menu.launched == [(["/usage"], None)] and menu.overview.call_count == 2, "state refreshes after actions")
+
+
+async def usage_dialog(menu):
+    await menu.choose("/usage")
+    dialog = await menu.screen(nm.ChoiceScreen)
+    menu.body = str(dialog.query_one(".body").render())
+    await menu.pilot.press("escape")
+    await menu.idle()
+
+
+with mock.patch.object(nm, "_usage_report", return_value="ChatGPT 7 Day\n███░  88%  2d4h") as report:
+    menu = Menu().run(usage_dialog)
+check(report.call_count == 1 and "ChatGPT 7 Day" in menu.body and not menu.launched
+      and not isinstance(menu.final_screen, nm.ModalScreen) and menu.overview.call_count == 2,
+      "usage and quota open in a menu dialog, never on the suspended terminal, and the state refreshes")
 for action in ("/stats", "/arch"):
     menu = Menu().run(scripted(("choose", action)))
     check(menu.launched == [([action], None)], "%s runs the direct CLI command" % action)

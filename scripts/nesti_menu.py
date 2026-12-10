@@ -3,7 +3,7 @@
 
 Requires Python 3.9+ and requirements-host.txt (Textual). Actions re-run scripts/nesti:
 interactive or output-centric commands with the menu suspended, quick state changes
-captured and reported as notifications. Provider/model browsing reads credential-free
+captured and reported as notifications, usage and quota in a dialog. Provider/model browsing reads credential-free
 container JSON; selecting an inference model requires confirmation. Plugin secrets
 use stdin, never argv.
 """
@@ -106,6 +106,13 @@ def _metadata(args: list[str]) -> list[dict] | None:
     except ValueError:
         print("Cannot read provider metadata; update the orchestrator CLI.", file=sys.stderr)
         return None
+
+
+def _usage_report() -> str:
+    """`nesti /usage` output for an in-menu dialog; no terminal, so the bars come without colour."""
+    result = subprocess.run(["docker", "exec", CONTAINER, "nesti", "/usage"], capture_output=True, text=True)
+    text = "\n".join(part.strip() for part in (result.stdout, result.stderr) if part.strip())
+    return text or "Exit status %d." % result.returncode
 
 
 def _consumers() -> list[tuple[str, bool]] | None:
@@ -605,6 +612,9 @@ class NestiMenu(App):
                 await self.push_screen_wait(PriorityScreen(rows))
         elif value in ("login", "logout"):
             await self._account_flow(value)
+        elif value == "/usage":
+            report = await self.background(_usage_report)
+            await self.push_screen_wait(ChoiceScreen("Usage and quota", [], report))
         elif value != "/boost" or await self.push_screen_wait(ConfirmScreen(BOOST_QUESTION)):
             self.execute([value])
         self.reload()

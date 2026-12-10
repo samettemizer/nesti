@@ -324,6 +324,24 @@ class ProviderCLITest(unittest.TestCase):
         with patch.dict(os.environ, {"OPENROUTER_API_KEY": ""}):
             self.assertIn("No authenticated providers", self.cli("/usage")[1])
 
+    def test_failed_consumer_never_hides_another_and_prints_after_data(self):
+        self.store.get_all_tokens.return_value = {"claude": {}, "antigravity": {}, "chatgpt": {}}
+        window = {"label": "ChatGPT 7 Day", "used_percent": 12.0, "resets_at": None}
+        results = {"claude": RuntimeError("Usage request failed (429)"),
+                   "antigravity": {"remaining": None, "limit": None, "note": "agy usage"},
+                   "chatgpt": {"remaining": 88, "limit": 100, "windows": [window]}}
+
+        def fetch(_store, name, _token):
+            if isinstance(results[name], Exception):
+                raise results[name]
+            return results[name]
+
+        with patch.object(oauth, "fetch_usage", side_effect=fetch):
+            code, out, _ = self.cli("/usage")
+        self.assertEqual(code, 0)
+        self.assertLess(out.index("ChatGPT 7 Day"), out.index("[claude]: Error fetching usage"))
+        self.assertLess(out.index("ChatGPT 7 Day"), out.index("[antigravity]: usage unknown"))
+
     def test_claude_models_use_a_renewed_session_and_skip_malformed_entries(self):
         self.store.get_token.return_value = {"access_token": "old-secret", "refresh_token": "r", "expires_at": 0}
         self.http.return_value.json.return_value = {"data": [

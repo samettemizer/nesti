@@ -1698,16 +1698,23 @@ def main() -> None:
             sys.exit(0)
 
         color = sys.stdout.isatty() and "NO_COLOR" not in os.environ
+        # Every account is read first; those with data print before unknowns and errors.
+        known, unknown = [], []
         for name, token_data in tokens.items():
             try:
                 usage = fetch_usage(store, name, token_data)
-                print(
-                    _format_usage_windows(usage["windows"], color)
-                    if usage.get("windows")
-                    else _format_usage_line(name, usage)
-                )
             except Exception as exc:  # pylint: disable=broad-except
-                print(f"[{name}]: Error fetching usage: {exc}")
+                unknown.append(f"[{name}]: Error fetching usage: {exc}")
+                continue
+            if usage.get("windows"):
+                known.append(_format_usage_windows(usage["windows"], color))
+            elif (usage.get("remaining") is not None and usage.get("limit") is not None) \
+                    or usage.get("used") is not None:
+                known.append(_format_usage_line(name, usage))
+            else:
+                unknown.append(_format_usage_line(name, usage))
+        for report in known + unknown:
+            print(report)
     else:
         print(f"Unknown command: {cmd}")
         print_help()
