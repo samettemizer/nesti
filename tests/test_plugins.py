@@ -1357,6 +1357,7 @@ async def filter_models(menu):
     menu.absent = (table_ids(menu), menu.models.query_one("#empty").display)
     menu.models.query_one("#filter").value = ""
     await menu.pilot.pause()
+    menu.columns = [key.value for key in menu.models.query_one(nm.DataTable).columns]
     menu.badges = {key: cell(menu, key, "badges") for key in table_ids(menu)}
     menu.orders = []
     for _ in range(5):
@@ -1368,6 +1369,8 @@ menu = browse(filter_models, selected="vendor/paid")
 check(menu.metadata_calls.call_args_list[-1] == mock.call(["/provider", "models", "openrouter"])
       and menu.filtered == ["nvidia/free"] and menu.absent == ([], True),
       "the live filter matches model IDs case-insensitively and an empty result says so")
+check(menu.columns == ["id", "badges", "name", "context", "input_price", "output_price"],
+      "the model list shows Badges directly after ID")
 check(menu.badges["vendor/paid"].plain == "SELECTED" and menu.badges["nvidia/free"].plain == "FREE"
       and menu.badges["a/cheap"].plain == ""
       and str(menu.badges["vendor/paid"].spans[0].style) == "#ff8700"

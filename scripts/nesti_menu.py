@@ -41,8 +41,8 @@ BOOST_QUESTION = "Run Laravel Boost discovery? It calls an LLM and rebuilds <NES
 NO_PRIORITY = ("No authenticated consumer subscription or enabled Platform API yet "
                "(log in under 'Log in to a provider').")
 BADGE_STYLES = {"SELECTED": "#ff8700", "FREE": "bold green"}
-MODEL_COLUMNS = (("id", "ID"), ("name", "Name"), ("context", "Context"),
-                 ("input_price", "In $/1M"), ("output_price", "Out $/1M"), ("badges", "Badges"))
+MODEL_COLUMNS = (("id", "ID"), ("badges", "Badges"), ("name", "Name"), ("context", "Context"),
+                 ("input_price", "In $/1M"), ("output_price", "Out $/1M"))
 SORT_COLUMNS = ("id", "name", "context", "input_price", "output_price")
 SECTIONS = (
     ("Providers", (("Provider status", "/provider"), ("Provider priority", "priority"),
@@ -340,8 +340,8 @@ class ModelsScreen(Screen):
                                     for badge in _badges(model, self.configured))
             prices = [Text("—" if model[key] is None else str(model[key]), justify="right")
                       for key in ("input_price", "output_price")]
-            table.add_row(Text(model["id"]), Text(model["name"]), Text(_context(model), justify="right"),
-                          *prices, badges, key=model["id"])
+            table.add_row(Text(model["id"]), badges, Text(model["name"]),
+                          Text(_context(model), justify="right"), *prices, key=model["id"])
         if current is not None and any(m["id"] == current for m in matches):
             table.move_cursor(row=table.get_row_index(current))
         self.query_one("#empty").display = not matches
