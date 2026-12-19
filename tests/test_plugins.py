@@ -1006,7 +1006,7 @@ check(code == 1 and "compose failed [redacted]" in error and not registry()["pac
 
 
 boundary_secret = "sk-sensitive-credential-0123456789"
-np._set_env(str(env_file), "API_KEY", boundary_secret)
+np._set_env(str(env_file), {"API_KEY": boundary_secret})
 for failing_command in ("up", "ps", "stop", "network"):
     run("enable", "multibox")
     failed_output = boundary_secret + "X" * 790
@@ -1277,8 +1277,9 @@ class Menu:
     """Drive nesti_menu.NestiMenu headless through Textual's Pilot; scripts/nesti is never run."""
 
     def __init__(self, entries=None, running=True, consumers=None, metadata=metadata_for, selected=None,
-                 capture_status=0, overview_error=None, capture=None, updates=None, check=None):
+                 capture_status=0, overview_error=None, capture=None, updates=None, check=None, projects=None):
         self.entries = [menu_entry] if entries is None else entries
+        self.projects = ([], None) if projects is None else projects  # never the checkout's .env or state/
         self.running, self.consumers, self.metadata, self.selected = running, consumers, metadata, selected
         self.capture_status, self.overview_error, self.capture = capture_status, overview_error, capture
         self.updates, self.check, self.holding = [] if updates is None else updates, check, False
@@ -1302,6 +1303,7 @@ class Menu:
         overview = dict(side_effect=self.overview_error) if self.overview_error else dict(return_value=self.entries)
         updates = dict(side_effect=self.check) if self.check else dict(return_value=self.updates)
         with mock.patch.object(nm, "_orchestrator_running", return_value=self.running), \
+                mock.patch.object(nm, "_projects", return_value=self.projects), \
                 mock.patch.object(np, "plugin_overview", **overview) as self.overview, \
                 mock.patch.object(np, "check_updates", **updates) as self.update_checks, \
                 mock.patch.object(nm, "_metadata", side_effect=self.metadata) as self.metadata_calls, \
@@ -1462,6 +1464,94 @@ async def free_text(menu):
 menu = Menu(entries=[dict(menu_entry, settings=[dict(public, choices=None)])]).run(free_text)
 check(menu.rejected and menu.launched == [(["/plugin", "settings", "multibox", "MODEL", "free/value"], None)],
       "free text is validated in place and only a valid value routes the declared key")
+
+project_base = {"forge": "github", "url": "https://github.com", "api_url": "https://api.github.com", "branch": "main",
+                "path": str(BASE), "app_mode": "spa", "frontend": "primevue", "current": False, "missing": False,
+                "token_set": True, "last_orchestrated": None}
+project_rows = [
+    dict(project_base, identity="github.com/acme/shop", repository="acme/shop", current=True,
+         last_orchestrated="2026-12-18T10:00:00Z"),
+    dict(project_base, identity="gitlab.com/acme/api", forge="gitlab", url="https://gitlab.com", api_url=None,
+         repository="acme/api", token_set=False),
+    dict(project_base, identity="github.com/acme/gone", repository="acme/gone", path=str(BASE / "gone"), missing=True),
+]
+menu = Menu(projects=(project_rows, None)).run(scripted())
+texts = {nm._menu_key(value): text for value, _, text in menu.rows if value is not None}
+headings = [text for value, disabled, text in menu.rows if value is None and disabled]
+check("Projects" in headings and "Current project" in headings and "Project" not in headings
+      and "CURRENT" in texts[("project", "github.com/acme/shop")] and "NotFound" not in texts[("project", "github.com/acme/shop")]
+      and "NotFound" in texts[("project", "github.com/acme/gone")]
+      and "never orchestrated" in texts[("project", "gitlab.com/acme/api")]
+      and "last orchestrated 2026-12-18 10:00 UTC" in texts[("project", "github.com/acme/shop")],
+      "the Projects section lists forge addresses with CURRENT / NotFound badges and the last orchestration")
+menu = Menu(projects=(None, "state/projects.json is not a version 1 projects registry")).run(scripted())
+check(any(disabled and "Cannot read the projects registry" in text for _, disabled, text in menu.rows),
+      "an unreadable projects registry shows as a disabled row")
+
+
+async def project_switch_reasons(menu):
+    menu.reasons = {}
+    for project in ("github.com/acme/shop", "github.com/acme/gone"):
+        await menu.choose(("project", project))
+        dialog = await menu.screen(nm.ChoiceScreen)
+        menu.reasons[project] = dialog.options[-1][2]
+        menu.body = dialog.body
+        await menu.pilot.press("escape")
+        await menu.idle()
+
+
+menu = Menu(projects=(project_rows, None)).run(project_switch_reasons)
+check("current project" in menu.reasons["github.com/acme/shop"] and "not found" in menu.reasons["github.com/acme/gone"]
+      and not menu.launched and "token:          set (NESTI_GITHUB_TOKEN)" in menu.body,
+      "Switch is disabled with a reason for the current and a NotFound project; details show only the token state")
+
+
+async def project_switch(menu):
+    await menu.choose(("project", "gitlab.com/acme/api"))
+    await menu.pick(7)
+    dialog = await menu.screen(nm.ConfirmScreen)
+    menu.question = dialog.question
+    await menu.pilot.press("y")
+    await menu.idle()
+
+
+menu = Menu(projects=(project_rows, None)).run(project_switch)
+check(menu.launched == [(["/project", "switch", "gitlab.com/acme/api", "--yes"], None)]
+      and "recreates nesti-orchestrator, nesti-mcp, nesti-stats" in menu.question
+      and "NESTI_GITLAB_TOKEN is not set" in menu.question,
+      "Switch confirms (with the missing-token warning) and runs nesti /project switch suspended")
+
+
+async def project_edit(menu):
+    await menu.choose(("project", "gitlab.com/acme/api"))
+    await menu.pick(3)
+    await menu.type_into(nm.SettingScreen, "-bad")
+    await menu.pilot.pause()
+    menu.rejected = (isinstance(menu.app.screen, nm.SettingScreen) and not menu.captured
+                     and "default branch" in str(menu.app.screen.query_one("#error").render()))
+    await menu.type_into(nm.SettingScreen, "develop")
+    await menu.idle()
+
+
+menu = Menu(projects=(project_rows, None)).run(project_edit)
+check(menu.rejected and menu.captured == [["/project", "set", "gitlab.com/acme/api", "branch", "develop"]]
+      and not menu.launched,
+      "editing another project validates in the dialog and captures nesti /project set")
+
+
+async def current_edit(menu):
+    await menu.choose(("project", "github.com/acme/shop"))
+    await menu.pick(3)
+    await menu.type_into(nm.SettingScreen, "develop")
+    await menu.screen(nm.ConfirmScreen)
+    await menu.pilot.press("y")
+    await menu.idle()
+
+
+menu = Menu(projects=(project_rows, None)).run(current_edit)
+check(menu.launched == [(["/project", "set", "github.com/acme/shop", "branch", "develop", "--yes"], None)]
+      and not menu.captured,
+      "editing the current project confirms the .env rewrite and recreate, then runs suspended")
 
 tag_update = {"name": "multibox", "status": "outdated", "installed": "ebd8654 (version unknown)", "available": "v5.4.0",
               "target": "v5.4.0", "ref": "v5.4.0", "command": "nesti /plugin update multibox --ref v5.4.0",

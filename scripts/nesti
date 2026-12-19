@@ -1,6 +1,7 @@
 #!/bin/sh
 # Host-side `nesti`: no arguments on a TTY open scripts/nesti_menu.py; /arch and /stats open a host browser after the container CLI.
 # /plugin and /<installed plugin> [settings|<value>|<KEY> <value>] run on the host (scripts/nesti_plugins.py), using host Git credentials and Docker.
+# /project [list|show|set|switch] runs on the host (scripts/nesti_projects.py): the projects Nesti works on, and switching .env between them.
 # `update [--check]` runs on the host (scripts/nesti_update.py); other commands on a terminal first show its cached release notice.
 # Every other command first starts the long-running containers when one is stopped or removed (never builds).
 # Git Bash (MINGW/MSYS): Docker arguments such as /provider bypass path conversion; host Python gets native paths and UTF-8 stdio.
@@ -70,7 +71,8 @@ export NESTI_UPDATE_NOTICE_SHOWN
 ensure_containers
 host=
 case "${1-}" in
-  /plugin) shift; host=1 ;;
+  /plugin) shift; host=nesti_plugins what=/plugin ;;
+  /project) shift; host=nesti_projects what=/project ;;
   /arch|/boost|/provider|/stats|/usage) ;;  # container commands (scripts/oauth.py) win over a plugin's name
   /*)
     name=${1#/}
@@ -80,7 +82,7 @@ case "${1-}" in
            shift
            if [ "$#" = 1 ] && [ "$1" = settings ]; then shift; fi
            set -- settings "$name" "$@"
-           host=1
+           host=nesti_plugins what=/plugin
          fi ;;
     esac ;;
 esac
@@ -94,9 +96,9 @@ if [ -n "$host" ]; then
         done
     fi
     if find_python; then
-        exec "$py" ${pyflag:+"$pyflag"} "$pyroot/scripts/nesti_plugins.py" "$@"
+        exec "$py" ${pyflag:+"$pyflag"} "$pyroot/scripts/$host.py" "$@"
     fi
-    echo "nesti: /plugin needs Python 3.6 or newer on the host (tried \$VIRTUAL_ENV, .venv, python3, python, py -3)." >&2
+    echo "nesti: $what needs Python 3.6 or newer on the host (tried \$VIRTUAL_ENV, .venv, python3, python, py -3)." >&2
     exit 1
 fi
 if [ "$#" = 0 ] && [ -t 0 ] && [ -t 1 ]; then

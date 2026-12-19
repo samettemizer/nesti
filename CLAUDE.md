@@ -88,7 +88,13 @@ scripts/                     oauth.py (`nesti` CLI), nesti (host launcher), fetc
                              tag, else default-branch HEAD → upgrade command, exit 3; never upgrades itself
                              nesti_menu.py: argument-less host `nesti` on a TTY → Textual menu
                              (./.venv only, Python 3.9+, requirements-host.txt); every action re-runs scripts/nesti;
-                             a background update check flags outdated plugins, "Update to …" runs after confirmation
+                             a background update check flags outdated plugins, "Update to …" runs after confirmation;
+                             a Projects section lists state/projects.json (CURRENT / NotFound badges)
+                             nesti_projects.py: host `nesti /project [list|show|set|switch] [--json]` (Python 3.6+ stdlib,
+                             nesti_plugins helpers) → state/projects.json keyed by forge identity, never a secret; the
+                             orchestrator records each claim (node_setup); switch, or an edit of the current project,
+                             rewrites .env keys in place and recreates orchestrator/mcp/stats, refused while a run
+                             claim of the current project exists or the target's folder is missing
                              nesti_update.py: host `nesti update [--check]` (Python 3.6+ stdlib) → ff-only to the latest
                              GitHub Release tag, then rebuild/restart/.venv; launcher notice cached in state/update-check.json
 skills/, templates/          vendored doc corpus (primevue/mantine/laravel/practices),
@@ -384,6 +390,7 @@ test_live_laravel.py         opt-in real-container proof (Docker + network)
 | `graph/nodes.py` | `docker_runner.py` | `write_files()` → `(bool, list[str])` |
 | `graph/nodes.py` | `docker_runner.py` | `run_tests()` → `(bool, str)` |
 | `graph/nodes.py` | `graph/tools.py` | `tool_app_facts(backend_path)` → `{"success", "result": {"facts": str, "tables": int, "reason": str}}`; empty facts when skipped |
+| `graph/nodes.py` | `graph/tools.py` → `scripts/nesti_projects.py` | `tool_project_record()` → `{"success", "result": entry}`: the `.env` project's last-orchestrated time in `state/projects.json`, called by `node_setup` after the verified lock; a failure is logged and never changes the run |
 | `graph/nodes.py` | `graph/tools.py` | `tool_plugin_skills()` → `{"success", "result": [{package, skill, revision, ref, arguments, phases, text}]}` in runtime order; `[]` without `active.json` or bindings; a malformed runtime or unusable enabled binding → `success=False`, which `node_plan` turns into a failed issue; called once per run, `node_code` reuses `plugin_skills` |
 | `graph/nodes.py` | `graph/tools.py` → `github_client.py` | `tool_plugin_pr_ready(pr_number)` → `{"success", "result": [{package, revision, url, reply \| error}]}`, one per enabled subscription to `forge.pr_ready_event()`, read from `active.json` at call time; `[]` (nothing called) on GitLab or without a subscription; the PR is read once from the API (missing identity field → error), each POST is plain `requests`, HMAC-signed with its own `secret_file`, no redirects, no GitHub token, 10 s timeout; `node_commit` calls it after the close attempt and only logs/alerts (html-escaped) per failure — never changes `mr_url`, the issue or cleanup; no retry |
 | `graph/tools.py` | `docker_runner.py` | `run_app_facts()` → `(bool, str)` |

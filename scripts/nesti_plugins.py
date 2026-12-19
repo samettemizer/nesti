@@ -1443,8 +1443,8 @@ def _print_settings(paths: Paths, name: str, info: Dict[str, Any], source_dir: s
         print("  setting:  %s" % exc)
 
 
-def _set_env(path: str, key: str, value: str) -> None:
-    """Set one .env key: only its line changes (appended when absent); every other byte and the mode stay."""
+def _set_env(path: str, values: Dict[str, str]) -> None:
+    """Set .env keys in one write: only their lines change (absent ones appended); every other byte and the mode stay."""
     try:
         with open(path, "rb") as handle:
             data = handle.read().decode("utf-8")
@@ -1453,19 +1453,21 @@ def _set_env(path: str, key: str, value: str) -> None:
         data, mode = "", 0o600
     except (OSError, UnicodeDecodeError) as exc:
         raise PluginError("cannot read settings %s: %s" % (path, exc)) from exc
-    lines, found = data.splitlines(True), None
+    lines, found = data.splitlines(True), {}
     for index, raw in enumerate(lines):
         line = raw.strip()
         if line.startswith("export "):
             line = line[7:].lstrip()
         name, sep, _ = line.partition("=")
-        if sep and not line.startswith("#") and name.strip() == key:
-            found = index  # the last one wins, as in _read_env
-    if found is None:
-        lines.append("%s%s=%s\n" % ("\n" if data and not data.endswith(("\n", "\r")) else "", key, value))
-    else:
-        body = lines[found].rstrip("\r\n")
-        lines[found] = body[:body.index("=") + 1] + value + lines[found][len(body):]
+        if sep and not line.startswith("#") and name.strip() in values:
+            found[name.strip()] = index  # the last one wins, as in _read_env
+    for key, index in found.items():
+        body = lines[index].rstrip("\r\n")
+        lines[index] = body[:body.index("=") + 1] + values[key] + lines[index][len(body):]
+    missing = [key for key in values if key not in found]
+    if missing:
+        lines.append("\n" if data and not data.endswith(("\n", "\r")) else "")
+        lines += ["%s=%s\n" % (key, values[key]) for key in missing]
     _write_atomic(path, "".join(lines).encode("utf-8"), mode)
     os.chmod(path, mode)  # the umask may have narrowed the new file's mode
 
@@ -1526,7 +1528,7 @@ def cmd_set(paths: Paths, docker: Docker, name: str, value: str, key: Optional[s
             data.setdefault("skills", {}).setdefault(setting["skill"], {})["arguments"] = {"args": value}
             _write_json(_bindings_file(paths, name), data)
         else:
-            _set_env(os.path.join(paths.config(name), ".env"), setting["name"], value)
+            _set_env(os.path.join(paths.config(name), ".env"), {setting["name"]: value})
         enabled = record["enabled"]
     message = "Set %s %s%s" % (name, setting["name"], " (secret)" if setting["secret"] else " = " + value)
     if not enabled:

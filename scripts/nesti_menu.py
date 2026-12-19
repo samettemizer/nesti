@@ -7,6 +7,8 @@ captured and reported as notifications, usage and quota in a dialog. Provider/mo
 container JSON; selecting an inference model requires confirmation. Plugin secrets
 use stdin, never argv. A background worker checks the plugins for newer versions (the menu
 never waits for the network) and flags them; an update runs only after confirmation.
+Projects come from scripts/nesti_projects.py; switching, or editing the current project,
+rewrites .env and recreates its containers only after confirmation.
 """
 from __future__ import annotations
 
@@ -30,6 +32,7 @@ from textual.widgets import (Button, DataTable, Footer, Header, Input, Label, Li
 from textual.widgets.option_list import Option
 
 import nesti_plugins
+import nesti_projects
 
 logger = logging.getLogger(__name__)
 ROOT = nesti_plugins.default_root()
@@ -41,7 +44,7 @@ STOPPED_REASON = "(nesti-orchestrator is not running)"
 BOOST_QUESTION = "Run Laravel Boost discovery? It calls an LLM and rebuilds <NESTI_PROJECT_PATH>/.omp"
 NO_PRIORITY = ("No authenticated consumer subscription or enabled Platform API yet "
                "(log in under 'Log in to a provider').")
-BADGE_STYLES = {"SELECTED": "#ff8700", "FREE": "bold green"}
+BADGE_STYLES = {"SELECTED": "#ff8700", "FREE": "bold green", "CURRENT": "bold #ff8700", "NotFound": "bold red"}
 MODEL_COLUMNS = (("id", "ID"), ("badges", "Badges"), ("name", "Name"), ("context", "Context"),
                  ("input_price", "In $/1M"), ("output_price", "Out $/1M"))
 SORT_COLUMNS = ("id", "name", "context", "input_price", "output_price")
@@ -49,8 +52,8 @@ SECTIONS = (
     ("Providers", (("Provider status", "/provider"), ("Provider priority", "priority"),
                    ("Log in to a provider", "login"), ("Log out of a provider", "logout"),
                    ("Usage and quota", "/usage"))),
-    ("Project", (("Statistics page", "/stats"), ("Architecture page", "/arch"),
-                 ("Rebuild conventions (Laravel Boost; calls an LLM)", "/boost"))),
+    ("Current project", (("Statistics page", "/stats"), ("Architecture page", "/arch"),
+                         ("Rebuild conventions (Laravel Boost; calls an LLM)", "/boost"))),
 )
 
 
@@ -240,14 +243,17 @@ class ConfirmScreen(ModalScreen):
 
 
 class SettingScreen(ModalScreen):
-    """Edit one declared plugin setting: a list for choices, hidden input for secrets, validated text otherwise."""
+    """Edit one setting: a list for choices, hidden input for secrets, validated text otherwise.
+
+    *check* returns the error text for a value, None when valid; without it text follows the plugin value rule.
+    """
 
     BINDINGS = [Binding("escape", "dismiss", "Cancel")]
     AUTO_FOCUS = "#value"
 
-    def __init__(self, plugin: str, setting: dict) -> None:
+    def __init__(self, plugin: str, setting: dict, check: Callable[[str], str | None] | None = None) -> None:
         super().__init__()
-        self.plugin, self.setting = plugin, setting
+        self.plugin, self.setting, self.check = plugin, setting, check
 
     def compose(self) -> ComposeResult:
         setting = self.setting
@@ -260,8 +266,9 @@ class SettingScreen(ModalScreen):
             elif setting["secret"]:
                 yield Input(password=True, placeholder=setting["name"] + " (hidden)", id="value")
             else:
-                yield Input(placeholder=setting["name"], id="value", validate_on=["submitted"], validators=[
-                    Function(lambda value: bool(nesti_plugins.SETTING_VALUE_RE.fullmatch(value)), VALUE_HINT)])
+                rule = Function(lambda value: bool(nesti_plugins.SETTING_VALUE_RE.fullmatch(value)), VALUE_HINT)
+                yield Input(placeholder=setting["name"], id="value", validate_on=["submitted"],
+                            validators=[] if self.check else [rule])
             yield Static("", id="error")
             with Horizontal(classes="buttons"):
                 yield Button("Cancel", id="cancel")
@@ -286,14 +293,19 @@ class SettingScreen(ModalScreen):
     def _save(self) -> None:
         widget = self.query_one("#value")
         if isinstance(widget, Select):
-            self.dismiss(widget.value if isinstance(widget.value, str) else None)
+            value = widget.value if isinstance(widget.value, str) else None
+        else:
+            assert isinstance(widget, Input)
+            result = widget.validate(widget.value) if widget.validators else None
+            if result is not None and not result.is_valid:
+                self.query_one("#error", Static).update(Text(VALUE_HINT))
+                return
+            value = widget.value
+        error = self.check(value) if self.check and value is not None else None
+        if error:
+            self.query_one("#error", Static).update(Text(error))
             return
-        assert isinstance(widget, Input)
-        result = widget.validate(widget.value) if widget.validators else None
-        if result is not None and not result.is_valid:
-            self.query_one("#error", Static).update(Text(VALUE_HINT))
-            return
-        self.dismiss(widget.value)
+        self.dismiss(value)
 
 
 class ModelsScreen(Screen):
@@ -594,6 +606,7 @@ class NestiMenu(App):
         menu.loading = True
         try:
             running, entries, problem = await asyncio.to_thread(_menu_state)
+            projects = await asyncio.to_thread(_projects)
         finally:
             menu.loading = False
         status = self.query_one("#status", Static)
@@ -601,7 +614,7 @@ class NestiMenu(App):
         status.set_class(running, "running")
         status.set_class(not running, "stopped")
         await menu.clear()
-        items = _menu_items(running, entries, problem, self.updates)
+        items = _menu_items(running, entries, problem, self.updates, projects)
         await menu.extend(items)
         enabled = [i for i, item in enumerate(items) if not item.disabled]
         keyed = [i for i in enabled if _menu_key(items[i].value) == key]
@@ -637,6 +650,8 @@ class NestiMenu(App):
             if await self._plugin_flow(value):
                 self.updates = None
                 self.check_updates()
+        elif isinstance(value, tuple):
+            await self._project_flow(value[1])
         elif value == "/provider":
             await self._provider_flow()
         elif value == "priority":
@@ -692,6 +707,50 @@ class NestiMenu(App):
             self.execute(args + [value])
         return True
 
+    async def _project_flow(self, project: str) -> None:
+        """One project's details, a validated edit or a confirmed switch, each through `nesti /project`."""
+        rows, problem = await self.background(_projects)
+        row = next((r for r in rows or [] if r["identity"] == project), None)
+        if row is None:
+            self.notify(problem or "%s is no longer recorded." % project, severity="error", markup=False)
+            return
+        options: list[tuple] = [("Change %s  (%s)" % (title.lower(), row.get(field) or "unset"), field)
+                                for field, title in nesti_projects.FIELD_TITLES.items()]
+        reason = ("(the current project)" if row["current"] else
+                  "(local folder not found; change the local path first)" if row["missing"] else "")
+        options.append(("Switch to this project", "switch", reason))
+        selected = await self.push_screen_wait(ChoiceScreen(project, options, nesti_projects.details(row)))
+        if selected is None:
+            return
+        recreate = "rewrites .env and recreates %s; open MCP sessions reconnect" % ", ".join(nesti_projects.SERVICES)
+        token = ("" if row["token_set"] else
+                 "\nWarning: NESTI_%s_TOKEN is not set in .env." % row["forge"].upper())
+        if selected == "switch":
+            question = "Switch Nesti to %s?\nThis %s.%s" % (project, recreate, token)
+            if await self.push_screen_wait(ConfirmScreen(question)):
+                self.execute(["/project", "switch", project, "--yes"])
+            return
+
+        def check(value: str) -> str | None:
+            try:
+                nesti_projects.apply(row, selected, value)
+            except nesti_projects.UsageError as exc:
+                return str(exc)
+            return None
+
+        setting = {"name": nesti_projects.FIELD_TITLES[selected],
+                   "text": "Current: %s" % (row.get(selected) or "unset"),
+                   "choices": list(nesti_projects.CHOICES.get(selected, ())), "secret": False}
+        value = await self.push_screen_wait(SettingScreen(project, setting, check))
+        if not value:
+            return
+        args = ["/project", "set", project, selected, value]
+        if not row["current"]:
+            await self.capture(args)
+        elif await self.push_screen_wait(ConfirmScreen("Set the %s of the current project %s to %s?\nThis %s.%s" % (
+                setting["name"].lower(), project, value, recreate, token))):
+            self.execute(args + ["--yes"])
+
     async def _provider_flow(self) -> None:
         providers = await self.background(_metadata, ["/provider"])
         if providers is None:
@@ -737,15 +796,25 @@ def _menu_state() -> tuple[bool, list[dict] | None, str | None]:
         return running, None, str(exc)
 
 
+def _projects() -> tuple[list[dict] | None, str | None]:
+    """The project rows (the .env project added or refreshed) and None, or None and the registry error."""
+    try:
+        return nesti_projects.overview(ROOT), None
+    except nesti_projects.PluginError as exc:
+        return None, str(exc)
+
+
 def _menu_key(value: Any) -> Any:
     return value["name"] if isinstance(value, dict) else value
 
 
 def _menu_items(running: bool, entries: list[dict] | None, problem: str | None,
-                updates: dict[str, dict] | None = None) -> list[MenuItem]:
-    """The main menu rows: section headings, plugins (with update flags), container actions and Exit.
+                updates: dict[str, dict] | None = None,
+                projects: tuple[list[dict] | None, str | None] = ([], None)) -> list[MenuItem]:
+    """The main menu rows: section headings, plugins (with update flags), projects, container actions and Exit.
 
     *updates* maps a plugin name to its update status; None while the update check runs.
+    *projects* is ``_projects()``: the project rows, or None and the registry error.
     """
     items = [MenuItem("Plugins", classes="heading", disabled=True)]
     if problem is not None:
@@ -773,6 +842,19 @@ def _menu_items(running: bool, entries: list[dict] | None, problem: str | None,
         if entry["error"]:
             label.append("  error: " + entry["error"], style="red")
         items.append(MenuItem(label, dict(entry, update=update)))
+    rows, project_problem = projects
+    items.append(MenuItem("Projects", classes="heading", disabled=True))
+    if project_problem is not None:
+        items.append(MenuItem(Text.assemble("Projects: %s" % project_problem,
+                                            ("  Cannot read the projects registry", "italic")), disabled=True))
+    elif not rows:
+        items.append(MenuItem("No project in .env yet (./install.sh)", disabled=True))
+    for row in rows or []:
+        label = Text(row["identity"], style="bold")
+        for badge in nesti_projects.badges(row):
+            label.append("  " + badge, style=BADGE_STYLES[badge])
+        label.append("  " + nesti_projects.orchestrated_text(row), style="dim")
+        items.append(MenuItem(label, ("project", row["identity"])))
     for heading, actions in SECTIONS:
         items.append(MenuItem(heading, classes="heading", disabled=True))
         for title, action in actions:

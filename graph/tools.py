@@ -52,7 +52,7 @@ import auth_profile as auth_profiles
 from docker_runner import _PG_IDENTIFIER, APP_FACTS_MARK, DockerRunner, _pgsql_settings, remove_run_resources
 from frontend_runner import FrontendRunner
 import forge
-from scripts import nesti_plugins
+from scripts import nesti_plugins, nesti_projects
 from scripts.oauth import TokenStore, fetch_usage
 from semantic_cache import get_semantic_memory
 import issue_domain
@@ -246,6 +246,22 @@ def tool_project_layout() -> dict:
         return _ok(record)
     except Exception as exc:  # pylint: disable=broad-except
         logger.warning("tool_project_layout() failed: %s", exc)
+        return _err(exc)
+
+
+def tool_project_record() -> dict:
+    """
+    Record the configured project as orchestrated now in state/projects.json, the host
+    menu's Projects list (scripts/nesti_projects.py).  Graph-internal.
+
+    result: the project's entry (forge, url, repository, branch, path, app_mode, frontend,
+    last_orchestrated); never a token.
+    """
+    try:
+        path = str(project_layout.STATE_DIR / nesti_projects.REGISTRY_NAME)
+        return _ok(nesti_projects.record(path, os.environ, orchestrated=True))
+    except Exception as exc:  # pylint: disable=broad-except
+        logger.warning("tool_project_record() failed: %s", exc)
         return _err(exc)
 
 

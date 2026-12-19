@@ -4567,6 +4567,29 @@ finally:
     task_engine.tool_issue_swap_poll_heartbeat = _real_swap
     task_engine.telegram_notify = _real_notify
 
+# ═════ Projects registry (the host menu's Projects list) ═════
+print("\n── Projects registry ──")
+import forge as _projects_forge  # noqa: E402
+from scripts import nesti_projects  # noqa: E402
+
+_projects_file = project_layout.STATE_DIR / nesti_projects.REGISTRY_NAME
+_projects_file.unlink(missing_ok=True)
+with patch.dict(os.environ, {"NESTI_GITLAB_TOKEN": "glpat-smoke-sentinel-0123"}):
+    f = run(140, docker_outcomes=[True], code_responses=[GOOD_CODE])
+    _projects_text = _projects_file.read_text(encoding="utf-8") if _projects_file.exists() else "{}"
+_projects_entry = json.loads(_projects_text).get("projects", {}).get(_projects_forge.identity(), {})
+check(f["mr_url"] and _projects_entry.get("last_orchestrated")
+      and _projects_entry.get("repository") == os.environ["NESTI_GITLAB_REPOSITORY"]
+      and "glpat-smoke-sentinel" not in _projects_text,
+      "a claimed issue records its project in state/projects.json, without the token")
+check(nesti_projects.identity(nesti_projects.from_env(os.environ)) == _projects_forge.identity(),
+      "the projects registry is keyed by forge.identity()")
+_projects_file.write_text("{broken", encoding="utf-8")
+f = run(141, docker_outcomes=[True], code_responses=[GOOD_CODE])
+check(f["mr_url"] and _projects_file.read_text(encoding="utf-8") == "{broken",
+      "an unreadable projects registry never changes the run")
+_projects_file.unlink()
+
 # ═════ Stale-lock recovery (run claims in Redis) ═════
 print("\n── Stale-lock recovery ──")
 import run_claims  # noqa: E402

@@ -242,6 +242,30 @@ nesti /plugin enable ponytail
 
 Set its level with `nesti /ponytail lite|full|ultra|off`; `nesti /ponytail settings` shows the current one.
 
+## Projects
+
+Nesti works on one project at a time: the one `.env` names. The **Projects**
+section of the `nesti` menu lists every project Nesti has worked on, most
+recently orchestrated first, by its forge address (e.g.
+`github.com/acme/shop`). `CURRENT` marks the `.env` project, `NotFound` a
+project whose local folder is gone. Choose a project to see its settings
+(forge, server URL, repository, default branch, local path, app mode,
+frontend, and whether its forge token is set), edit them, or switch to it.
+
+Switching, or editing the current project, rewrites the matching `.env` keys
+in place and recreates `nesti-orchestrator`, `nesti-mcp` and `nesti-stats`.
+Nesti refuses while the orchestrator is working on an issue of the current
+project, and refuses a project whose folder is missing (fix its local path
+first). Tokens stay per forge in `.env`; the menu never edits them. After a
+switch, re-enable any service plugin it reports as stale.
+
+```text
+nesti /project list [--json]
+nesti /project show github.com/acme/shop [--json]
+nesti /project set github.com/acme/shop branch develop
+nesti /project switch gitlab.com/acme/api
+```
+
 ## Configuration
 
 See [`.env.example`](.env.example):
@@ -252,13 +276,15 @@ See [`.env.example`](.env.example):
 - `NESTI_PROVIDER_PRIORITY` sets the initial provider order.
 - Paid APIs need both `*_API_ENABLED=true` and their API key; a disabled flag
   prevents billing even with a key set.
-- Recreate the containers after editing `.env`.
+- Recreate the containers after editing `.env` (`nesti /project switch` and
+  project edits in the menu do it for you).
 
 ## Verification
 
 ```bash
 python tests/test_graph_smoke.py   # offline smoke tests (no Docker, no network)
 python tests/test_plugins.py
+python tests/test_projects.py
 python tests/test_update.py
 python test_live_laravel.py        # live integration tests (needs Docker + network)
 ```

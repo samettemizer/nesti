@@ -83,7 +83,7 @@ from graph.tools import (
     tool_memory_forget_episodes,
     tool_issue_domain_answer, tool_issue_ask_domain, tool_app_facts, tool_plugin_skills, tool_plugin_pr_ready,
     tool_issue_scaffold_answer, tool_issue_ask_scaffold, tool_issue_pause_with_note,
-    tool_issue_record_claim, tool_issue_release_claim, tool_issue_drop_claim,
+    tool_issue_record_claim, tool_issue_release_claim, tool_issue_drop_claim, tool_project_record,
     _STACK_SCAN_PRUNE, _composer_requires,
 )
 import auth_profile as auth_profiles
@@ -1011,6 +1011,10 @@ def node_setup(state: IssueState) -> dict:
     if not claim["success"]:
         logger.warning("Issue #%s: %s – a restart mid-run would leave it locked.", issue_id, claim["error"])
     repo_path = os.path.join(workspace, "repo")
+    # The host menu's Projects list orders projects by their last claim; never changes the run.
+    recorded = tool_project_record()
+    if not recorded["success"]:
+        logger.warning("Issue #%s: projects registry not updated: %s", issue_id, recorded["error"])
 
     cloned = tool_gitlab_clone(repo_path)
     if not cloned["success"]:
