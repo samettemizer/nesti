@@ -462,6 +462,92 @@ _MAX_QUOTED_TOTAL_CHARS = 48000
 _HTTP_TEST_CALL = re.compile(r"\$this->(?:get|post|put|patch|delete|json)(?:Json)?\(")
 
 
+# Code search: the inline code spans an issue (and, for the coder, its plan) quotes are
+# looked up in every file the inventory enumerates, so a literal that lives in a file
+# nobody named (`currency="TRY"` in a third form) is quoted and listed too.
+_SEARCH_MAX_TERMS = 12
+_SEARCH_MAX_QUOTED = 8          # files with hits quoted in full, per application folder
+_SEARCH_MAX_LISTED = 40         # path:line hits listed in the Code search section
+_SEARCH_SECTION_CHARS = 4000
+_SEARCH_LINE_CHARS = 160
+_CODE_SPAN = re.compile(r"`([^`\n]+)`")
+_FENCED_CODE = re.compile(r"```.*?(?:```|\Z)", re.S)
+# A bare path or file name: the name match already quotes it.
+_PATH_SPAN = re.compile(r"[\w./-]+\.(?:php|vue|[cm]?[jt]sx?|json|s?css|md|ya?ml|xml|html)", re.I)
+_GENERIC_SPANS = frozenset({
+    "true", "false", "null", "return", "const", "let", "var", "function", "class", "public",
+    "private", "this", "self", "name", "value", "type", "string", "int", "div", "span",
+    "template", "script", "style", "import", "export", "default", "props", "data",
+})
+
+
+def _search_terms(text: str) -> list[str]:
+    """The inline code spans of *text* worth searching for, in order (paths, generic words, < 3 chars dropped)."""
+    terms: list[str] = []
+    for span in _CODE_SPAN.findall(_FENCED_CODE.sub(" ", text or "")):
+        term = span.strip()
+        if (3 <= len(term) <= 120 and term not in terms and term.lower() not in _GENERIC_SPANS
+                and re.search(r"[A-Za-z]", term) and not _PATH_SPAN.fullmatch(term)):
+            terms.append(term)
+            if len(terms) == _SEARCH_MAX_TERMS:
+                break
+    return terms
+
+
+def _term_pattern(term: str) -> re.Pattern[str]:
+    """*term* as a fixed string that never starts or ends inside a longer identifier (`TRY` ≠ RETRY)."""
+    return re.compile(("(?<!\\w)" if re.match(r"\w", term) else "") + re.escape(term)
+                      + ("(?!\\w)" if re.search(r"\w$", term) else ""))
+
+
+def _search_files(root: Path, paths: list[str], terms: list[str]) -> list[tuple[str, list[tuple[int, str, str]]]]:
+    """``(path, [(line, text, term), …])`` per file under *root* holding a term, most hits first."""
+    patterns = [(term, _term_pattern(term)) for term in terms]
+    found: list[tuple[str, list[tuple[int, str, str]]]] = []
+    for relative in paths:
+        path = root / relative
+        try:
+            if path.is_symlink() or not path.resolve().is_relative_to(root.resolve()):
+                continue
+            with path.open(encoding="utf-8") as handle:
+                body = handle.read(_MAX_QUOTED_FILE_CHARS)
+        except (OSError, UnicodeDecodeError):
+            continue
+        hits = [(number, line.strip()[:_SEARCH_LINE_CHARS], term)
+                for number, line in enumerate(body.splitlines(), 1)
+                for term, pattern in patterns if pattern.search(line)]
+        if hits:
+            found.append((relative, hits))
+    return sorted(found, key=lambda entry: -len(entry[1]))
+
+
+def _search_section(terms: list[str], found: list[tuple[str, list[tuple[int, str, str]]]]) -> str:
+    """The Code search block: per term its ``path:line: text`` hits, capped; '' without terms."""
+    if not terms:
+        return ""
+    lines = ["\nCode search — every line in the repository holding a code literal the issue quotes "
+             "(path:line: text). Cover each one the request applies to, also in files whose body "
+             "is not quoted above:"]
+    listed, chars, omitted, omitted_files = 0, 0, 0, set()
+    for term in terms:
+        hits = [(path, number, text) for path, entries in found for number, text, hit in entries if hit == term]
+        if not hits:
+            lines.append(f"`{term}`: no occurrence")
+            continue
+        lines.append(f"`{term}`")
+        for path, number, text in hits:
+            entry = f"- {path}:{number}: {text}"
+            if listed < _SEARCH_MAX_LISTED and chars + len(entry) <= _SEARCH_SECTION_CHARS:
+                lines.append(entry)
+                listed, chars = listed + 1, chars + len(entry)
+            else:
+                omitted += 1
+                omitted_files.add(path)
+    if omitted:
+        lines.append(f"… {omitted} more hit(s) in {len(omitted_files)} file(s)")
+    return "\n".join(lines)
+
+
 def _inventory_listing(directory: Path) -> list[str]:
     """Every file under *directory*, relative to it, pruning dependency trees."""
     names: list[str] = []
@@ -651,7 +737,8 @@ def _foreign_paths(domain: dict | None) -> tuple[str, ...]:
 def _repo_inventory(
     repo_path: str, layout: dict, scope: str = "fullstack", task_text: str = "",
     previous_files: list[str] | None = None, domain: dict | None = None,
-    skeletons: list[str] | None = None,
+    skeletons: list[str] | None = None, search_text: str | None = None,
+    search: dict | None = None,
 ) -> str:
     """
     Describe what the cloned repository already contains, for the prompts.
@@ -681,10 +768,22 @@ def _repo_inventory(
     when nobody named it, becomes a tree-sitter PHP skeleton, and its prefixed
     path is appended to it.
 
+    Code search: the inline code spans of *search_text* (default *task_text*;
+    ``_search_terms``) are looked up as fixed strings, never inside a longer
+    identifier, in every file the listings enumerate (pruned, foreign domains
+    excluded). Up to _SEARCH_MAX_QUOTED files per folder with hits are quoted
+    after the named ones, most hits first, within the same budget, and a capped
+    ``path:line: text`` Code search block ends the inventory. *search* (a dict)
+    receives ``{terms, files, hits}``. Without terms nothing changes.
+
     Never raises: an unreadable workspace yields an empty string and the
     prompts are built without the section, exactly as before; one unreadable
     file is named, never fatal for the rest.
     """
+    terms = _search_terms(task_text if search_text is None else search_text)
+    found: list[tuple[str, list[tuple[int, str, str]]]] = []
+    if search is not None:
+        search.update(terms=terms, files=0, hits=0)
     try:
         root = Path(repo_path)
         if not root.is_dir():
@@ -703,7 +802,7 @@ def _repo_inventory(
             _BACKEND_QUOTED_FILES, _INVENTORY_ROUTE_FILES,
             extra_quoted=_domain_quotes(backend, domain) if scope != "frontend" else (),
             foreign=_foreign_paths(domain) if scope != "frontend" else (),
-            skeletons=skeletons,
+            skeletons=skeletons, terms=terms, found=found,
         )
         if scope != "backend" and layout.get("frontend"):
             lines += _inventory_lines(
@@ -711,7 +810,10 @@ def _repo_inventory(
                 previous_files, _SPA_INVENTORY_DIRS,
                 tuple((n, n.rsplit(".", 1)[-1]) for n in frontend_preset.current().quoted_files), (),
                 extra_quoted=_spa_session_sources(root / layout["frontend"]),
+                terms=terms, found=found,
             )
+        if search is not None:
+            search.update(files=len(found), hits=sum(len(hits) for _, hits in found))
 
         if not lines:
             return (
@@ -722,7 +824,7 @@ def _repo_inventory(
             "These files already exist in the repository. Reuse them; do not "
             "re-create them and do not add a create-table migration for a "
             "table an existing migration already creates.\n"
-            + "\n".join(lines)
+            + "\n".join(lines) + _search_section(terms, found)
         )
     except Exception as exc:  # pylint: disable=broad-except
         logger.warning("Could not build the repository inventory: %s", exc)
@@ -745,6 +847,7 @@ def _inventory_lines(
     dirs: tuple[tuple[str, int], ...], quoted: tuple[tuple[str, str], ...],
     route_files: tuple[str, ...], extra_quoted: tuple[tuple[str, str], ...] = (),
     skeletons: list[str] | None = None, foreign: tuple[str, ...] = (),
+    terms: list[str] | None = None, found: list | None = None,
 ) -> list[str]:
     """
     Inventory lines for one application folder; every emitted path is *prefix* + relative.
@@ -752,6 +855,8 @@ def _inventory_lines(
     *extra_quoted* is quoted right after the files the task names, ahead of the API
     contract files and the fixed entries. Paths starting with a *foreign* prefix
     (unchosen domains) are left out of the listings, API contracts and route quotes.
+    Files holding one of the code-search *terms* are quoted after the named ones
+    (``_SEARCH_MAX_QUOTED``, most hits first); their prefixed hits extend *found*.
     """
     if not root.is_dir():
         return []
@@ -763,6 +868,7 @@ def _inventory_lines(
     ] + referenced_files
     api_files: list[tuple[str, str]] = []
     test_files: list[str] = []
+    listed: list[str] = []
     for relative, cap in dirs:
         directory = root / relative
         if not directory.is_dir():
@@ -775,6 +881,7 @@ def _inventory_lines(
         lines.append(f"- {prefix}{relative}/: {', '.join(shown)}{suffix}")
         for name in names:
             path = f"{relative}/{name}"
+            listed.append(path)
             basename = name.rsplit("/", 1)[-1]
             if re.search(r"\.(?:test|spec)\.[cm]?[jt]sx?$", name):
                 test_files.append(path)
@@ -784,6 +891,14 @@ def _inventory_lines(
             if task_text and re.search(pattern, task_text):
                 language = Path(name).suffix.lstrip(".")
                 referenced_files.append((path, language))
+
+    if terms:
+        hits = _search_files(root, listed, terms)
+        named = {path for path, _ in referenced_files}
+        referenced_files += [(path, Path(path).suffix.lstrip("."))
+                             for path, _ in hits if path not in named][:_SEARCH_MAX_QUOTED]
+        if found is not None:
+            found += [(prefix + path, entries) for path, entries in hits]
 
     preset = frontend_preset.current()
     suffixes = preset.component_suffixes
@@ -1408,6 +1523,19 @@ def _app_facts(state: IssueState, scope: str) -> str:
     return facts
 
 
+def _log_search(issue_id: int, search: dict | None, skipped: str = "") -> None:
+    """The run's one ``SEARCH:`` line: the issue's code spans and what the inventory search found."""
+    terms = (search or {}).get("terms") or []
+    if skipped or not terms:
+        logger.info(f"SEARCH: skipped · {forge.term('forge')} issue #%s · %s", issue_id, skipped or "no code spans")
+        return
+    logger.info(
+        f"SEARCH: %s · {forge.term('forge')} issue #%s · %d term(s) (%s) · %d file(s), %d hit(s)",
+        "found" if search["hits"] else "none", issue_id, len(terms),
+        ", ".join(f"`{term}`" for term in terms), search["files"], search["hits"],
+    )
+
+
 def node_plan(state: IssueState) -> dict:
     """
     Generate implementation plan via LLM planner chain.
@@ -1437,6 +1565,7 @@ def node_plan(state: IssueState) -> dict:
         logger.error("Issue #%s: %s", issue_id, error)
         _log_scope(issue_id, decision.scope, decision, "not run")
         logger.info(f"APP FACTS: skipped · {forge.term('forge')} issue #%s · plugin skills unusable", issue_id)
+        _log_search(issue_id, None, "plugin skills unusable")
         logger.debug("← node_plan (plugin skills unusable)")
         return {"plan": "", "scope": decision.scope, "error": error, "plugin_skills": []}
     plugin_skills = plugins["result"]
@@ -1452,10 +1581,12 @@ def node_plan(state: IssueState) -> dict:
         max_topic_docs=topics,
         max_practice_docs=1,
     )
+    search: dict = {}
     repo_context = _repo_inventory(
         state.get("repo_path", ""), state["layout"], decision.scope, issue_text,
-        domain=state.get("domain"),
+        domain=state.get("domain"), search=search,
     )
+    _log_search(issue_id, search)
     app_facts = _app_facts(state, decision.scope)
 
     # memory: how similar issues were solved before (Redis solution
@@ -1571,9 +1702,11 @@ def node_code(state: IssueState) -> dict:
         failure = _store.format_test_failure(last_output, layer)
     inventory_text = haystack + "\n" + failure
     skeletons: list[str] | None = [] if code_skeleton.enabled() else None
+    # The failure output is matched for file names only: its backticks are no issue literals.
+    search: dict = {}
     repo_context = _repo_inventory(
         state.get("repo_path", ""), state["layout"], scope, inventory_text, previous_files,
-        domain=state.get("domain"), skeletons=skeletons,
+        domain=state.get("domain"), skeletons=skeletons, search_text=haystack, search=search,
     )
 
     # memory.  A narrow scope filters the doc search from the first
@@ -1646,6 +1779,7 @@ def node_code(state: IssueState) -> dict:
     metrics.update(
         change_set_chars=change_set_chars, latest_failure_chars=len(feedback),
         user_chars=len(user_prompt), skeleton_files=len(skeletons or []),
+        search_files=search.get("files", 0), search_hits=search.get("hits", 0),
     )
     memory_counts["retrieved_chunks"] = metrics["rag_rendered"]
     logger.info("Context code · issue #%s · attempt %d · %s", issue_id, attempt, metrics)

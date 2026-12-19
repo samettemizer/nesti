@@ -23,7 +23,8 @@ lives in the `issue_create` MCP tool description.
 main.py, task_engine.py      entry point (--loop / single run) → graph.invoke(); main validates NESTI_APP_MODE + NESTI_FRONTEND
 graph/state.py               IssueState, the data contract between nodes
 graph/tools.py               tool_* functions returning {"success": bool, ...}
-graph/nodes.py               nodes; each returns a partial IssueState
+graph/nodes.py               nodes; each returns a partial IssueState; the repository inventory quotes the files an
+                             issue names plus an offline code search for its inline code spans (prompts only)
 graph/edges.py, builder.py   one router per test layer; compiled `graph`
 mcp_server/                  FastMCP stdio server; tools/{issues,gitlab,docker,skills,memory,oauth,project,stats}.py
 llm_client.py                provider cascade — the only module that calls LLMs

@@ -991,6 +991,15 @@ with patch.object(nodes, "tool_app_facts", lambda path: {"success": True, "resul
     check(facts_lines == ["APP FACTS: skipped · GitLab issue #2611 · frontend scope"]
           and not any("## Application Facts" in p for p in calls["plan_prompts"] + calls["code_prompts"]),
           f"a frontend run skips the facts and its prompts carry none ({facts_lines})")
+f, search_lines = run_logged(
+    2612, prefix="SEARCH:", subject="Add a /api/ping endpoint", description="Return `{\"status\": \"ok\"}`.",
+    docker_outcomes=[False, True], code_responses=[LARAVEL_CODE], laravel_repo=True)
+check(search_lines == ['SEARCH: none · GitLab issue #2612 · 1 term(s) (`{"status": "ok"}`) · 0 file(s), 0 hit(s)'],
+      f"a run with code spans logs exactly one SEARCH line, also across code attempts ({search_lines})")
+f, search_lines = run_logged(2613, prefix="SEARCH:", subject="Add a /api/ping endpoint", description="Return ok.",
+                             docker_outcomes=[True], code_responses=[LARAVEL_CODE], laravel_repo=True)
+check(search_lines == ["SEARCH: skipped · GitLab issue #2613 · no code spans"],
+      f"a run without code spans logs one skipped SEARCH line ({search_lines})")
 from graph.tools import _render_app_facts  # noqa: E402
 _rendered, _count = _render_app_facts(
     {"php_version": "8.4", "laravel_version": "13.0", "database_engine": "pgsql"},
@@ -3000,6 +3009,49 @@ try:
     check("SCRAMBLE_FILTER_ENTRY" not in _front, "frontend scope does not quote the Scramble filter")
 finally:
     shutil.rmtree(conv, ignore_errors=True)
+
+print("\n── Inventory code search for the literals an issue quotes ──")
+cs = tempfile.mkdtemp(prefix="nesti-search-")
+try:
+    _put(cs, "backend/artisan")
+    _put(cs, "backend/app/Services/vendor/acme/Money.php", "<?php\n$c = 'currency=\"TRY\"';\n")
+    _put(cs, "backend/app/Services/Limits.php", "<?php\nconst RETRY_LIMIT = 3; // ENTRY point\n")
+    _put(cs, "frontend/package.json", json.dumps({"dependencies": {"vue": "^3.5.0"}}))
+    _put(cs, "frontend/src/node_modules/lib/Input.vue", '<InputNumber currency="TRY" />\n')
+    _put(cs, "frontend/src/pages/ApartmentForm.vue", '<template>\n  <InputNumber currency="TRY" />\n</template>\n')
+    _put(cs, "frontend/src/pages/ExpenseSettings.vue", '<template>\n  <InputNumber currency="TRY" />\n</template>\n')
+    _put(cs, "frontend/src/pages/transactions/TransactionForm.vue",
+         "<script setup>\nconst max = 'The amount cannot exceed TRY 1,000,000.'\n</script>\n<template>\n"
+         '  <InputNumber v-model="amount" currency="TRY" />\n</template>\n')
+    _cs_layout = {"backend": "backend", "frontend": "frontend"}
+    _cs_task = ('Show amounts in EUR in ApartmentForm.vue, the expense settings page and the transaction form '
+                '(`currency="TRY"` on the InputNumber fields).')
+    _cs_search: dict = {}
+    _cs_ctx = nodes._repo_inventory(cs, _cs_layout, "frontend", _cs_task, search=_cs_search)
+    check(all(f"Current frontend/src/pages/{p} (complete)" in _cs_ctx
+              for p in ("ApartmentForm.vue", "ExpenseSettings.vue", "transactions/TransactionForm.vue"))
+          and "frontend/src/pages/transactions/TransactionForm.vue:5:" in _cs_ctx
+          and "Code search" in _cs_ctx and _cs_search == {"terms": ['currency="TRY"'], "files": 3, "hits": 3},
+          "a quoted literal finds every file holding it: all three forms quoted and listed path:line")
+    check("node_modules" not in _cs_ctx.split("Code search")[1] and "Money.php" not in _cs_ctx,
+          "node_modules and vendor are never searched")
+    _cs_word: dict = {}
+    _cs_ctx = nodes._repo_inventory(cs, _cs_layout, "fullstack", "Replace the `TRY` symbol", search=_cs_word)
+    check(_cs_word["files"] == 3 and "Limits.php" not in _cs_ctx.split("Code search")[1]
+          and "TransactionForm.vue:2:" in _cs_ctx,
+          "an identifier-like term never matches inside RETRY_LIMIT or ENTRY")
+    _cs_plain: dict = {}
+    _cs_none = nodes._repo_inventory(cs, _cs_layout, "frontend", "Show amounts in EUR in ApartmentForm.vue.",
+                                     search=_cs_plain)
+    check("Code search" not in _cs_none and _cs_plain["terms"] == []
+          and _cs_none == nodes._repo_inventory(cs, _cs_layout, "frontend",
+                                                "Show amounts in EUR in ApartmentForm.vue."),
+          "an issue without code spans gets no Code search section, inventory unchanged")
+    check(nodes._search_terms("Use `src/pages/X.vue`, `id`, `null`, `123`, `currency=\"TRY\"`\n"
+                              "```\n`inside fence`\n```") == ['currency="TRY"'],
+          "paths, generic words, short or letterless spans and fenced code are not search terms")
+finally:
+    shutil.rmtree(cs, ignore_errors=True)
 
 print("\n── Coding prompt: tree-sitter PHP skeletons of reference files ──")
 import code_skeleton                                     # noqa: E402
