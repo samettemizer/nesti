@@ -44,6 +44,25 @@ class TokensTest(unittest.TestCase):
                 self.assertEqual(stats._tokens(usage), expected)
 
 
+class ProjectTest(StatsTestCase):
+    REPOS = {"NESTI_GITHUB_REPOSITORY": "gh/repo", "NESTI_GITLAB_REPOSITORY": "gl/repo"}
+
+    def project(self, **env: str) -> str:
+        with mock.patch.dict("os.environ", env, clear=True):
+            with stats.llm_request("plan", SimpleNamespace(name="P")):
+                pass
+        return self.events[-1]["project"]
+
+    def test_follows_forge(self) -> None:
+        self.assertEqual(self.project(NESTI_FORGE="github", **self.REPOS), "gh/repo")
+        self.assertEqual(self.project(NESTI_FORGE="gitlab", **self.REPOS), "gl/repo")
+
+    def test_unresolved_is_empty(self) -> None:
+        self.assertEqual(self.project(NESTI_FORGE="github", NESTI_GITLAB_REPOSITORY="gl/repo"), "")
+        with mock.patch("forge._bound", {"error": "no remote"}):
+            self.assertEqual(self.project(**self.REPOS), "")
+
+
 class LlmRequestTest(StatsTestCase):
     def test_usage_summed_within_attempt(self) -> None:
         with stats.llm_request("plan", SimpleNamespace(name="P", model="m", billing="b")):

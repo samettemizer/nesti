@@ -17,6 +17,8 @@ from contextlib import contextmanager
 
 import redis
 
+import forge
+
 logger = logging.getLogger(__name__)
 
 KEY = "nesti:stats:events"
@@ -43,9 +45,16 @@ def _client():
     return _redis or None
 
 
+def _project() -> str:
+    """The acted-on project's ``namespace/project`` path, ``""`` when it is unresolved."""
+    try:
+        return forge.path()
+    except Exception:
+        return ""
+
+
 def _base(kind: str) -> dict:
-    return {"t": time.time(), "kind": kind,
-            "project": os.environ.get("NESTI_GITLAB_REPOSITORY", ""), **_run}
+    return {"t": time.time(), "kind": kind, "project": _project(), **_run}
 
 
 def _emit(event: dict) -> None:
