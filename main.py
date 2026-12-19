@@ -15,6 +15,7 @@ import argparse
 import logging
 import os
 import re
+import signal
 import sys
 import time
 
@@ -127,6 +128,11 @@ def _warn_owner_token() -> None:
         )
 
 
+def _terminate(signum: int, frame: object) -> None:
+    """SIGTERM (docker stop, recreate, nesti update) → SystemExit, so the engine releases its lease."""
+    raise SystemExit(128 + signum)
+
+
 def main() -> None:
     """Refresh enabled memory, then process issues once or in a polling loop."""
     _setup_logging()
@@ -179,23 +185,28 @@ def main() -> None:
     from task_engine import TaskEngine
 
     engine = TaskEngine(poll_interval=args.poll_interval if args.loop else 0)
+    # PID 1 in the container ignores SIGTERM without a handler and is SIGKILLed, keeping the lease.
+    signal.signal(signal.SIGTERM, _terminate)
 
-    if args.loop:
-        logger.info("Nesti developer started in loop mode (poll interval: %ds).", args.poll_interval)
-        while True:
-            try:
-                engine.run_once()
-            except KeyboardInterrupt:
-                logger.info("Interrupted by user. Shutting down.")
-                break
-            except Exception as exc:  # pylint: disable=broad-except
-                logger.exception("Unhandled error in loop: %s", exc)
-            logger.info("Waiting %d seconds before next poll …", args.poll_interval)
-            time.sleep(args.poll_interval)
-    else:
-        logger.info("Nesti developer started in single-run mode.")
-        result = engine.run_once()
-        sys.exit(0 if result else 1)
+    try:
+        if args.loop:
+            logger.info("Nesti developer started in loop mode (poll interval: %ds).", args.poll_interval)
+            while True:
+                try:
+                    engine.run_once()
+                except KeyboardInterrupt:
+                    logger.info("Interrupted by user. Shutting down.")
+                    break
+                except Exception as exc:  # pylint: disable=broad-except
+                    logger.exception("Unhandled error in loop: %s", exc)
+                logger.info("Waiting %d seconds before next poll …", args.poll_interval)
+                time.sleep(args.poll_interval)
+        else:
+            logger.info("Nesti developer started in single-run mode.")
+            result = engine.run_once()
+            sys.exit(0 if result else 1)
+    finally:
+        engine.close()
 
 
 if __name__ == "__main__":

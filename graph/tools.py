@@ -512,9 +512,11 @@ def _clean_dead_run(issue_id: int, claim: dict, errors: list[str]) -> dict:
     return cleaned
 
 
-def tool_issue_recover_claims() -> dict:
+def tool_issue_recover_claims(instance: str = "") -> dict:
     """
     Return every issue the orchestrator locked and never finished to the pending pool.  Graph-internal.
+
+    A claim recorded by *instance* (the calling orchestrator itself) is never touched.
 
     For each recorded claim: a still-locked issue is unlocked with RESTART_NOTE (the
     verified reopen; no failed-run marker) and its claim deleted; an unlocked issue's
@@ -533,6 +535,8 @@ def tool_issue_recover_claims() -> dict:
         released: list[dict] = []
         dropped: list[dict] = []
         errors: list[str] = []
+        recorded = {iid: claim for iid, claim in recorded.items()
+                    if not instance or claim.get("instance") != instance}
         client = forge.issue_client() if recorded else None
         for issue_id, claim in sorted(recorded.items()):
             try:

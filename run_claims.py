@@ -17,6 +17,12 @@ Nothing here raises; without Redis every call reports failure.
 The current run id (TaskEngine sets it around graph.invoke) labels every sandbox
 container and network the runners create as ``nesti.run=<run_id>``, so recovery
 can remove a killed run's leftovers by that label alone. MCP processes never set it.
+
+The orchestrator lease makes one orchestrator per project on one Redis:
+    nesti:lease:{host/project}  →  instance id, PX LEASE_TTL_SECONDS
+TaskEngine takes it before every poll and renews it from a daemon thread; every
+write compares the holder first, so no instance ever extends or deletes another's
+lease. MCP processes never take it.
 """
 
 import json
@@ -32,6 +38,27 @@ logger = logging.getLogger(__name__)
 
 _DEFAULT_REDIS_URL = "redis://nesti-redis:6379/0"
 _KEY_PREFIX = "nesti:claim:"
+_LEASE_PREFIX = "nesti:lease:"
+LEASE_TTL_SECONDS = 60
+
+# KEYS[1] lease key, ARGV[1] instance id, ARGV[2] TTL in ms. Take a free lease or
+# extend our own; returns the holder.
+_LEASE_ACQUIRE = """
+if redis.call('set', KEYS[1], ARGV[1], 'NX', 'PX', ARGV[2]) then return ARGV[1] end
+local holder = redis.call('get', KEYS[1])
+if holder == ARGV[1] then redis.call('pexpire', KEYS[1], ARGV[2]) end
+return holder
+"""
+# Extend the lease only while it is still ours; never sets a missing key. 1 = extended.
+_LEASE_RENEW = """
+if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('pexpire', KEYS[1], ARGV[2]) end
+return 0
+"""
+# Delete the lease only while it is still ours.
+_LEASE_RELEASE = """
+if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) end
+return 0
+"""
 
 _redis = None  # None = not tried yet, False = unavailable for this process
 RUN_LABEL = "nesti.run"
@@ -104,6 +131,47 @@ def delete(issue_id: int) -> bool:
         return True
     except Exception as exc:  # pylint: disable=broad-except
         logger.warning("Run claim for issue #%s not deleted: %s", issue_id, exc)
+        return False
+
+
+def _lease_key() -> str:
+    return f"{_LEASE_PREFIX}{forge.identity()}"
+
+
+def lease_acquire(instance: str) -> str | None:
+    """Take this project's orchestrator lease (or extend our own); the holder's id, None without Redis."""
+    client = _client()
+    if client is None:
+        return None
+    try:
+        holder = client.eval(_LEASE_ACQUIRE, 1, _lease_key(), instance, LEASE_TTL_SECONDS * 1000)
+        return holder or None
+    except Exception as exc:  # pylint: disable=broad-except
+        logger.debug("Orchestrator lease not acquired: %s", exc)
+        return None
+
+
+def lease_renew(instance: str) -> bool | None:
+    """Extend *instance*'s lease; False when it is no longer ours (expired or taken), None without Redis."""
+    client = _client()
+    if client is None:
+        return None
+    try:
+        return bool(client.eval(_LEASE_RENEW, 1, _lease_key(), instance, LEASE_TTL_SECONDS * 1000))
+    except Exception as exc:  # pylint: disable=broad-except
+        logger.debug("Orchestrator lease not renewed: %s", exc)
+        return None
+
+
+def lease_release(instance: str) -> bool:
+    """Delete *instance*'s lease when it is still ours; False otherwise or without Redis."""
+    client = _client()
+    if client is None:
+        return False
+    try:
+        return bool(client.eval(_LEASE_RELEASE, 1, _lease_key(), instance))
+    except Exception as exc:  # pylint: disable=broad-except
+        logger.debug("Orchestrator lease not released: %s", exc)
         return False
 
 

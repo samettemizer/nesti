@@ -20,7 +20,9 @@ lives in the `issue_create` MCP tool description.
 ## Module Map
 
 ```
-main.py, task_engine.py      entry point (--loop / single run) → graph.invoke(); main validates NESTI_APP_MODE + NESTI_FRONTEND
+main.py, task_engine.py      entry point (--loop / single run) → graph.invoke(); main validates NESTI_APP_MODE + NESTI_FRONTEND;
+                             the engine holds the project's orchestrator lease before every poll (else standby / single run
+                             exits 1), main closes it on exit (SIGTERM → SystemExit(143))
 graph/state.py               IssueState, the data contract between nodes
 graph/tools.py               tool_* functions returning {"success": bool, ...}
 graph/nodes.py               nodes; each returns a partial IssueState; the repository inventory quotes the files an
@@ -39,7 +41,9 @@ auth_profile.py              backend authentication profile: deterministic scan 
                              planner calls via the passed client for the SPA sign-in contract; non-standard profiles
                              → state/auth_profile.json; spa_config / prompt_block / summary
 conversation_store.py        Redis per-issue history (ai-dev:issue:{id}:messages)
-run_claims.py                the orchestrator's own issue locks (nesti:claim:{host/project}:{id}); no in-memory fallback
+run_claims.py                the orchestrator's own issue locks (nesti:claim:{host/project}:{id}) + the per-project
+                             orchestrator lease (nesti:lease:{host/project}, PX LEASE_TTL_SECONDS, compare-and-renew);
+                             no in-memory fallback
 docker_runner.py             PHP sandbox (+ postgres:15 sidecar when phpunit.xml declares pgsql),
                              OpenAPI export, bootstrap, Boost application facts, FILE-block writer
 frontend_runner.py           Vitest + Playwright sandboxes
@@ -405,7 +409,8 @@ test_live_laravel.py         opt-in real-container proof (Docker + network)
 | `graph/nodes.py` | `graph/tools.py` | `tool_issue_pause_with_note(issue_id, note)` → `{"success", "result": {issue_id, status: "paused"}}`: `post_note` read back, then `pause_issue` verified; for refusals that are not questions (unsupported project, frontend-only issue without a usable SPA) |
 | `main.py`, `graph/nodes.py` | `project_layout.py` | `app_mode()` → `"api"` \| `"spa"` (`"spa"` when unset/empty), raises `ValueError` otherwise; `clone_layout()` / `ensure_layout()` raise `UnsupportedProjectError(reason, layout)` for a Laravel app that renders its own frontend, other `LayoutError`s unchanged |
 | `task_engine.py` | `graph/tools.py` | `tool_issue_reconcile_questions()` (domain and scaffold questions) before `tool_issue_list_pending()`; failure logged, never aborts the poll |
-| `task_engine.py` | `graph/tools.py` | loop mode, once per process, on the first poll whose heartbeat shows no other live instance: `tool_issue_recover_claims()` → `{"success", "result": {released: [{issue_id, instance, t, cleaned}], dropped: [{issue_id, cleaned}], errors}}` with `cleaned` = `{workspace: bool, sandboxes: int}` (each dead claim's `nesti.run=<run_id>` containers + networks and its workspace, only when it is `<tmp>/ai-dev-<issue_id>-*` itself; cleanup failures go to `errors`, never block the release), one `RECOVERED:` line per released issue; `success=False` without Redis (warning, polling continues); single runs never recover |
+| `task_engine.py` | `run_claims.py` | `lease_acquire(instance)` → holder id (ours = held), `None` without Redis; `lease_renew(instance)` → `True` extended, `False` no longer ours, `None` without Redis; `lease_release(instance)` → `bool`; never raise. A foreign holder: loop mode skips the whole poll (heartbeat, reconcile, recovery, listing) with one warning + Telegram alert per standby streak, a single run returns False with one error line; without Redis polling continues with one warning, no recovery. A daemon thread renews every `LEASE_TTL_SECONDS / 3`; a lost lease stands by after the in-flight issue |
+| `task_engine.py` | `graph/tools.py` | loop mode, once per process, on the first poll that holds the orchestrator lease: `tool_issue_recover_claims(instance)` (claims recorded by `instance` are never touched) → `{"success", "result": {released: [{issue_id, instance, t, cleaned}], dropped: [{issue_id, cleaned}], errors}}` with `cleaned` = `{workspace: bool, sandboxes: int}` (each dead claim's `nesti.run=<run_id>` containers + networks and its workspace, only when it is `<tmp>/ai-dev-<issue_id>-*` itself; cleanup failures go to `errors`, never block the release), one `RECOVERED:` line per released issue; `success=False` without Redis (warning, polling continues); single runs never recover |
 | `graph/nodes.py` | `graph/tools.py` | `tool_issue_record_claim(issue_id, instance, run_id, workspace)` after node_setup's verified lock and mkdtemp (failure = warning); `tool_issue_release_claim(issue_id)` in node_cleanup and the crash handler deletes the claim only once the issue no longer carries the lock (no claim → no forge call); `tool_issue_drop_claim(issue_id)` deletes it unconditionally in node_commit on an MR failure and right after an opened MR, before the close (a lock left there is a hold for a human, never recovered); MCP locks never get a claim and are never released |
 | `graph/tools.py` | `skill_catalog.py` | `select_skills()` never raises, returns `list[Skill]` |
 | `mcp_server/tools/*.py` | `graph/tools.py` | pass-through `{"success": bool, ...}` — no reshaping |

@@ -4649,6 +4649,32 @@ import graph.tools as _claim_tools  # noqa: E402
 
 
 class _ClaimRedis(dict):
+    """Claims as plain keys; the orchestrator lease's three scripts against an explicit clock (``now``)."""
+
+    def __init__(self):
+        super().__init__()
+        self.leases: dict = {}  # key → [holder, expires]
+        self.now = 0.0
+
+    def eval(self, script, numkeys, key, instance, ttl_ms=0):
+        entry = self.leases.get(key)
+        if entry and entry[1] <= self.now:
+            del self.leases[key]
+            entry = None
+        holder = entry[0] if entry else None
+        if script == run_claims._LEASE_ACQUIRE:
+            if holder in (None, instance):
+                self.leases[key] = [instance, self.now + ttl_ms / 1000]
+                return instance
+            return holder
+        if holder != instance:
+            return 0
+        if script == run_claims._LEASE_RENEW:
+            entry[1] = self.now + ttl_ms / 1000
+        else:
+            del self.leases[key]
+        return 1
+
     def set(self, key, value):
         self[key] = value
 
@@ -4678,20 +4704,23 @@ _real_redis, _real_claim_client = run_claims._redis, _claim_tools.forge.issue_cl
 _claim_db = _ClaimRedis()
 run_claims._redis = _claim_db
 try:
-    _lock_client = _LockClient(locked={80, 81})
+    _lock_client = _LockClient(locked={80, 81, 85})
     _claim_tools.forge.issue_client = lambda: _lock_client
     run_claims.record(80, "dead-host-abc", "r1")   # our lock, orphaned by a restart
     run_claims.record(82, "dead-host-abc", "r2")   # claim whose lock is already gone
     # 81 is locked without a claim: an MCP client's lock.
-    _slot["value"] = json.dumps({"instance": "live-host", "t": _clock[0]})
+    _claim_db.eval(run_claims._LEASE_ACQUIRE, 1, run_claims._lease_key(), "live-host",
+                   run_claims.LEASE_TTL_SECONDS * 1000)
     _r = task_engine.TaskEngine(poll_interval=60)
+    run_claims.record(85, _r._instance, "r5")    # this process's own claim
     task_engine.tool_issue_swap_poll_heartbeat = _swap
     with patch.object(task_engine, "tool_issue_list_pending", lambda: {"success": True, "result": []}), \
             patch.object(task_engine, "telegram_notify", lambda message: None), \
             patch("task_engine.logger") as _rlog:
         _poll(_r, 10)
         check(_lock_client.writes == [] and run_claims.get(80) is not None,
-              "another live instance in the heartbeat: no lock is released")
+              "while another instance holds the orchestrator lease no lock is released")
+        _claim_db.now += run_claims.LEASE_TTL_SECONDS + 1
         _poll(_r, 60)
     _recovered_lines = [c.args for c in _rlog.info.call_args_list if str(c.args[0]).startswith("RECOVERED:")]
     check(_lock_client.writes == [(80, _claim_tools.RESTART_NOTE)] and 80 not in _lock_client.locked
@@ -4701,6 +4730,9 @@ try:
           "exactly one RECOVERED line per released issue")
     check(81 in _lock_client.locked and all(iid != 81 for iid, _ in _lock_client.writes),
           "an in-progress issue without a claim (MCP lock) is untouched")
+    check(85 in _lock_client.locked and run_claims.get(85) is not None
+          and all(iid != 85 for iid, _ in _lock_client.writes),
+          "recovery never releases a claim recorded by this instance")
     check(run_claims.get(82) is None and all(iid != 82 for iid, _ in _lock_client.writes),
           "a claim whose issue is no longer locked is deleted without a forge write")
     with patch.object(task_engine, "tool_issue_list_pending", lambda: {"success": True, "result": []}), \
@@ -4708,6 +4740,8 @@ try:
                          lambda: (_ for _ in ()).throw(AssertionError("recovered twice"))):
         _poll(_r, 60)
     check(True, "recovery runs once per process")
+    _r.close()
+    run_claims.delete(85)
 
     _lock_client = _LockClient(locked=set())
     _claim_tools.forge.issue_client = lambda: _lock_client
@@ -4872,6 +4906,106 @@ finally:
     run_claims._redis = _real_redis
     _claim_tools.forge.issue_client = _real_claim_client
     task_engine.tool_issue_swap_poll_heartbeat = _real_swap
+
+# ═════ Orchestrator lease: one orchestrator per project on one Redis ═════
+print("\n── Orchestrator lease ──")
+_lease_db = _ClaimRedis()
+_lkey = run_claims._lease_key()
+_polled: list = []
+_recoveries: list = []
+_lease_alerts: list = []
+_lease_engines: list = []
+
+
+def _list_spy():
+    _polled.append(1)
+    return {"success": True, "result": []}
+
+
+def _recover_spy(instance=""):
+    _recoveries.append(instance)
+    return {"success": True, "result": {"released": [], "dropped": [], "errors": []}}
+
+
+def _lease_lines(log, level, text):
+    return [c.args[0] % c.args[1:] for c in getattr(log, level).call_args_list if text in str(c.args[0])]
+
+
+run_claims._redis = _lease_db
+try:
+    with patch.object(task_engine, "tool_issue_list_pending", _list_spy), \
+            patch.object(task_engine, "tool_issue_swap_poll_heartbeat", _swap), \
+            patch.object(task_engine, "tool_issue_recover_claims", _recover_spy), \
+            patch.object(task_engine, "telegram_notify", _lease_alerts.append), \
+            patch("task_engine.logger") as _llog:
+        _la, _lb = task_engine.TaskEngine(poll_interval=60), task_engine.TaskEngine(poll_interval=60)
+        _lease_engines += [_la, _lb]
+        _results = [_la.run_once(), _lb.run_once(), _lb.run_once()]
+        _standby = _lease_lines(_llog, "warning", "holds the orchestrator lease")
+        check(_results == [False, False, False] and len(_polled) == 1 and _recoveries == [_la._instance]
+              and len(_standby) == 1 and f"holder {_la._instance}" in _standby[0]
+              and len(_lease_alerts) == 1 and _la._instance in _lease_alerts[0],
+              "two engines on one Redis: only the lease holder polls and recovers; the other warns and "
+              "alerts once per standby streak, naming the holder")
+        check(_la._renewer is not None and _la._renewer.daemon and _la._renewer.is_alive()
+              and _lb._renewer is None, "the lease holder renews it from one daemon thread")
+        _la._closing.set()  # stop the real thread; the ticks below run on the fake clock
+        _la._renewer.join(2)
+        for _ in range(3):  # an issue running 2.5× the TTL, each tick before the lease would lapse
+            _lease_db.now += run_claims.LEASE_TTL_SECONDS * 5 / 6
+            _la._renew_lease()
+        _held_until = _lease_db.leases[_lkey][1]
+        check(run_claims.lease_renew(_lb._instance) is False
+              and _lease_db.leases[_lkey] == [_la._instance, _held_until],
+              "a renewal never overwrites or extends another holder's lease")
+        _lb.run_once()
+        check(_lease_db.now > run_claims.LEASE_TTL_SECONDS and _la._lease_held and len(_polled) == 1
+              and len(_lease_alerts) == 1,
+              "renewal keeps the lease across a run longer than its TTL; the standby stays quiet")
+
+        _lease_db.now = _held_until + 1  # the holder stopped renewing (killed)
+        _lb.run_once()
+        check(len(_polled) == 2 and _recoveries == [_la._instance, _lb._instance]
+              and _lease_db.leases[_lkey][0] == _lb._instance,
+              "the standby takes over once the holder's lease expired, then polls and recovers")
+        _la._renew_lease()
+        _la.run_once()
+        _lost = _lease_lines(_llog, "warning", "lost (expired or taken over)")
+        _standby = _lease_lines(_llog, "warning", "holds the orchestrator lease")
+        check(not _la._lease_held and len(_lost) == 1 and len(_polled) == 2
+              and len(_standby) == 2 and f"holder {_lb._instance}" in _standby[1] and len(_lease_alerts) == 2,
+              "an instance whose lease was lost stops polling and stands by, naming the new holder")
+        _la.close()
+        check(_lease_db.leases[_lkey][0] == _lb._instance, "closing an instance never releases another's lease")
+
+        _single = task_engine.TaskEngine()
+        _lease_engines.append(_single)
+        check(_single.run_once() is False and len(_polled) == 2
+              and any(_lb._instance in line for line in _lease_lines(_llog, "error", "Single run refused")),
+              "a single run with a foreign lease is refused with one error line and never polls")
+        _lb.close()
+        _lb._renewer.join(2)
+        check(_lkey not in _lease_db.leases and not _lb._renewer.is_alive(),
+              "close() stops the renewer and releases the lease")
+        _single = task_engine.TaskEngine()
+        _lease_engines.append(_single)
+        _single.run_once()
+        _single.close()
+        check(len(_polled) == 3 and len(_recoveries) == 2 and _lkey not in _lease_db.leases,
+              "a single run takes a free lease, never recovers, and releases the lease when it ends")
+
+        run_claims._redis = False
+        _nr = task_engine.TaskEngine(poll_interval=60)
+        _lease_engines.append(_nr)
+        _nr.run_once()
+        _nr.run_once()
+        check(len(_polled) == 5 and len(_recoveries) == 2
+              and len(_lease_lines(_llog, "warning", "Orchestrator lease unavailable")) == 1,
+              "without Redis polling continues with one warning and no recovery")
+finally:
+    for _engine in _lease_engines:
+        _engine.close()
+    run_claims._redis = _real_redis
 
 _hb = gic.GitLabIssuesClient()
 _hb.session = MagicMock()

@@ -4,6 +4,7 @@ import hashlib
 import io
 import logging
 import os
+import signal
 import sys
 import tempfile
 from contextlib import redirect_stdout
@@ -26,6 +27,8 @@ from scripts import index_skills
 
 logger = logging.getLogger(__name__)
 passed_checks = 0
+_closed: list[str] = []
+_handlers: dict[int, object] = {}
 
 
 def check(condition: bool, label: str) -> None:
@@ -41,8 +44,11 @@ def _run_startup(
     index_error: Exception | None = None, ready_error: Exception | None = None,
     loop: bool = False, app_mode: str | None = None, frontend: str | None = None,
     owner_login: str | None = None, owner_error: Exception | None = None,
+    terminate: bool = False,
 ) -> tuple[list[str], int | None]:
     events: list[str] = []
+    _closed.clear()
+    _handlers.clear()
 
     def ready() -> None:
         events.append("ready")
@@ -58,6 +64,8 @@ def _run_startup(
 
     def poll() -> bool:
         events.append("poll")
+        if terminate:
+            _handlers[signal.SIGTERM](signal.SIGTERM, None)
         if loop:
             raise KeyboardInterrupt
         return True
@@ -65,7 +73,7 @@ def _run_startup(
     def engine(poll_interval: int) -> SimpleNamespace:
         assert poll_interval == (60 if loop else 0), "loop mode passes its poll interval; a single run passes 0"
         events.append("engine")
-        return SimpleNamespace(run_once=poll)
+        return SimpleNamespace(run_once=poll, close=lambda: _closed.append("close"))
 
     environment = {} if enabled is None else {"NESTI_MEMORY_ENABLED": enabled}
     if app_mode is not None:
@@ -83,6 +91,7 @@ def _run_startup(
         patch.dict(sys.modules, {"task_engine": SimpleNamespace(TaskEngine=engine)}),
         patch.object(sys, "argv", ["main.py", *(["--loop"] if loop else [])]),
         patch.object(startup, "_setup_logging"),
+        patch.object(startup.signal, "signal", side_effect=_handlers.__setitem__),
         patch.object(startup, "_wait_for_qdrant", side_effect=ready),
         patch.object(startup, "_prepare_project"),
         patch.object(startup.logger, "exception"),
@@ -99,6 +108,14 @@ check(_run_startup() == (["ready", "index", "engine", "poll"], 0),
       "default-enabled startup indexes before engine construction and polling")
 check(_run_startup(loop=True) == (["ready", "index", "engine", "poll"], None),
       "loop startup indexes once before its first poll")
+check(_closed == ["close"] and _handlers.get(signal.SIGTERM) is startup._terminate,
+      "a loop interrupted by Ctrl-C closes the engine (releasing its lease); SIGTERM is handled")
+check(_run_startup() == (["ready", "index", "engine", "poll"], 0) and _closed == ["close"],
+      "a single run closes the engine before it exits")
+for loop in (False, True):
+    check(_run_startup(loop=loop, terminate=True) == (["ready", "index", "engine", "poll"], 143)
+          and _closed == ["close"],
+          f"SIGTERM during a run exits 143 and still closes the engine (loop={loop})")
 for loop in (False, True):
     for options in ({"index_status": 1}, {"index_error": RuntimeError("index failed")}):
         check(_run_startup(loop=loop, **options) == (["ready", "index"], 1),

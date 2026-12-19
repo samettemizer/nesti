@@ -27,13 +27,15 @@ TaskEngine only:
   3. Acts as the crash net: if the graph itself raises, the issue is
      reopened and a Telegram alert is sent (a paused issue refuses that
      reopen, so a crash never undoes a hold).
-  4. In loop mode, swaps the project's poll heartbeat (a GitLab CI/CD or GitHub
-     Actions variable) first and alerts when another instance polls the same project.
-  5. In loop mode, once per process, on the first poll that sees no other live
-     instance: returns every issue an earlier orchestrator locked and never
-     finished (its run claim outlived it) to the pending pool.
+  4. Holds the project's orchestrator lease (run_claims) before every poll: while
+     another instance holds it, loop mode stands by and a single run is refused.
+     In loop mode it then swaps the project's poll heartbeat (a GitLab CI/CD or GitHub
+     Actions variable) and alerts when another instance polls the same project.
+  5. In loop mode, once per process, on the first poll that holds the lease:
+     returns every issue an earlier orchestrator locked and never finished (its
+     run claim outlived it) to the pending pool.
 
-main.py constructs TaskEngine(poll_interval=…) and calls run_once().
+main.py constructs TaskEngine(poll_interval=…), calls run_once() and close() on exit.
 """
 
 import html
@@ -42,6 +44,7 @@ import logging
 import os
 import secrets
 import socket
+import threading
 import time
 
 from graph.builder import graph
@@ -80,12 +83,86 @@ class TaskEngine:
         self._heartbeat_failing = False
         self._self_replies_seen: set[tuple[int, int]] = set()
         self._claims_recovered = False
+        self._lease_held = False
+        self._lease_unavailable = False
+        self._renew_failing = False
+        self._standby = False
+        self._closing = threading.Event()
+        self._renewer: threading.Thread | None = None
 
-    def _check_other_pollers(self) -> str:
-        """Swap the project's poll heartbeat; warn once per streak of another live poller.
+    def _hold_lease(self) -> str | None:
+        """Take or keep this project's orchestrator lease; the holder's id, None without Redis."""
+        if self._lease_held:
+            return self._instance
+        holder = run_claims.lease_acquire(self._instance)
+        if holder != self._instance:
+            return holder
+        self._lease_held = True
+        logger.info("Orchestrator lease for %s acquired by %s.", forge.identity(), self._instance)
+        if self._renewer is None:
+            self._renewer = threading.Thread(target=self._renew_loop, name="nesti-lease", daemon=True)
+            self._renewer.start()
+        return holder
 
-        Returns the other live instance's id with its age as "<id> polled <n>s ago", "" when none.
-        """
+    def _renew_loop(self) -> None:
+        """Renew the lease every third of its TTL for the process's whole life, also while an issue runs."""
+        while not self._closing.wait(run_claims.LEASE_TTL_SECONDS / 3):
+            self._renew_lease()
+
+    def _renew_lease(self) -> None:
+        """One renewal tick: extend our lease, or give it up when it is no longer ours."""
+        if not self._lease_held:
+            return
+        renewed = run_claims.lease_renew(self._instance)
+        if renewed is None:
+            if not self._renew_failing:
+                logger.warning("Orchestrator lease renewal failed (Redis unavailable); it expires within "
+                               "%ds unless Redis recovers.", run_claims.LEASE_TTL_SECONDS)
+            self._renew_failing = True
+            return
+        self._renew_failing = False
+        if not renewed:
+            # shortcut: a lease that lapsed during a run lets its new holder recover this run's claim.
+            self._lease_held = False
+            logger.warning("Orchestrator lease for %s lost (expired or taken over); the issue in progress "
+                           "finishes, then this instance stands by.", forge.identity())
+
+    def close(self) -> None:
+        """Stop renewing and release the lease when it is still ours; called once on process exit."""
+        self._closing.set()
+        if self._lease_held and run_claims.lease_release(self._instance):
+            logger.info("Orchestrator lease for %s released.", forge.identity())
+        self._lease_held = False
+
+    def _lease_refused(self) -> bool:
+        """True when another instance holds the lease: the caller must not poll, claim or recover."""
+        holder = self._hold_lease()
+        if holder is None:
+            if not self._lease_unavailable:
+                logger.warning("Orchestrator lease unavailable (Redis); polling continues without the "
+                               "single-orchestrator guard or stale-lock recovery.")
+            self._lease_unavailable = True
+            return False
+        self._lease_unavailable = False
+        if holder == self._instance:
+            self._standby = False
+            return False
+        if not self.poll_interval:
+            logger.error("Single run refused: Nesti instance %s holds the orchestrator lease for project %s.",
+                         holder, forge.identity())
+        elif not self._standby:
+            message = (
+                f"Another Nesti instance holds the orchestrator lease for project {forge.identity()}: "
+                f"holder {holder}, this instance {self._instance}. Standing by until its lease is "
+                f"released or expires."
+            )
+            logger.warning(message)
+            telegram_notify(f"⚠️ {html.escape(message)}")
+        self._standby = True
+        return True
+
+    def _check_other_pollers(self) -> None:
+        """Swap the project's poll heartbeat; warn once per streak of another live poller."""
         now = time.time()
         swapped = tool_issue_swap_poll_heartbeat(json.dumps({"instance": self._instance, "t": now}))
         if not swapped["success"]:
@@ -95,7 +172,7 @@ class TaskEngine:
                     "detected: %s", swapped["error"],
                 )
             self._heartbeat_failing = True
-            return ""
+            return
         self._heartbeat_failing = False
         try:
             previous = json.loads(swapped["result"]["previous"] or "null")
@@ -112,13 +189,11 @@ class TaskEngine:
             )
             logger.warning(message)
             telegram_notify(f"⚠️ {html.escape(message)}")
-        return f"{other} polled {now - seen:.0f}s ago" if live else ""
 
     def _recover_claims(self) -> None:
         """Release the locks an earlier orchestrator took and never finished; once per process."""
-        # Attempted once: without Redis run_claims stays disabled for the process anyway.
         self._claims_recovered = True
-        recovered = tool_issue_recover_claims()
+        recovered = tool_issue_recover_claims(instance=self._instance)
         if not recovered["success"]:
             logger.warning("Stale-lock recovery skipped: %s", recovered["error"])
             return
@@ -145,14 +220,13 @@ class TaskEngine:
 
         Returns True if a Merge Request was successfully opened, False otherwise.
         """
+        if self._lease_refused():
+            return False
         if self.poll_interval:
-            other = self._check_other_pollers()
-            # One orchestrator per project is the supported setup: a claim is stale once no other instance polls.
-            if not self._claims_recovered:
-                if other:
-                    logger.info("Stale-lock recovery skipped: another live instance %s.", other)
-                else:
-                    self._recover_claims()
+            self._check_other_pollers()
+            # Holding the lease, every other claim belongs to a dead orchestrator.
+            if self._lease_held and not self._claims_recovered:
+                self._recover_claims()
         questions = tool_issue_reconcile_questions()
         if not questions["success"]:
             logger.error("Issue question reconciliation failed: %s", questions["error"])
