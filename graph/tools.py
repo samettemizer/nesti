@@ -49,7 +49,7 @@ from urllib.parse import urlsplit
 import git
 
 import auth_profile as auth_profiles
-from docker_runner import _PG_IDENTIFIER, APP_FACTS_MARK, DockerRunner, _pgsql_settings
+from docker_runner import _PG_IDENTIFIER, APP_FACTS_MARK, DockerRunner, _pgsql_settings, remove_run_resources
 from frontend_runner import FrontendRunner
 import forge
 from scripts import nesti_plugins
@@ -420,13 +420,13 @@ def tool_issue_swap_poll_heartbeat(value: str) -> dict:
 RESTART_NOTE = "Nesti was restarted while working on this issue; it is back in the queue."
 
 
-def tool_issue_record_claim(issue_id: int, instance: str, run_id: str) -> dict:
+def tool_issue_record_claim(issue_id: int, instance: str, run_id: str, workspace: str = "") -> dict:
     """
-    Record the orchestrator's own lock on *issue_id* (run_claims).  Graph-internal.
+    Record the orchestrator's own lock on *issue_id* with its *workspace* (run_claims).  Graph-internal.
 
     result: {"recorded": True}; success False without Redis.
     """
-    if run_claims.record(issue_id, instance, run_id):
+    if run_claims.record(issue_id, instance, run_id, workspace):
         return _ok({"recorded": True})
     return _err(f"run claim for issue #{issue_id} not recorded (Redis unavailable)")
 
@@ -464,6 +464,38 @@ def tool_issue_release_claim(issue_id: int) -> dict:
         return _err(exc)
 
 
+def _dead_workspace(issue_id: int, raw: object) -> Path | None:
+    """The recorded workspace of a dead run when it is ``<tmp>/ai-dev-<issue_id>-*`` itself, else None."""
+    if not isinstance(raw, str) or not raw:
+        return None
+    path = Path(raw)
+    tmp = Path(tempfile.gettempdir()).resolve()
+    if (not path.is_absolute() or path.is_symlink() or path.resolve().parent != tmp
+            or not re.fullmatch(rf"ai-dev-{issue_id}-[A-Za-z0-9_]+", path.name) or not path.is_dir()):
+        return None
+    return path.resolve()
+
+
+def _clean_dead_run(issue_id: int, claim: dict, errors: list[str]) -> dict:
+    """Remove a dead run's labelled sandboxes and its validated workspace; failures go to *errors*."""
+    cleaned = {"workspace": False, "sandboxes": 0}
+    if claim.get("run_id"):
+        try:
+            cleaned["sandboxes"] = remove_run_resources(str(claim["run_id"]))
+        except Exception as exc:  # pylint: disable=broad-except
+            errors.append(f"#{issue_id}: sandbox cleanup failed: {exc}")
+    raw = claim.get("workspace")
+    if not raw or not os.path.lexists(str(raw)):
+        return cleaned  # none recorded, or already gone
+    workspace = _dead_workspace(issue_id, raw)
+    if workspace is None:
+        errors.append(f"#{issue_id}: workspace {raw!r} refused (not {tempfile.gettempdir()}/ai-dev-{issue_id}-*)")
+        return cleaned
+    shutil.rmtree(workspace, ignore_errors=True)
+    cleaned["workspace"] = not workspace.exists()
+    return cleaned
+
+
 def tool_issue_recover_claims() -> dict:
     """
     Return every issue the orchestrator locked and never finished to the pending pool.  Graph-internal.
@@ -471,15 +503,19 @@ def tool_issue_recover_claims() -> dict:
     For each recorded claim: a still-locked issue is unlocked with RESTART_NOTE (the
     verified reopen; no failed-run marker) and its claim deleted; an unlocked issue's
     claim is deleted without a forge write; a failed unlock keeps the claim.
-    Locks without a claim (MCP clients) are never touched.
-    result: {"released": [{issue_id, instance, t}], "dropped": [int], "errors": [str]}.
+    Locks without a claim (MCP clients) are never touched. Each deleted (dead) claim's
+    leftovers go too: containers and networks labelled ``nesti.run=<its run_id>`` and
+    its workspace when it is ``<tmp>/ai-dev-<issue_id>-*`` itself; cleanup failures are
+    reported in errors and never block the release.
+    result: {"released": [{issue_id, instance, t, cleaned}], "dropped": [{issue_id, cleaned}],
+    "errors": [str]} with cleaned = {"workspace": bool, "sandboxes": int}.
     """
     try:
         recorded = run_claims.claims()
         if recorded is None:
             return _err("run claims unavailable (Redis unavailable)")
         released: list[dict] = []
-        dropped: list[int] = []
+        dropped: list[dict] = []
         errors: list[str] = []
         client = forge.issue_client() if recorded else None
         for issue_id, claim in sorted(recorded.items()):
@@ -492,11 +528,12 @@ def tool_issue_recover_claims() -> dict:
                 errors.append(f"#{issue_id}: {exc}")
                 continue
             run_claims.delete(issue_id)
+            cleaned = _clean_dead_run(issue_id, claim, errors)
             if locked:
                 released.append({"issue_id": issue_id, "instance": claim.get("instance", "unknown"),
-                                 "t": claim.get("t")})
+                                 "t": claim.get("t"), "cleaned": cleaned})
             else:
-                dropped.append(issue_id)
+                dropped.append({"issue_id": issue_id, "cleaned": cleaned})
         return _ok({"released": released, "dropped": dropped, "errors": errors})
     except Exception as exc:  # pylint: disable=broad-except
         logger.warning("tool_issue_recover_claims() failed: %s", exc)

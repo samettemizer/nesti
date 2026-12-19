@@ -55,6 +55,7 @@ from graph.tools import (
     tool_issue_swap_poll_heartbeat,
 )
 import forge
+import run_claims
 import stats
 from telegram_notifier import notify as telegram_notify
 
@@ -62,6 +63,13 @@ logger = logging.getLogger(__name__)
 
 # One foreign heartbeat can be a restarted predecessor; two in a row are a live second poller.
 _FOREIGN_POLLS_TO_WARN = 2
+
+
+def _cleaned(cleaned: dict) -> str:
+    """'workspace + 2 sandbox(es)', '1 sandbox(es)', 'workspace' or '' for a dead run's removed leftovers."""
+    parts = (["workspace"] if cleaned.get("workspace") else []) + (
+        [f"{cleaned['sandboxes']} sandbox(es)"] if cleaned.get("sandboxes") else [])
+    return " + ".join(parts)
 
 
 class TaskEngine:
@@ -121,8 +129,13 @@ class TaskEngine:
                 age = f"{(now - float(entry['t'])) / 60:.0f} min ago"
             except (TypeError, ValueError):
                 age = "at an unknown time"
-            logger.info("RECOVERED: %s issue #%s · lock released, back in the queue · claimed by %s %s",
-                        forge.term("forge"), entry["issue_id"], entry["instance"], age)
+            cleaned = _cleaned(entry.get("cleaned") or {})
+            logger.info("RECOVERED: %s issue #%s · lock released, back in the queue · claimed by %s %s · %s",
+                        forge.term("forge"), entry["issue_id"], entry["instance"], age,
+                        f"cleaned {cleaned}" if cleaned else "nothing to clean")
+        for entry in result["dropped"]:
+            if cleaned := _cleaned(entry.get("cleaned") or {}):
+                logger.info("Stale run of issue #%s cleaned: %s", entry["issue_id"], cleaned)
         for error in result["errors"]:
             logger.warning("Stale-lock recovery: %s", error)
 
@@ -231,6 +244,7 @@ class TaskEngine:
 
         # ── 4. Run the graph ──────────────────────────────────────────────
         stats.begin(issue_id, subject)
+        run_claims.set_current(initial_state["run_id"])  # labels this run's sandboxes
         try:
             # A fullstack retry cycle traverses up to 7 nodes (on_layer_failure →
             # code → detect_stack → phpunit_test → openapi_test → vitest_test →
@@ -260,4 +274,5 @@ class TaskEngine:
             tool_issue_release_claim(issue_id)  # node_cleanup never ran
             return False
         finally:
+            run_claims.set_current("")
             stats.end()

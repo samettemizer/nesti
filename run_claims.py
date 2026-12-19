@@ -2,7 +2,7 @@
 run_claims.py – the orchestrator's own issue locks, recorded in Redis.
 
 Key schema:
-    nesti:claim:{host/project}:{issue_id}  →  JSON {"instance", "run_id", "t"}
+    nesti:claim:{host/project}:{issue_id}  →  JSON {"instance", "run_id", "workspace", "t"}
     (the project is ``forge.identity()``: iids repeat across projects)
 
 node_setup records a claim after its verified lock and node_cleanup deletes it
@@ -13,6 +13,10 @@ set the same label but never record a claim, so recovery never releases theirs.
 No TTL: a claim must survive any downtime; recovery deletes stale ones. No
 in-memory fallback either: a claim that dies with the process is worthless.
 Nothing here raises; without Redis every call reports failure.
+
+The current run id (TaskEngine sets it around graph.invoke) labels every sandbox
+container and network the runners create as ``nesti.run=<run_id>``, so recovery
+can remove a killed run's leftovers by that label alone. MCP processes never set it.
 """
 
 import json
@@ -30,6 +34,19 @@ _DEFAULT_REDIS_URL = "redis://nesti-redis:6379/0"
 _KEY_PREFIX = "nesti:claim:"
 
 _redis = None  # None = not tried yet, False = unavailable for this process
+RUN_LABEL = "nesti.run"
+_current = ""  # run id of the orchestrator run in progress; one issue at a time, one thread
+
+
+def set_current(run_id: str) -> None:
+    """Mark *run_id* as the run in progress ("" when none)."""
+    global _current  # pylint: disable=global-statement
+    _current = run_id
+
+
+def sandbox_labels() -> dict[str, str]:
+    """Docker labels for a sandbox resource of the run in progress; {} outside a run."""
+    return {RUN_LABEL: _current} if _current else {}
 
 
 def _client():
@@ -49,13 +66,14 @@ def _prefix() -> str:
     return f"{_KEY_PREFIX}{forge.identity()}:"
 
 
-def record(issue_id: int, instance: str, run_id: str) -> bool:
-    """Record this run's claim on *issue_id*; False without Redis."""
+def record(issue_id: int, instance: str, run_id: str, workspace: str = "") -> bool:
+    """Record this run's claim on *issue_id* with its *workspace*; False without Redis."""
     client = _client()
     if client is None:
         return False
     try:
-        client.set(f"{_prefix()}{issue_id}", json.dumps({"instance": instance, "run_id": run_id, "t": time.time()}))
+        client.set(f"{_prefix()}{issue_id}", json.dumps(
+            {"instance": instance, "run_id": run_id, "workspace": workspace, "t": time.time()}))
         return True
     except Exception as exc:  # pylint: disable=broad-except
         logger.warning("Run claim for issue #%s not recorded: %s", issue_id, exc)

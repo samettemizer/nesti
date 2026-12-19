@@ -23,6 +23,8 @@ from pathlib import Path
 import docker
 import requests
 
+import run_claims
+
 logger = logging.getLogger(__name__)
 _HEADER = r"^###[ \t]*(?:FILE|EDIT|DELETE|KEEP):"
 # A FILE body never spans another header line, so a block missing its closing
@@ -256,6 +258,30 @@ def _pgsql_settings(app_root: str) -> dict[str, str] | None:
     return {key: env.get(key) or "testing" for key in ("DB_DATABASE", "DB_USERNAME")}
 
 
+_RUN_ID = re.compile(r"[0-9a-f]{12}")
+
+
+def remove_run_resources(run_id: str) -> int:
+    """
+    Remove every container (force, with its anonymous volumes) and network labelled
+    ``nesti.run=<run_id>``: the sandboxes a killed orchestrator run left behind.
+
+    Returns the number of containers removed; raises ValueError for a malformed
+    *run_id* (it comes from Redis and must never widen the filter) and Docker errors.
+    """
+    if not _RUN_ID.fullmatch(run_id or ""):
+        raise ValueError(f"malformed run id {run_id!r}")
+    client = docker.from_env()
+    selector = {"label": f"{run_claims.RUN_LABEL}={run_id}"}
+    removed = 0
+    for container in client.containers.list(all=True, filters=selector):
+        container.remove(force=True, v=True)
+        removed += 1
+    for network in client.networks.list(filters=selector):
+        network.remove()
+    return removed
+
+
 class DockerRunner:
     def __init__(self):
         self.image = os.environ.get("DOCKER_SANDBOX_PHP_IMAGE", "nesti-sandbox-php")
@@ -404,11 +430,13 @@ class DockerRunner:
         password = secrets.token_hex(16)
         network = None
         try:
-            network = self.client.networks.create(host.replace("-pg-", "-run-"), driver="bridge")
+            network = self.client.networks.create(host.replace("-pg-", "-run-"), driver="bridge",
+                                                  labels=run_claims.sandbox_labels())
             sidecar = self.client.containers.run(
                 image=_POSTGRES_IMAGE,
                 name=host,
                 network=network.name,
+                labels=run_claims.sandbox_labels(),
                 environment={"POSTGRES_PASSWORD": secrets.token_hex(16)},
                 detach=True,
             )
@@ -490,6 +518,7 @@ class DockerRunner:
                 environment=environment,
                 network_disabled=network_disabled,
                 network=network,
+                labels=run_claims.sandbox_labels(),
                 remove=False,
                 stdout=True,
                 stderr=True,

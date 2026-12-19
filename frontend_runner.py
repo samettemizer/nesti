@@ -44,6 +44,8 @@ import secrets
 import docker
 import requests
 
+import run_claims
+
 logger = logging.getLogger(__name__)
 
 # Persistent browser cache at the E2E image's PLAYWRIGHT_BROWSERS_PATH.
@@ -120,6 +122,7 @@ class FrontendRunner:
                 # No command: each sandbox image's CMD owns its recipe.
                 volumes=volumes,
                 environment=environment,
+                labels=run_claims.sandbox_labels(),
                 working_dir=self.workdir,
                 mounts=[docker.types.Mount(f"{self.workdir}/node_modules", None, type="volume")],
                 remove=False,

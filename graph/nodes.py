@@ -1004,12 +1004,12 @@ def node_setup(state: IssueState) -> dict:
         logger.warning("%s – leaving it untouched.", reason)
         logger.debug("← node_setup (claim refused)")
         return {"failure_reason": reason}
-    # Our own lock, so a restart can release it if this run never finishes (MCP locks get none).
-    claim = tool_issue_record_claim(issue_id, state.get("instance", ""), state.get("run_id", ""))
+    workspace = tempfile.mkdtemp(prefix=f"ai-dev-{issue_id}-")
+    # Our own lock, so a restart can release it (and remove this workspace and the run's
+    # labelled sandboxes) if this run never finishes; MCP locks get none.
+    claim = tool_issue_record_claim(issue_id, state.get("instance", ""), state.get("run_id", ""), workspace)
     if not claim["success"]:
         logger.warning("Issue #%s: %s – a restart mid-run would leave it locked.", issue_id, claim["error"])
-
-    workspace = tempfile.mkdtemp(prefix=f"ai-dev-{issue_id}-")
     repo_path = os.path.join(workspace, "repo")
 
     cloned = tool_gitlab_clone(repo_path)

@@ -2611,8 +2611,8 @@ def phpunit_case(root, exit_code=0, ready=True, error=None, sidecar_error=None):
         if name not in created:
             raise docker.errors.NotFound(name)
         return Sidecar()
-    def create(name, driver):
-        events.append(("net-created", name, driver))
+    def create(name, driver, labels=None):
+        events.append(("net-created", name, driver, labels))
         return Network(name)
     client = SimpleNamespace(containers=SimpleNamespace(run=run, get=get),
                              networks=SimpleNamespace(create=create))
@@ -2641,6 +2641,15 @@ with tempfile.TemporaryDirectory(prefix="nesti-pg-") as root:
               "sandbox joins the network with the phpunit.xml database settings")
         check(events[-3:] == [("sandbox-removed", True), ("pg-removed", True, True), ("net-removed", network)],
               "sandbox, sidecar (with its volume) and network removed")
+    run_claims_mod = __import__("run_claims")
+    run_claims_mod.set_current("abcabcabcabc")
+    try:
+        _, events, runs = phpunit_case(root)
+    finally:
+        run_claims_mod.set_current("")
+    check(events[0][3] == {"nesti.run": "abcabcabcabc"}
+          and all(r["labels"] == {"nesti.run": "abcabcabcabc"} for r in runs),
+          "during a run the sidecar, its network and the sandbox carry the run's nesti.run label")
     (ok, output), events, runs = phpunit_case(root, error=requests.exceptions.ReadTimeout("t"))
     check(not ok and "timed out" in output and events[-2:] == [("pg-removed", True, True), ("net-removed", events[0][1])],
           "sandbox timeout still removes sidecar and network")
@@ -4630,8 +4639,8 @@ try:
     _seen: dict = {}
     _real_record = nodes.tool_issue_record_claim
 
-    def _spy_record(issue_id, instance, run_id):
-        result = _real_record(issue_id, instance, run_id)
+    def _spy_record(issue_id, instance, run_id, workspace=""):
+        result = _real_record(issue_id, instance, run_id, workspace)
         _seen[issue_id] = run_claims.get(issue_id)
         return result
 
@@ -4684,6 +4693,102 @@ try:
               "an opened MR drops the claim, so a failed close is never recovered into a duplicate MR")
     finally:
         nodes.tool_issue_record_claim = _real_record
+
+    # ── a dead run's leftovers: only its own labelled sandboxes and its validated workspace go ──
+    import docker_runner as _dr  # noqa: E402
+    import frontend_runner as _fr  # noqa: E402
+
+    class _DockerThing:
+        def __init__(self, name, labels, removed):
+            self.name, self.labels, self._removed = name, labels, removed
+
+        def remove(self, **kwargs):
+            self._removed.append((self.name, kwargs))
+
+    class _FakeDocker:
+        def __init__(self, containers, networks):
+            self.removed: list = []
+            things = lambda specs: [_DockerThing(n, l, self.removed) for n, l in specs]
+            self._containers, self._networks = things(containers), things(networks)
+
+            def listing(items):
+                def _list(all=False, filters=None):
+                    key, _, value = filters["label"].partition("=")
+                    return [i for i in items if i.labels.get(key) == value]
+                return _list
+            self.containers = SimpleNamespace(list=listing(self._containers))
+            self.networks = SimpleNamespace(list=listing(self._networks))
+
+    _tmp = tempfile.gettempdir()
+    _ws90 = tempfile.mkdtemp(prefix="ai-dev-90-")
+    _ws9 = tempfile.mkdtemp(prefix="ai-dev-9-")
+    _outside = tempfile.mkdtemp(prefix="nesti-outside-")
+    _link93 = os.path.join(_tmp, f"ai-dev-93-link{os.getpid()}")
+    os.symlink(_outside, _link93)
+    _dead = "aaaaaaaaaaaa"
+    _docker = _FakeDocker(
+        containers=[("nesti-pg-1", {"nesti.run": _dead}), ("php-sandbox", {"nesti.run": _dead}),
+                    ("nesti-fe-other", {"nesti.run": "bbbbbbbbbbbb"}), ("nesti-tf-foreign", {})],
+        networks=[("nesti-run-1", {"nesti.run": _dead}), ("nesti-run-foreign", {})])
+    run_claims._redis = _ClaimRedis()
+    _lock_client = _LockClient(locked={90, 91, 92, 93})
+    _claim_tools.forge.issue_client = lambda: _lock_client
+    run_claims.record(90, "dead-host", _dead, _ws90)
+    run_claims.record(91, "dead-host", "cccccccccccc", "/etc")
+    run_claims.record(92, "dead-host", "dddddddddddd", _ws9)
+    run_claims.record(93, "dead-host", "eeeeeeeeeeee", _link93)
+    try:
+        with patch.object(_dr.docker, "from_env", return_value=_docker):
+            _cleanup = _claim_tools.tool_issue_recover_claims()
+        _by_id = {e["issue_id"]: e for e in _cleanup["result"]["released"]}
+        check(sorted(_by_id) == [90, 91, 92, 93] and not _lock_client.locked,
+              "every dead claim is released, whatever its cleanup finds")
+        check(sorted(_docker.removed) == [("nesti-pg-1", {"force": True, "v": True}),
+                                          ("nesti-run-1", {}), ("php-sandbox", {"force": True, "v": True})]
+              and _by_id[90]["cleaned"] == {"workspace": True, "sandboxes": 2} and not os.path.exists(_ws90),
+              "a dead run's labelled containers (force, v=True), its network and its workspace are removed")
+        check(all(name not in [n for n, _ in _docker.removed]
+                  for name in ("nesti-fe-other", "nesti-tf-foreign", "nesti-run-foreign")),
+              "resources of another run id or without the label are untouched")
+        _errors = " ".join(_cleanup["result"]["errors"])
+        check(os.path.isdir(_ws9) and os.path.isdir(_outside) and os.path.islink(_link93)
+              and all(f"#{i}: workspace" in _errors for i in (91, 92, 93))
+              and not any(_by_id[i]["cleaned"]["workspace"] for i in (91, 92, 93)),
+              "a workspace outside <tmp>/ai-dev-<issue>-*, of another issue or behind a symlink is refused")
+
+        run_claims.record(94, "dead-host", "ffffffffffff", "")
+        _lock_client.locked.add(94)
+        with patch.object(_dr.docker, "from_env", side_effect=RuntimeError("docker daemon down")):
+            _broken = _claim_tools.tool_issue_recover_claims()
+        check(_broken["success"] and [e["issue_id"] for e in _broken["result"]["released"]] == [94]
+              and 94 not in _lock_client.locked and run_claims.get(94) is None
+              and "docker daemon down" in " ".join(_broken["result"]["errors"]),
+              "a Docker error is reported and never blocks the lock release")
+    finally:
+        os.unlink(_link93)
+        for _path in (_ws90, _ws9, _outside):
+            shutil.rmtree(_path, ignore_errors=True)
+
+    _container = MagicMock()
+    _container.wait.return_value = {"StatusCode": 0}
+    _container.logs.return_value = b"ok"
+    _runner = _dr.DockerRunner.__new__(_dr.DockerRunner)
+    _runner.image, _runner.workdir, _runner.client = "php", "/app", MagicMock()
+    _runner.client.containers.run.return_value = _container
+    _fe = _fr.FrontendRunner.__new__(_fr.FrontendRunner)
+    _fe.workdir, _fe.timeout, _fe.client = "/app", 5, MagicMock()
+    _fe.client.containers.run.return_value = _container
+    run_claims.set_current("abcabcabcabc")
+    try:
+        _runner._run(_tmp, ["true"], 5, "phpunit")
+        _fe._run("nesti-sandbox-node", _tmp, "Vitest")
+    finally:
+        run_claims.set_current("")
+    _runner._run(_tmp, ["true"], 5, "phpunit")
+    check(_runner.client.containers.run.call_args_list[0].kwargs["labels"] == {"nesti.run": "abcabcabcabc"}
+          and _fe.client.containers.run.call_args.kwargs["labels"] == {"nesti.run": "abcabcabcabc"}
+          and _runner.client.containers.run.call_args_list[1].kwargs["labels"] == {},
+          "sandbox containers carry nesti.run=<run id> during a run and no label outside one")
 
     run_claims._redis = False
     _off = _claim_tools.tool_issue_recover_claims()
