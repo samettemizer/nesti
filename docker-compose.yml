@@ -40,7 +40,7 @@ services:
       - nesti_antigravity_data:/root/.gemini
     environment:
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
-      - POLL_INTERVAL_SECONDS=${POLL_INTERVAL_SECONDS:-60}
+      - POLL_INTERVAL_SECONDS=${POLL_INTERVAL_SECONDS:-20}
     command: ["--loop"]
     networks:
       # `default` must stay listed: a service with `networks:` leaves it otherwise.

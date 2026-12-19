@@ -148,9 +148,9 @@ def main() -> None:
     parser.add_argument(
         "--poll-interval",
         type=int,
-        default=int(os.environ.get("POLL_INTERVAL_SECONDS", "60")),
+        default=int(os.environ.get("POLL_INTERVAL_SECONDS", "20")),
         metavar="SECONDS",
-        help="Seconds to wait between polls when --loop is active (default: 60).",
+        help="Seconds to wait between polls when --loop is active (default: 20).",
     )
     args = parser.parse_args()
 
