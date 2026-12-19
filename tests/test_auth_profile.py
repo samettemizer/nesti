@@ -100,12 +100,12 @@ SAMPLE = {
         "final class LoginResource extends JsonResource\n{\n    public function toArray($request): array\n    {\n"
         "        return ['accessToken' => $this->resource['accessToken'], 'fullName' => $this->resource['fullName'],"
         " 'email' => $this->resource['email']];\n    }\n}\n"),
-    "app/Domains/PanelUsers/Http/Controllers/PanelUsersController.php": (
-        "<?php\n\nnamespace App\\Domains\\PanelUsers\\Http\\Controllers;\n\nfinal class PanelUsersController {}\n"),
+    "app/Domains/Staff/Http/Controllers/StaffController.php": (
+        "<?php\n\nnamespace App\\Domains\\Staff\\Http\\Controllers;\n\nfinal class StaffController {}\n"),
     "app/Providers/AppServiceProvider.php": (
         "<?php\n\nnamespace App\\Providers;\n\nclass AppServiceProvider\n{\n    public function boot(): void\n"
         "    {\n        JsonResource::withoutWrapping();\n    }\n}\n"),
-    "routes/api.php": ("<?php\n\nforeach (['Authentication', 'PanelUsers'] as $domain) {\n"
+    "routes/api.php": ("<?php\n\nforeach (['Authentication', 'Staff'] as $domain) {\n"
                        "    require __DIR__.'/domains/'.$domain.'.php';\n}\n"),
     "routes/domains/Authentication.php": (
         "<?php\n\nuse App\\Domains\\Authentication\\Http\\Controllers\\AuthenticationController;\n"
@@ -115,11 +115,11 @@ SAMPLE = {
         "Route::middleware('bearer')->group(function () {\n"
         "    Route::post('/auth/logout', [AuthenticationController::class, 'logout']);\n"
         "    Route::get('/auth/me', [AuthenticationController::class, 'getCurrentUser']);\n});\n"),
-    "routes/domains/PanelUsers.php": (
-        "<?php\n\nuse App\\Domains\\PanelUsers\\Http\\Controllers\\PanelUsersController;\n"
+    "routes/domains/Staff.php": (
+        "<?php\n\nuse App\\Domains\\Staff\\Http\\Controllers\\StaffController;\n"
         "use Illuminate\\Support\\Facades\\Route;\n\n"
-        "Route::get('/panel-users', [PanelUsersController::class, 'listUsers']);\n"
-        "Route::get('/roles', [PanelUsersController::class, 'listRoles']);\n"),
+        "Route::get('/staff', [StaffController::class, 'listUsers']);\n"
+        "Route::get('/roles', [StaffController::class, 'listRoles']);\n"),
 }
 L13_USER = """<?php
 

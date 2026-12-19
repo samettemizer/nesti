@@ -974,8 +974,15 @@ def run_logged(issue_id, prefix="SCOPE:", **kw):
 
 
 _FACTS = "PHP 8.4 · Laravel 13.0 · database sqlite\nTables (column type):\n- tasks: id integer"
-with patch.object(nodes, "tool_app_facts", lambda path: {"success": True, "result": {
-        "facts": _FACTS, "tables": 1, "reason": "1 table(s)"}}):
+_facts_calls: list = []
+
+
+def _fake_facts(path):
+    _facts_calls.append(path)
+    return {"success": True, "result": {"facts": _FACTS, "tables": 1, "reason": "1 table(s)"}}
+
+
+with patch.object(nodes, "tool_app_facts", _fake_facts):
     f, facts_lines = run_logged(
         2610, prefix="APP FACTS:", subject="Add a /api/ping endpoint for uptime checks",
         description="Return ok.", docker_outcomes=[False, True], code_responses=[LARAVEL_CODE],
@@ -984,13 +991,20 @@ with patch.object(nodes, "tool_app_facts", lambda path: {"success": True, "resul
           and "## Application Facts" in calls["plan_prompts"][0] and len(calls["code_prompts"]) == 2
           and all("## Application Facts" in p and "- tasks: id integer" in p for p in calls["code_prompts"]),
           f"a backend run logs one APP FACTS line and every prompt carries the facts ({facts_lines})")
+    _facts_calls.clear()
     f, facts_lines = run_logged(
         2611, prefix="APP FACTS:", subject="Change the green button colour to orange", description="",
         docker_outcomes=[True], code_responses=[BUTTON_CODE], laravel_repo=True, vue_repo=True,
         layout=ROOT_SPA)
-    check(facts_lines == ["APP FACTS: skipped · GitLab issue #2611 · frontend scope"]
+    check(facts_lines == ["APP FACTS: skipped · GitLab issue #2611 · frontend scope"] and _facts_calls == []
           and not any("## Application Facts" in p for p in calls["plan_prompts"] + calls["code_prompts"]),
           f"a frontend run skips the facts and its prompts carry none ({facts_lines})")
+    f, facts_lines = run_logged(
+        2619, prefix="APP FACTS:", subject="Change the green button colour to orange", description="",
+        docker_outcomes=[True], code_responses=[BUTTON_CODE], laravel_repo=True, vue_repo=True,
+        layout=ROOT_SPA, plan_exc=RuntimeError("all planners down"))
+    check(facts_lines == ["APP FACTS: skipped · GitLab issue #2619 · frontend scope"] and _facts_calls == [],
+          f"a frontend run whose planners all fail still logs one APP FACTS line ({facts_lines})")
 f, search_lines = run_logged(
     2612, prefix="SEARCH:", subject="Add a /api/ping endpoint", description="Return `{\"status\": \"ok\"}`.",
     docker_outcomes=[False, True], code_responses=[LARAVEL_CODE], laravel_repo=True)
@@ -3264,7 +3278,7 @@ import issue_domain  # noqa: E402
 def _domain_tree(root):
     _put(root, "artisan")
     _put(root, "composer.json", "{}")
-    for d in ("Announcements", "Members"):
+    for d in ("Bulletins", "Members"):
         _put(root, f"app/Domains/{d}/Http/Controllers/{d}Controller.php",
              f"<?php\nnamespace App\\Domains\\{d}\\Http\\Controllers;\n// SENTINEL_{d}\n")
         _put(root, f"app/Domains/{d}/Models/X.php", "<?php\n")
@@ -3275,7 +3289,7 @@ def _domain_tree(root):
     _put(root, "routes/api.php",
          "<?php\nuse App\\Http\\Controllers\\TestController;\n"
          "Route::get('/test', [TestController::class, '__invoke']);\n"
-         "foreach (['Announcements', 'Members'] as $d) {\n"
+         "foreach (['Bulletins', 'Members'] as $d) {\n"
          "    require __DIR__.'/domains/'.$d.'.php';\n}\n")
 
 
@@ -3290,11 +3304,11 @@ _domain_probe = tempfile.mkdtemp(prefix="nesti-domain-")
 try:
     _domain_tree(_domain_probe)
     _cat = issue_domain.domain_catalog(Path(_domain_probe))
-    check([d["name"] for d in _cat["domains"]] == ["Announcements", "Members"]
-          and _cat["domains"][0]["route_files"] == ["routes/domains/Announcements.php"],
+    check([d["name"] for d in _cat["domains"]] == ["Bulletins", "Members"]
+          and _cat["domains"][0]["route_files"] == ["routes/domains/Bulletins.php"],
           "domain catalog lists the domains and their route files")
-    _dec = issue_domain.detect("Add GET /announcements/active", "", _cat)
-    check(_dec.domains == ("Announcements",) and not _dec.ask, "a route under a domain prefix decides it")
+    _dec = issue_domain.detect("Add GET /bulletins/active", "", _cat)
+    check(_dec.domains == ("Bulletins",) and not _dec.ask, "a route under a domain prefix decides it")
     check(issue_domain.detect("Add POST /api/members/{id}/notes", "", _cat).domains == ("Members",),
           "a leading api/ segment is ignored")
     _dec = issue_domain.detect("Add a GET /test endpoint", "", _cat)
@@ -3302,19 +3316,19 @@ try:
           "a route outside every domain asks")
     _dec = issue_domain.detect("Domain: Members", "", _cat)
     check(_dec.domains == ("Members",) and _dec.basis == "stated in the issue", "a stated domain decides it")
-    _dec = issue_domain.detect("Domain: Members, also the Announcements domain", "", _cat)
-    check(_dec.domains == ("Announcements", "Members") and not _dec.ask,
+    _dec = issue_domain.detect("Domain: Members, also the Bulletins domain", "", _cat)
+    check(_dec.domains == ("Bulletins", "Members") and not _dec.ask,
           "two stated domains are both decided without a question")
-    _dec = issue_domain.detect("Domain: Members", "Also add GET /announcements/pinned", _cat)
-    check(_dec.domains == ("Announcements", "Members") and not _dec.ask
-          and _dec.basis == "stated in the issue; route /announcements/pinned",
+    _dec = issue_domain.detect("Domain: Members", "Also add GET /bulletins/pinned", _cat)
+    check(_dec.domains == ("Bulletins", "Members") and not _dec.ask
+          and _dec.basis == "stated in the issue; route /bulletins/pinned",
           "a stated domain plus a route owned by a second domain decides both")
     check(issue_domain.detect("Domain: Members", "Add GET /test", _cat).ask,
           "a stated domain does not hide a route outside every domain")
-    _dec = issue_domain.detect("Add GET /announcements/x and GET /members/y", "", _cat)
-    check(_dec.domains == ("Announcements", "Members") and not _dec.ask,
+    _dec = issue_domain.detect("Add GET /bulletins/x and GET /members/y", "", _cat)
+    check(_dec.domains == ("Bulletins", "Members") and not _dec.ask,
           "routes owned by two distinct domains decide both")
-    _dec = issue_domain.detect("Show the active announcements", "", _cat)
+    _dec = issue_domain.detect("Show the active bulletins", "", _cat)
     check(_dec.domains == () and not _dec.ask, "no route or domain leaves it to the classifier")
     _trace = ("Tests fail: file_get_contents(/app/tests/Fixtures/legacy-schema.sql): Failed to open stream: "
               "No such file or directory\n  at /app/tests/Feature/SchemaTest.php:26\n  see /var/log/app.log")
@@ -3334,23 +3348,23 @@ try:
         "Fix routes/domains/Members.php",
         "Fix validation in MembersController.php",
         "Do not touch README.md, fix the members list",
-        "Add GET /announcements/x and document it in README.md",
+        "Add GET /bulletins/x and document it in README.md",
         "Domain: Members, update README.md",
         "See https://x.io/README.md, works on Vue.js and Node.js",
     )), "domain files, ambiguous PHP names, negations, routes, stated domains, URLs and frameworks are not targets")
     _put(_domain_probe, "routes/domains/Shared.php",
-         "<?php\nuse App\\Domains\\Announcements\\Http\\Controllers\\AnnouncementsController;\n"
+         "<?php\nuse App\\Domains\\Bulletins\\Http\\Controllers\\BulletinsController;\n"
          "use App\\Domains\\Members\\Http\\Controllers\\MembersController;\n"
          "Route::get('/board', fn () => null);\n")
     _dec = issue_domain.detect("Add GET /board/pinned", "", issue_domain.domain_catalog(Path(_domain_probe)))
     check(_dec.domains == () and _dec.ask and "several domains" in _dec.basis,
           "one route path owned by two domains asks")
-    _opts = ["Announcements", "Members"]
+    _opts = ["Bulletins", "Members"]
     check(issue_domain.parse_answer("2", _opts) == ["Members"]
-          and issue_domain.parse_answer("`Announcements` please", _opts) == ["Announcements"]
-          and issue_domain.parse_answer("> 1. `Announcements`\n\nMembers", _opts) == ["Members"],
+          and issue_domain.parse_answer("`Bulletins` please", _opts) == ["Bulletins"]
+          and issue_domain.parse_answer("> 1. `Bulletins`\n\nMembers", _opts) == ["Members"],
           "answers parse by number or name, ignoring the quoted question")
-    check(issue_domain.parse_answer("Members and Announcements", _opts) == _opts
+    check(issue_domain.parse_answer("Members and Bulletins", _opts) == _opts
           and issue_domain.parse_answer("1, 2", _opts) == _opts
           and issue_domain.parse_answer("2 and 1", _opts) == _opts,
           "a reply naming two domains, by name or number, selects both")
@@ -3380,13 +3394,13 @@ try:
          "Route::get('/invoices', [BillingController::class, 'index']);\n")
     os.remove(os.path.join(_domain_probe, "routes/domains/Shared.php"))
     _cat3 = issue_domain.domain_catalog(Path(_domain_probe))
-    _two = issue_domain.selection(_cat3, ["Members", "Announcements"])
-    check(_two["selected"] == ["Announcements", "Members"]
+    _two = issue_domain.selection(_cat3, ["Members", "Bulletins"])
+    check(_two["selected"] == ["Bulletins", "Members"]
           and _two["foreign_route_files"] == ["routes/domains/Billing.php"],
           "a two-domain selection keeps catalog order and marks the third domain's route file foreign")
     _inv = nodes._repo_inventory(_domain_probe, {"backend": ".", "frontend": None}, "backend",
                                  "Add notes", domain=_two)
-    check("SENTINEL_Announcements" in _inv and "SENTINEL_Members" in _inv and "SHARED_API" in _inv
+    check("SENTINEL_Bulletins" in _inv and "SENTINEL_Members" in _inv and "SHARED_API" in _inv
           and "SENTINEL_Billing" not in _inv and "Domains/Billing/" not in _inv and "BILLING_ROUTES" not in _inv,
           "a two-domain selection quotes both domains and shared API files, never the third domain")
     _all = nodes._repo_inventory(_domain_probe, {"backend": ".", "frontend": None}, "backend", "Add notes")
@@ -3398,11 +3412,12 @@ finally:
     shutil.rmtree(_domain_probe, ignore_errors=True)
 
 
-def _domain_run(n, subject, answer=None, classify_reply=None, answer_raises=False):
+def _domain_run(n, subject, answer=None, classify_reply=None, answer_raises=False, plan_text="", app_mode=None):
     reset_calls(n)
-    patch_tools(docker_outcomes=[True], code_responses=[PHP_CODE])
+    patch_tools(docker_outcomes=[True], code_responses=[PHP_CODE], plan_text=plan_text, app_mode=app_mode)
     nodes.tool_gitlab_clone = domain_clone
     calls["asks"] = []
+    calls["classify"] = 0
 
     def fake_answer(issue_id, options):
         if answer_raises:
@@ -3417,34 +3432,84 @@ def _domain_run(n, subject, answer=None, classify_reply=None, answer_raises=Fals
     if classify_reply is not None:
         def fake_plan(sp, up, messages=None):
             if sp.startswith("You decide which backend domain"):
+                calls["classify"] += 1
                 return classify_reply
             calls["plan_messages"].append(messages)
             calls["plan_prompts"].append(up)
             calls["plan_systems"].append(sp)
-            return "1. Objective: implement Hello\n2. Files: src/Hello.php"
+            return plan_text or "1. Objective: implement Hello\n2. Files: src/Hello.php"
         nodes._llm.generate_plan = fake_plan
     return compiled.invoke(initial(n, subject, "Implement the thing."), config={"recursion_limit": 60})
 
 
+def _widened_run(n, subject, **kw):
+    """_domain_run in spa mode with fake Boost facts; returns (final, DOMAIN/APP FACTS/Widened lines)."""
+    handler, node_logger = _ScopeLines(("DOMAIN:", "APP FACTS:", "Widened domain:")), logging.getLogger("graph.nodes")
+    previous_level = node_logger.level
+    node_logger.addHandler(handler)
+    node_logger.setLevel(logging.DEBUG if previous_level == logging.DEBUG else logging.INFO)
+    _facts_calls.clear()
+    try:
+        with patch.object(nodes, "tool_app_facts", _fake_facts):
+            return _domain_run(n, subject, answer_raises=True, app_mode="spa", **kw), handler.lines
+    finally:
+        node_logger.removeHandler(handler)
+        node_logger.setLevel(previous_level)
+
+
+_WIDE_PLAN = "SCOPE: fullstack\n1. Objective: show a status badge\n2. Files: src/Hello.php"
+f, _wl = _widened_run(3410, "Change the badge colour on the /bulletins/active page", plan_text=_WIDE_PLAN)
+check(_wl == ["DOMAIN: skipped · GitLab issue #3410 · frontend scope; Bulletins if the planner widens it "
+              "(route /bulletins/active)",
+              "APP FACTS: exported · GitLab issue #3410 · 1 table(s); scope widened by the planner: frontend → fullstack",
+              "Widened domain: Bulletins · GitLab issue #3410 · route /bulletins/active"]
+      and len(_facts_calls) == 1 and calls["classify"] == 0 and not calls["asks"],
+      f"a widened frontend run logs one DOMAIN and one APP FACTS line, facts once, no classification ({_wl})")
+check(f["scope"] == "fullstack" and f["domain"]["selected"] == ["Bulletins"]
+      and "This issue belongs to the Bulletins domain" in calls["code_systems"][0]
+      and "This issue belongs to" not in calls["plan_systems"][0]
+      and "## Application Facts" in calls["code_prompts"][0] and "## Application Facts" not in calls["plan_prompts"][0]
+      and "BulletinsController.php (complete)" in calls["code_prompts"][0],
+      "the widened code prompt carries the facts and the detected domain; the plan prompt ran without them")
+_one = '```json\n{"domains": ["Bulletins"], "reason": "bulletins"}\n```'
+f, _wl = _widened_run(3411, "Change the badge colour on the bulletins page", plan_text=_WIDE_PLAN,
+                      classify_reply=_one)
+check(_wl[0] == "DOMAIN: skipped · GitLab issue #3411 · frontend scope; decided after planning if the planner widens it"
+      and _wl[-1] == "Widened domain: Bulletins · GitLab issue #3411 · planner: bulletins"
+      and len(_wl) == 3 and calls["classify"] == 1 and f["domain"]["selected"] == ["Bulletins"]
+      and "This issue belongs to the Bulletins domain" in calls["code_systems"][0],
+      f"without a detected domain a widened run classifies once and the single domain reaches the code prompt ({_wl})")
+f, _wl = _widened_run(3412, "Change the badge colour on the bulletins page", plan_text=_WIDE_PLAN,
+                      classify_reply='{"domains": ["Bulletins", "Members"], "reason": "both"}')
+check(_wl[-1] == "Widened domain: none · GitLab issue #3412 · planner found 2 plausible domains: Bulletins, Members"
+      and calls["classify"] == 1 and f["domain"]["selected"] == [] and not calls["asks"] and not calls["pauses"]
+      and "This issue belongs to" not in calls["code_systems"][0] and f["mr_url"],
+      "two plausible classified domains give no domain, never a question or pause")
+f, _wl = _widened_run(3413, "Change the badge colour on the bulletins page", classify_reply=_one)
+check(_wl == ["DOMAIN: skipped · GitLab issue #3413 · frontend scope; decided after planning if the planner widens it",
+              "APP FACTS: skipped · GitLab issue #3413 · frontend scope"]
+      and _facts_calls == [] and calls["classify"] == 0 and f["domain"]["selected"] == [],
+      f"a frontend run that stays frontend exports no facts and classifies nothing ({_wl})")
+
+
 f = _domain_run(3401, "Add a GET /test endpoint")
-check(calls["asks"] == [["Announcements", "Members"]]
+check(calls["asks"] == [["Bulletins", "Members"]]
       and f["failure_reason"].startswith("Paused for a domain question")
       and not calls["bootstrap"] and not calls["plan_prompts"]
       and not any(os.path.exists(w) for w in calls["workspaces"]),
       "an unowned route asks once, pauses and cleans up before bootstrap or planning")
-f = _domain_run(3402, "Add GET /announcements/active")
-check(not calls["asks"] and f["domain"]["selected"] == ["Announcements"], "a domain route decides without asking")
-check(all("This issue belongs to the Announcements domain" in s and "routes/domains/Announcements.php" in s
+f = _domain_run(3402, "Add GET /bulletins/active")
+check(not calls["asks"] and f["domain"]["selected"] == ["Bulletins"], "a domain route decides without asking")
+check(all("This issue belongs to the Bulletins domain" in s and "routes/domains/Bulletins.php" in s
           for s in (calls["plan_systems"][0], calls["code_systems"][0])),
       "plan and code prompts carry the architecture block for the chosen domain")
-check("Current app/Domains/Announcements/Http/Controllers/AnnouncementsController.php (complete)"
+check("Current app/Domains/Bulletins/Http/Controllers/BulletinsController.php (complete)"
       in calls["plan_prompts"][0] and "MembersController.php (complete)" not in calls["plan_prompts"][0],
       "the plan prompt quotes the chosen domain's files only")
-_one = '```json\n{"domains": ["Announcements"], "reason": "announcements"}\n```'
-f = _domain_run(3403, "Show only active announcements", classify_reply=_one)
-check(not calls["asks"] and f["domain"]["selected"] == ["Announcements"], "a single classified domain is accepted")
-f = _domain_run(3404, "Show only active announcements",
-                classify_reply='{"domains": ["Announcements", "Members"], "reason": "both"}')
+f = _domain_run(3403, "Show only active bulletins", classify_reply=_one)
+check(not calls["asks"] and f["domain"]["selected"] == ["Bulletins"], "a single classified domain is accepted")
+f = _domain_run(3404, "Show only active bulletins",
+                classify_reply='{"domains": ["Bulletins", "Members"], "reason": "both"}')
 check(calls["asks"] and "2 plausible domains" in f["failure_reason"],
       "two plausible classified domains ask")
 f = _domain_run(3405, "Add a GET /test endpoint", answer=["Members"])
@@ -3452,11 +3517,11 @@ check(not calls["asks"] and "belongs to the Members domain" in calls["plan_syste
       "an earlier human answer decides the domain")
 f = _domain_run(3406, "Change the login button colour to red", answer_raises=True)
 check(f["domain"]["selected"] == [] and not calls["asks"], "a frontend issue skips the domain decision")
-f = _domain_run(3407, "Add GET /announcements/x and GET /members/y")
-check(not calls["asks"] and f["domain"]["selected"] == ["Announcements", "Members"]
-      and "This issue belongs to the Announcements, Members domains" in calls["code_systems"][0]
+f = _domain_run(3407, "Add GET /bulletins/x and GET /members/y")
+check(not calls["asks"] and f["domain"]["selected"] == ["Bulletins", "Members"]
+      and "This issue belongs to the Bulletins, Members domains" in calls["code_systems"][0]
       and "MembersController.php (complete)" in calls["plan_prompts"][0]
-      and "AnnouncementsController.php (complete)" in calls["plan_prompts"][0],
+      and "BulletinsController.php (complete)" in calls["plan_prompts"][0],
       "routes in two domains decide both; the prompts carry both domains")
 f = _domain_run(3408, "Update README.md and .gitignore", answer_raises=True, classify_reply=_one)
 check(not calls["asks"] and f["domain"]["selected"] == [],
@@ -3464,22 +3529,22 @@ check(not calls["asks"] and f["domain"]["selected"] == [],
 
 http = _IssueHTTP()
 http.add_issue(40, ["nesti", "nesti::in-progress"])
-issue_domain.ask(http.client(), 40, ["Announcements", "Members"])
+issue_domain.ask(http.client(), 40, ["Bulletins", "Members"])
 check(http.issues[40]["labels"] == ["nesti", "nesti::pause"] and len(http.notes[40]) == 1
       and http.notes[40][0]["body"].startswith(issue_domain.QUESTION)
       and issue_domain.QUESTION_MARKER in http.notes[40][0]["body"],
       "ask posts one verified question and pauses the issue")
 check(issue_domain.reconcile(http.client())["waiting"] == [40], "an unanswered question waits")
-http.add_note(40, "> 1. `Announcements`\n\nMembers", author=99)
+http.add_note(40, "> 1. `Bulletins`\n\nMembers", author=99)
 check(issue_domain.reconcile(http.client())["resumed"] == [40]
       and http.issues[40]["labels"] == ["nesti"] and len(http.notes[40]) == 2,
       "a matching reply resumes the issue without a new note")
 http.add_note(40, "Run failed", author=15)
-check(issue_domain.answer(http.client().list_notes(40), 15, ["Announcements", "Members"]) == ["Members"],
+check(issue_domain.answer(http.client().list_notes(40), 15, ["Bulletins", "Members"]) == ["Members"],
       "the answer survives a later Nesti note")
 http2 = _IssueHTTP()
 http2.add_issue(41, ["nesti", "nesti::pause"])
-http2.add_note(41, issue_domain.format_question(["Announcements", "Members"]), author=15)
+http2.add_note(41, issue_domain.format_question(["Bulletins", "Members"]), author=15)
 http2.add_note(41, "no idea", author=99)
 http2.add_issue(42, ["nesti", "nesti::pause"])
 http2.add_note(42, "pausing this manually", author=99)
@@ -3491,7 +3556,7 @@ check(r["resumed"] == r["waiting"] == r["errors"] == []
       "a manual pause is never lifted or commented")
 check(r["self_replies"] == [], "a human reply from another account is no self-reply")
 http5 = _IssueHTTP()
-_opts = ["Announcements", "Members"]
+_opts = ["Bulletins", "Members"]
 http5.add_issue(45, ["nesti", "nesti::pause"])
 http5.add_note(45, issue_domain.format_question(_opts), author=15)
 _own = http5.add_note(45, "2", author=15)

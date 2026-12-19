@@ -1203,7 +1203,9 @@ def node_detect_domain(state: IssueState) -> dict:
     domain owning a named route), then the planner classification (accepted
     only when exactly one domain is plausible).  A frontend-scope issue, or one
     whose only targets are explicit file paths outside every domain, skips the
-    decision.  When nothing decides, the issue gets the domain question and is
+    decision; for a frontend scope node_plan decides it after planning when the
+    planner widens the scope (``_widened_domain``), and the DOMAIN line names
+    what detect would pick then.  When nothing decides, the issue gets the domain question and is
     paused; ``failure_reason`` routes to cleanup.  Logs exactly one ``DOMAIN:``
     line per invocation.
 
@@ -1238,7 +1240,12 @@ def node_detect_domain(state: IssueState) -> dict:
     subject = state.get("subject", "")
     description = state["issue"].get("description", "") or ""
     if classify_issue(subject, description).scope == "frontend":
-        log("skipped", "frontend scope")
+        decision = detect_domain(subject, description, catalog)
+        if decision.domains and not decision.ask:
+            log("skipped", f"frontend scope; {', '.join(decision.domains)} if the planner widens it "
+                           f"({decision.basis})")
+        else:
+            log("skipped", "frontend scope; decided after planning if the planner widens it")
         return {"domain": selection(catalog, [])}
     targets = file_targets(subject, description, catalog)
     if targets:
@@ -1507,8 +1514,12 @@ def _log_scope(issue_id: int, scope: str, decision: ScopeDecision, planner: str)
     )
 
 
-def _app_facts(state: IssueState, scope: str) -> str:
-    """Boost facts of the backend at the cloned HEAD for the prompts; logs the run's one ``APP FACTS:`` line."""
+def _app_facts(state: IssueState, scope: str, widened: str = "") -> str:
+    """
+    Boost facts of the backend at the cloned HEAD for the prompts; logs the run's one ``APP FACTS:`` line.
+
+    *widened* (``"frontend → fullstack"``) marks an export the planner's widened scope triggered.
+    """
     facts, backend = "", state["layout"].get("backend")
     if scope == "frontend" or backend is None:
         verdict, basis = "skipped", "frontend scope" if scope == "frontend" else "no backend"
@@ -1519,8 +1530,41 @@ def _app_facts(state: IssueState, scope: str) -> str:
             verdict, basis = ("exported" if facts else "skipped"), result["result"]["reason"]
         else:
             verdict, basis = "failed", (result["error"].splitlines() or [""])[0]
+    if widened:
+        basis += f"; scope widened by the planner: {widened}"
     logger.info(f"APP FACTS: %s · {forge.term('forge')} issue #%s · %s", verdict, state["issue_id"], basis)
     return facts
+
+
+def _widened_domain(state: IssueState) -> dict:
+    """
+    The domain selection for a frontend text scope the planner widened, for the code prompts.
+
+    Deterministic detect first, else one planner classification accepted only for exactly
+    one plausible domain; explicit file targets or conflicting routes give none.  Never
+    asks or pauses.  Logs one ``Widened domain:`` line (the run's DOMAIN line came earlier).
+    """
+    subject = state.get("subject", "")
+    description = state["issue"].get("description", "") or ""
+    catalog = domain_catalog(Path(_layer_path(state, "backend")))
+    if catalog is None:
+        return {}
+    decision = detect_domain(subject, description, catalog)
+    domains, basis = list(decision.domains), decision.basis
+    if not domains and not decision.ask:
+        targets = file_targets(subject, description, catalog)
+        if targets:
+            basis = "explicit file targets: " + ", ".join(targets)
+        else:
+            picked, reason = classify_domain(subject, description, catalog, _llm)
+            if len(picked) == 1:
+                domains, basis = picked, f"planner: {reason}"
+            else:
+                basis = (reason if not picked and reason.startswith("classification failed")
+                         else f"planner found {len(picked)} plausible domains: {', '.join(picked) or 'none'}")
+    logger.info(f"Widened domain: %s · {forge.term('forge')} issue #%s · %s",
+                ", ".join(domains) or "none", state["issue_id"], basis)
+    return {"domain": selection(catalog, domains)} if domains else {}
 
 
 def _log_search(issue_id: int, search: dict | None, skipped: str = "") -> None:
@@ -1587,7 +1631,8 @@ def node_plan(state: IssueState) -> dict:
         domain=state.get("domain"), search=search,
     )
     _log_search(issue_id, search)
-    app_facts = _app_facts(state, decision.scope)
+    # A frontend text scope defers its one APP FACTS line until the planner's scope is known.
+    app_facts = _app_facts(state, decision.scope) if decision.scope != "frontend" else ""
 
     # memory: how similar issues were solved before (Redis solution
     # cache) and the corpus passages the keyword catalog missed (Qdrant).
@@ -1637,6 +1682,8 @@ def node_plan(state: IssueState) -> dict:
         # All planners failed – route_after_plan will send us to node_failure.
         logger.error("All planners failed for issue #%s: %s", issue_id, exc)
         _log_scope(issue_id, decision.scope, decision, "failed")
+        if decision.scope == "frontend":
+            _app_facts(state, "frontend")
         logger.debug("← node_plan (failed)")
         return {
             "plan": "", "scope": decision.scope, "error": str(exc), "plugin_skills": plugin_skills,
@@ -1649,11 +1696,18 @@ def node_plan(state: IssueState) -> dict:
     if scope == "frontend" and not state["layout"].get("frontend"):
         scope = "backend"  # a planner's frontend declaration without an SPA to change: backend part only
     _log_scope(issue_id, scope, decision, declared or "no declaration")
+    widened: dict = {}
+    if decision.scope == "frontend":
+        # The planner ran without facts or domain; a widened scope still gets both in the code prompts.
+        change = f"frontend → {scope}" if scope != "frontend" else ""
+        app_facts = _app_facts(state, scope, change)
+        if change and state.get("domain") is not None:
+            widened = _widened_domain(state)
     messages = _store.append(issue_id, "assistant", plan)
     logger.debug("← node_plan")
     return {
         "plan": plan, "scope": scope, "messages": messages, "app_facts": app_facts,
-        "plugin_skills": plugin_skills, **memory_counts,
+        "plugin_skills": plugin_skills, **memory_counts, **widened,
     }
 
 

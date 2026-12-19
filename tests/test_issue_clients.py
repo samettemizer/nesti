@@ -596,12 +596,12 @@ def github_only() -> None:
     check(not c.handoff_issue(43, "more") and "nesti" not in s.issues[43]["labels"],
           "an untrusted author's issue is not handed off")
     s.add_issue(44, ["nesti", "nesti::pause"])
-    c.post_note(44, issue_domain.format_question(["Announcements", "Members"]))
+    c.post_note(44, issue_domain.format_question(["Bulletins", "Members"]))
     s.add_note(44, "Members", author=99, assoc="NONE")
     result = issue_domain.reconcile(c)
     check(result["waiting"] == [44] and result["asked"] == [] and "nesti::pause" in s.issues[44]["labels"],
           "an untrusted reply neither resolves nor re-asks the domain question")
-    check(issue_domain.answer(c.list_notes(44), NESTI_USER, ["Announcements", "Members"]) == [],
+    check(issue_domain.answer(c.list_notes(44), NESTI_USER, ["Bulletins", "Members"]) == [],
           "answer ignores untrusted replies")
     s.add_note(44, "2", author=98, assoc="MEMBER")
     check(issue_domain.reconcile(c)["resumed"] == [44] and s.issues[44]["labels"] == ["nesti"],
