@@ -116,6 +116,18 @@ class LayoutTests(_StateCase):
         with self.assertRaises(project_layout.UnsupportedProjectError):
             project_layout.clone_layout(clone)
 
+    def test_layout_saved_for_another_project_is_resolved_again(self):
+        _touch(self.root / "artisan")
+        project_layout.save_layout({"schema": 1, "project_path": str(self.root), "mode": "backend-only",
+                                    "layout": {"backend": ".", "frontend": None}, "resolved_by": "other project"})
+        saved = json.loads(project_layout.LAYOUT_FILE.read_text())
+        saved["gitlab_project"] = "gitlab.test/acme/other"  # same folder, another repository
+        project_layout.LAYOUT_FILE.write_text(json.dumps(saved))
+        with patch("llm_client.LLMClient", StubLLM):
+            record = project_layout.ensure_layout(self.root)
+        self.assertTrue(record["resolved_by"].startswith("deterministic:"))
+        self.assertEqual(record["gitlab_project"], "gitlab.test/acme/shop")
+
     def test_empty_dir_is_greenfield(self):
         (self.root / ".git").mkdir()
         self.assertEqual(project_layout.resolve_layout(self.root, StubLLM())["mode"], "greenfield")

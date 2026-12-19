@@ -448,7 +448,7 @@ def ensure_layout(root: Path) -> dict:
     """Load and validate the saved record, else resolve it; refresh the architecture scan."""
     record = load_layout()
     valid = False
-    if record and record.get("project_path") == str(root):
+    if record and record.get("project_path") == str(root) and record.get("gitlab_project") == forge.identity():
         try:
             validate_layout(root, record.get("layout"))
             valid = True
