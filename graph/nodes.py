@@ -59,6 +59,7 @@ retrieved chunks; it never gates a test layer.
 """
 
 import html
+import itertools
 import logging
 import json
 import math
@@ -67,6 +68,7 @@ import re
 import shutil
 import tempfile
 import time
+from collections.abc import Iterator
 from pathlib import Path
 
 import git
@@ -466,6 +468,11 @@ _HTTP_TEST_CALL = re.compile(r"\$this->(?:get|post|put|patch|delete|json)(?:Json
 # looked up in every file the inventory enumerates, so a literal that lives in a file
 # nobody named (`currency="TRY"` in a third form) is quoted and listed too.
 _SEARCH_MAX_TERMS = 12
+# The plan's spans join only when code-like, at most this many, and only in a folder where
+# they hit few files: a plan quotes every noun it touches (`currency`, `Apartment`).
+_SEARCH_MAX_PLAN_TERMS = 4
+_SEARCH_MAX_PLAN_TERM_FILES = 3
+_CODE_LIKE = re.compile(r"[^\w\s]|[a-z][A-Z]|[A-Za-z0-9]_[A-Za-z0-9]")
 _SEARCH_MAX_QUOTED = 8          # files with hits quoted in full, per application folder
 _SEARCH_MAX_LISTED = 40         # path:line hits listed in the Code search section
 _SEARCH_SECTION_CHARS = 4000
@@ -481,17 +488,26 @@ _GENERIC_SPANS = frozenset({
 })
 
 
-def _search_terms(text: str) -> list[str]:
-    """The inline code spans of *text* worth searching for, in order (paths, generic words, < 3 chars dropped)."""
-    terms: list[str] = []
+def _span_terms(text: str) -> Iterator[str]:
+    """The distinct inline code spans of *text* worth searching for, in order (paths, generic words, < 3 chars dropped)."""
+    seen: set[str] = set()
     for span in _CODE_SPAN.findall(_FENCED_CODE.sub(" ", text or "")):
         term = span.strip()
-        if (3 <= len(term) <= 120 and term not in terms and term.lower() not in _GENERIC_SPANS
+        if (3 <= len(term) <= 120 and term not in seen and term.lower() not in _GENERIC_SPANS
                 and re.search(r"[A-Za-z]", term) and not _PATH_SPAN.fullmatch(term)):
-            terms.append(term)
-            if len(terms) == _SEARCH_MAX_TERMS:
-                break
-    return terms
+            seen.add(term)
+            yield term
+
+
+def _search_terms(text: str) -> list[str]:
+    """The first ``_SEARCH_MAX_TERMS`` search-worthy inline code spans of *text*."""
+    return list(itertools.islice(_span_terms(text), _SEARCH_MAX_TERMS))
+
+
+def _plan_terms(plan: str, issue_terms: list[str]) -> list[str]:
+    """The plan's code-like spans (punctuation, camelCase, snake_case) not among *issue_terms*, capped."""
+    return list(itertools.islice((t for t in _span_terms(plan) if t not in issue_terms and _CODE_LIKE.search(t)),
+                                 _SEARCH_MAX_PLAN_TERMS))
 
 
 def _term_pattern(term: str) -> re.Pattern[str]:
@@ -500,8 +516,16 @@ def _term_pattern(term: str) -> re.Pattern[str]:
                       + ("(?!\\w)" if re.search(r"\w$", term) else ""))
 
 
-def _search_files(root: Path, paths: list[str], terms: list[str]) -> list[tuple[str, list[tuple[int, str, str]]]]:
-    """``(path, [(line, text, term), …])`` per file under *root* holding a term, most hits first."""
+def _search_files(
+    root: Path, paths: list[str], terms: list[str],
+    capped: frozenset[str] = frozenset(), dropped: set[str] | None = None,
+) -> list[tuple[str, list[tuple[int, str, str]]]]:
+    """
+    ``(path, [(line, text, term), …])`` per file under *root* holding a term, most hits first.
+
+    A *capped* term found in more than ``_SEARCH_MAX_PLAN_TERM_FILES`` files loses all its
+    hits here and is added to *dropped*.
+    """
     patterns = [(term, _term_pattern(term)) for term in terms]
     found: list[tuple[str, list[tuple[int, str, str]]]] = []
     for relative in paths:
@@ -518,6 +542,13 @@ def _search_files(root: Path, paths: list[str], terms: list[str]) -> list[tuple[
                 for term, pattern in patterns if pattern.search(line)]
         if hits:
             found.append((relative, hits))
+    broad = {term for term in capped
+             if sum(any(hit == term for *_, hit in entries) for _, entries in found) > _SEARCH_MAX_PLAN_TERM_FILES}
+    if broad:
+        if dropped is not None:
+            dropped |= broad
+        found = [(path, kept) for path, entries in found
+                 if (kept := [entry for entry in entries if entry[2] not in broad])]
     return sorted(found, key=lambda entry: -len(entry[1]))
 
 
@@ -738,7 +769,7 @@ def _repo_inventory(
     repo_path: str, layout: dict, scope: str = "fullstack", task_text: str = "",
     previous_files: list[str] | None = None, domain: dict | None = None,
     skeletons: list[str] | None = None, search_text: str | None = None,
-    search: dict | None = None,
+    search: dict | None = None, plan_text: str = "",
 ) -> str:
     """
     Describe what the cloned repository already contains, for the prompts.
@@ -771,7 +802,10 @@ def _repo_inventory(
     Code search: the inline code spans of *search_text* (default *task_text*;
     ``_search_terms``) are looked up as fixed strings, never inside a longer
     identifier, in every file the listings enumerate (pruned, foreign domains
-    excluded). Up to _SEARCH_MAX_QUOTED files per folder with hits are quoted
+    excluded). *plan_text* (coding prompt) adds at most _SEARCH_MAX_PLAN_TERMS
+    code-like spans (``_plan_terms``); one found in more than
+    _SEARCH_MAX_PLAN_TERM_FILES files of a folder is dropped there, and from the
+    block when dropped everywhere. Up to _SEARCH_MAX_QUOTED files per folder with hits are quoted
     after the named ones, most hits first, within the same budget, and a capped
     ``path:line: text`` Code search block ends the inventory. *search* (a dict)
     receives ``{terms, files, hits}``. Without terms nothing changes.
@@ -781,7 +815,11 @@ def _repo_inventory(
     file is named, never fatal for the rest.
     """
     terms = _search_terms(task_text if search_text is None else search_text)
+    plan_terms = _plan_terms(plan_text, terms)
+    capped = frozenset(plan_terms)
+    terms += plan_terms
     found: list[tuple[str, list[tuple[int, str, str]]]] = []
+    dropped: set[str] = set()
     if search is not None:
         search.update(terms=terms, files=0, hits=0)
     try:
@@ -802,7 +840,7 @@ def _repo_inventory(
             _BACKEND_QUOTED_FILES, _INVENTORY_ROUTE_FILES,
             extra_quoted=_domain_quotes(backend, domain) if scope != "frontend" else (),
             foreign=_foreign_paths(domain) if scope != "frontend" else (),
-            skeletons=skeletons, terms=terms, found=found,
+            skeletons=skeletons, terms=terms, found=found, capped=capped, dropped=dropped,
         )
         if scope != "backend" and layout.get("frontend"):
             lines += _inventory_lines(
@@ -810,10 +848,12 @@ def _repo_inventory(
                 previous_files, _SPA_INVENTORY_DIRS,
                 tuple((n, n.rsplit(".", 1)[-1]) for n in frontend_preset.current().quoted_files), (),
                 extra_quoted=_spa_session_sources(root / layout["frontend"]),
-                terms=terms, found=found,
+                terms=terms, found=found, capped=capped, dropped=dropped,
             )
+        hit_terms = {hit for _, entries in found for *_, hit in entries}
+        terms = [term for term in terms if term not in dropped or term in hit_terms]
         if search is not None:
-            search.update(files=len(found), hits=sum(len(hits) for _, hits in found))
+            search.update(terms=terms, files=len(found), hits=sum(len(hits) for _, hits in found))
 
         if not lines:
             return (
@@ -848,6 +888,7 @@ def _inventory_lines(
     route_files: tuple[str, ...], extra_quoted: tuple[tuple[str, str], ...] = (),
     skeletons: list[str] | None = None, foreign: tuple[str, ...] = (),
     terms: list[str] | None = None, found: list | None = None,
+    capped: frozenset[str] = frozenset(), dropped: set[str] | None = None,
 ) -> list[str]:
     """
     Inventory lines for one application folder; every emitted path is *prefix* + relative.
@@ -857,6 +898,7 @@ def _inventory_lines(
     (unchosen domains) are left out of the listings, API contracts and route quotes.
     Files holding one of the code-search *terms* are quoted after the named ones
     (``_SEARCH_MAX_QUOTED``, most hits first); their prefixed hits extend *found*.
+    A *capped* term in too many files is skipped in this folder and added to *dropped*.
     """
     if not root.is_dir():
         return []
@@ -893,7 +935,7 @@ def _inventory_lines(
                 referenced_files.append((path, language))
 
     if terms:
-        hits = _search_files(root, listed, terms)
+        hits = _search_files(root, listed, terms, capped, dropped)
         named = {path for path, _ in referenced_files}
         referenced_files += [(path, Path(path).suffix.lstrip("."))
                              for path, _ in hits if path not in named][:_SEARCH_MAX_QUOTED]
@@ -1203,7 +1245,9 @@ def node_detect_domain(state: IssueState) -> dict:
     domain owning a named route), then the planner classification (accepted
     only when exactly one domain is plausible).  A frontend-scope issue, or one
     whose only targets are explicit file paths outside every domain, skips the
-    decision.  When nothing decides, the issue gets the domain question and is
+    decision; for a frontend scope node_plan decides it after planning when the
+    planner widens the scope (``_widened_domain``), and the DOMAIN line names
+    what detect would pick then.  When nothing decides, the issue gets the domain question and is
     paused; ``failure_reason`` routes to cleanup.  Logs exactly one ``DOMAIN:``
     line per invocation.
 
@@ -1238,7 +1282,12 @@ def node_detect_domain(state: IssueState) -> dict:
     subject = state.get("subject", "")
     description = state["issue"].get("description", "") or ""
     if classify_issue(subject, description).scope == "frontend":
-        log("skipped", "frontend scope")
+        decision = detect_domain(subject, description, catalog)
+        if decision.domains and not decision.ask:
+            log("skipped", f"frontend scope; {', '.join(decision.domains)} if the planner widens it "
+                           f"({decision.basis})")
+        else:
+            log("skipped", "frontend scope; decided after planning if the planner widens it")
         return {"domain": selection(catalog, [])}
     targets = file_targets(subject, description, catalog)
     if targets:
@@ -1507,8 +1556,12 @@ def _log_scope(issue_id: int, scope: str, decision: ScopeDecision, planner: str)
     )
 
 
-def _app_facts(state: IssueState, scope: str) -> str:
-    """Boost facts of the backend at the cloned HEAD for the prompts; logs the run's one ``APP FACTS:`` line."""
+def _app_facts(state: IssueState, scope: str, widened: str = "") -> str:
+    """
+    Boost facts of the backend at the cloned HEAD for the prompts; logs the run's one ``APP FACTS:`` line.
+
+    *widened* (``"frontend → fullstack"``) marks an export the planner's widened scope triggered.
+    """
     facts, backend = "", state["layout"].get("backend")
     if scope == "frontend" or backend is None:
         verdict, basis = "skipped", "frontend scope" if scope == "frontend" else "no backend"
@@ -1519,8 +1572,41 @@ def _app_facts(state: IssueState, scope: str) -> str:
             verdict, basis = ("exported" if facts else "skipped"), result["result"]["reason"]
         else:
             verdict, basis = "failed", (result["error"].splitlines() or [""])[0]
+    if widened:
+        basis += f"; scope widened by the planner: {widened}"
     logger.info(f"APP FACTS: %s · {forge.term('forge')} issue #%s · %s", verdict, state["issue_id"], basis)
     return facts
+
+
+def _widened_domain(state: IssueState) -> dict:
+    """
+    The domain selection for a frontend text scope the planner widened, for the code prompts.
+
+    Deterministic detect first, else one planner classification accepted only for exactly
+    one plausible domain; explicit file targets or conflicting routes give none.  Never
+    asks or pauses.  Logs one ``Widened domain:`` line (the run's DOMAIN line came earlier).
+    """
+    subject = state.get("subject", "")
+    description = state["issue"].get("description", "") or ""
+    catalog = domain_catalog(Path(_layer_path(state, "backend")))
+    if catalog is None:
+        return {}
+    decision = detect_domain(subject, description, catalog)
+    domains, basis = list(decision.domains), decision.basis
+    if not domains and not decision.ask:
+        targets = file_targets(subject, description, catalog)
+        if targets:
+            basis = "explicit file targets: " + ", ".join(targets)
+        else:
+            picked, reason = classify_domain(subject, description, catalog, _llm)
+            if len(picked) == 1:
+                domains, basis = picked, f"planner: {reason}"
+            else:
+                basis = (reason if not picked and reason.startswith("classification failed")
+                         else f"planner found {len(picked)} plausible domains: {', '.join(picked) or 'none'}")
+    logger.info(f"Widened domain: %s · {forge.term('forge')} issue #%s · %s",
+                ", ".join(domains) or "none", state["issue_id"], basis)
+    return {"domain": selection(catalog, domains)} if domains else {}
 
 
 def _log_search(issue_id: int, search: dict | None, skipped: str = "") -> None:
@@ -1587,7 +1673,8 @@ def node_plan(state: IssueState) -> dict:
         domain=state.get("domain"), search=search,
     )
     _log_search(issue_id, search)
-    app_facts = _app_facts(state, decision.scope)
+    # A frontend text scope defers its one APP FACTS line until the planner's scope is known.
+    app_facts = _app_facts(state, decision.scope) if decision.scope != "frontend" else ""
 
     # memory: how similar issues were solved before (Redis solution
     # cache) and the corpus passages the keyword catalog missed (Qdrant).
@@ -1637,6 +1724,8 @@ def node_plan(state: IssueState) -> dict:
         # All planners failed – route_after_plan will send us to node_failure.
         logger.error("All planners failed for issue #%s: %s", issue_id, exc)
         _log_scope(issue_id, decision.scope, decision, "failed")
+        if decision.scope == "frontend":
+            _app_facts(state, "frontend")
         logger.debug("← node_plan (failed)")
         return {
             "plan": "", "scope": decision.scope, "error": str(exc), "plugin_skills": plugin_skills,
@@ -1649,11 +1738,18 @@ def node_plan(state: IssueState) -> dict:
     if scope == "frontend" and not state["layout"].get("frontend"):
         scope = "backend"  # a planner's frontend declaration without an SPA to change: backend part only
     _log_scope(issue_id, scope, decision, declared or "no declaration")
+    widened: dict = {}
+    if decision.scope == "frontend":
+        # The planner ran without facts or domain; a widened scope still gets both in the code prompts.
+        change = f"frontend → {scope}" if scope != "frontend" else ""
+        app_facts = _app_facts(state, scope, change)
+        if change and state.get("domain") is not None:
+            widened = _widened_domain(state)
     messages = _store.append(issue_id, "assistant", plan)
     logger.debug("← node_plan")
     return {
         "plan": plan, "scope": scope, "messages": messages, "app_facts": app_facts,
-        "plugin_skills": plugin_skills, **memory_counts,
+        "plugin_skills": plugin_skills, **memory_counts, **widened,
     }
 
 
@@ -1703,10 +1799,13 @@ def node_code(state: IssueState) -> dict:
     inventory_text = haystack + "\n" + failure
     skeletons: list[str] | None = [] if code_skeleton.enabled() else None
     # The failure output is matched for file names only: its backticks are no issue literals.
+    # The plan's spans are bounded (_plan_terms): a plan quotes every noun it touches.
     search: dict = {}
     repo_context = _repo_inventory(
         state.get("repo_path", ""), state["layout"], scope, inventory_text, previous_files,
-        domain=state.get("domain"), skeletons=skeletons, search_text=haystack, search=search,
+        domain=state.get("domain"), skeletons=skeletons,
+        search_text=f"{state.get('subject', '')}\n{state['issue'].get('description', '') or ''}",
+        search=search, plan_text=state.get("plan", ""),
     )
 
     # memory.  A narrow scope filters the doc search from the first

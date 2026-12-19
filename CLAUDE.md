@@ -26,7 +26,8 @@ main.py, task_engine.py      entry point (--loop / single run) → graph.invoke(
 graph/state.py               IssueState, the data contract between nodes
 graph/tools.py               tool_* functions returning {"success": bool, ...}
 graph/nodes.py               nodes; each returns a partial IssueState; the repository inventory quotes the files an
-                             issue names plus an offline code search for its inline code spans (prompts only)
+                             issue names plus an offline code search for its inline code spans (prompts only);
+                             the coder's search adds ≤4 code-like plan spans, each dropped where >3 files hold it
 graph/edges.py, builder.py   one router per test layer; compiled `graph`
 mcp_server/                  FastMCP stdio server; tools/{issues,gitlab,docker,skills,memory,oauth,project,stats}.py
 llm_client.py                provider cascade — the only module that calls LLMs
@@ -285,7 +286,10 @@ test_live_laravel.py         opt-in real-container proof (Docker + network)
     when it answers, else from Composer's installed versions in the same run
     (Boost 2.x registers no such tool). Never
     composer-require Boost into the clone, never spend an LLM call on it, never
-    gate on it; a failed export leaves the section out. `node_plan` logs
+    gate on it; a failed export leaves the section out. A frontend issue text
+    scope defers the export until the planner's scope is known: it runs after
+    planning, for the code prompts only, when the planner widens the scope to
+    backend/fullstack, and never when it stays frontend. `node_plan` logs
     exactly one `APP FACTS:` line per run.
 33. **Wire a feature into the existing SPA.** Register a new page in the SPA's
     existing router (and its layout menu when it has one), call the API through
@@ -313,7 +317,12 @@ test_live_laravel.py         opt-in real-container proof (Docker + network)
     Greenfield backends, backends without a domain root (`domain_catalog()` is
     `None`), frontend-scope issues and issues whose only targets are explicit
     file paths outside every domain (`file_targets()`: no stated domain, no
-    route) are never asked.
+    route) are never asked. When the planner widens a frontend issue text scope
+    to backend/fullstack, `node_plan` picks the domains for the code prompts
+    without an answer lookup, question or pause: the stated/route-owned domains,
+    else (no conflicting route, no file targets) one planner classification
+    accepted only for exactly one plausible domain; it logs one `Widened
+    domain:` line, never a second `DOMAIN:` line.
     The domains shape prompts only, never a gate: the architecture block names
     only the chosen domains, their files are quoted, and unchosen domains' files
     stay out of the inventory listings, API contracts and `routes/<dir>/` quotes

@@ -974,8 +974,15 @@ def run_logged(issue_id, prefix="SCOPE:", **kw):
 
 
 _FACTS = "PHP 8.4 · Laravel 13.0 · database sqlite\nTables (column type):\n- tasks: id integer"
-with patch.object(nodes, "tool_app_facts", lambda path: {"success": True, "result": {
-        "facts": _FACTS, "tables": 1, "reason": "1 table(s)"}}):
+_facts_calls: list = []
+
+
+def _fake_facts(path):
+    _facts_calls.append(path)
+    return {"success": True, "result": {"facts": _FACTS, "tables": 1, "reason": "1 table(s)"}}
+
+
+with patch.object(nodes, "tool_app_facts", _fake_facts):
     f, facts_lines = run_logged(
         2610, prefix="APP FACTS:", subject="Add a /api/ping endpoint for uptime checks",
         description="Return ok.", docker_outcomes=[False, True], code_responses=[LARAVEL_CODE],
@@ -984,11 +991,12 @@ with patch.object(nodes, "tool_app_facts", lambda path: {"success": True, "resul
           and "## Application Facts" in calls["plan_prompts"][0] and len(calls["code_prompts"]) == 2
           and all("## Application Facts" in p and "- tasks: id integer" in p for p in calls["code_prompts"]),
           f"a backend run logs one APP FACTS line and every prompt carries the facts ({facts_lines})")
+    _facts_calls.clear()
     f, facts_lines = run_logged(
         2611, prefix="APP FACTS:", subject="Change the green button colour to orange", description="",
         docker_outcomes=[True], code_responses=[BUTTON_CODE], laravel_repo=True, vue_repo=True,
         layout=ROOT_SPA)
-    check(facts_lines == ["APP FACTS: skipped · GitLab issue #2611 · frontend scope"]
+    check(facts_lines == ["APP FACTS: skipped · GitLab issue #2611 · frontend scope"] and _facts_calls == []
           and not any("## Application Facts" in p for p in calls["plan_prompts"] + calls["code_prompts"]),
           f"a frontend run skips the facts and its prompts carry none ({facts_lines})")
 f, search_lines = run_logged(
@@ -3053,6 +3061,41 @@ try:
 finally:
     shutil.rmtree(cs, ignore_errors=True)
 
+pt = tempfile.mkdtemp(prefix="nesti-plan-terms-")
+try:
+    for _i in range(5):
+        _put(pt, f"app/Models/Model{_i}.php",
+             f"<?php\nclass Model{_i}\n{{\n    protected $fillable = ['currency'];\n    // Apartment USD id\n}}\n")
+    _put(pt, "app/Support/Flags.php", "<?php\nconst CURRENCY_FLAGS = ['USD' => 'us'];\n")
+    _pt_layout = {"backend": ".", "frontend": None}
+    _pt_issue = "Add a currency to each apartment"
+
+    def _pt_search(plan, issue=_pt_issue):
+        stats: dict = {}
+        ctx = nodes._repo_inventory(pt, _pt_layout, "backend", issue + "\n" + plan, search_text=issue,
+                                    plan_text=plan, search=stats)
+        return ctx, stats
+
+    _pt_ctx, _pt_s = _pt_search("Store `currency` on `Apartment`, keyed by `id`, default `USD`.")
+    check(_pt_s == {"terms": [], "files": 0, "hits": 0} and "Code search" not in _pt_ctx,
+          f"a plan of generic spans adds no search term and no file ({_pt_s})")
+    _pt_ctx, _pt_s = _pt_search("Store `currency` on `Apartment`; reuse `CURRENCY_FLAGS`.")
+    check(_pt_s == {"terms": ["CURRENCY_FLAGS"], "files": 1, "hits": 1}
+          and "Current app/Support/Flags.php (complete)" in _pt_ctx and "app/Support/Flags.php:2:" in _pt_ctx,
+          f"a precise plan literal still finds and quotes its one file ({_pt_s})")
+    _pt_ctx, _pt_s = _pt_search("Add it to `$fillable` and `CURRENCY_FLAGS`.")
+    check(_pt_s["terms"] == ["CURRENCY_FLAGS"] and _pt_s["files"] == 1
+          and "`$fillable`" not in _pt_ctx and "Model0.php:4:" not in _pt_ctx,
+          f"a plan term in more than 3 files of a folder is dropped from the search ({_pt_s})")
+    check(nodes._plan_terms("`a_b1`, `c(d)`, `eFg`, `plain`, `g->h`, `i::j`, `k.l`", ["c(d)"])
+          == ["a_b1", "eFg", "g->h", "i::j"],
+          "plan terms: code-like only, issue terms skipped, at most four")
+    _pt_ctx, _pt_s = _pt_search("", issue="Rename the `$fillable` entry")
+    check(_pt_s["terms"] == ["$fillable"] and _pt_s["files"] == 5,
+          "an issue term keeps today's behaviour, however many files hold it")
+finally:
+    shutil.rmtree(pt, ignore_errors=True)
+
 print("\n── Coding prompt: tree-sitter PHP skeletons of reference files ──")
 import code_skeleton                                     # noqa: E402
 _sk_body = "".join(f"        $step{i} = {i};\n" for i in range(6))
@@ -3398,11 +3441,12 @@ finally:
     shutil.rmtree(_domain_probe, ignore_errors=True)
 
 
-def _domain_run(n, subject, answer=None, classify_reply=None, answer_raises=False):
+def _domain_run(n, subject, answer=None, classify_reply=None, answer_raises=False, plan_text="", app_mode=None):
     reset_calls(n)
-    patch_tools(docker_outcomes=[True], code_responses=[PHP_CODE])
+    patch_tools(docker_outcomes=[True], code_responses=[PHP_CODE], plan_text=plan_text, app_mode=app_mode)
     nodes.tool_gitlab_clone = domain_clone
     calls["asks"] = []
+    calls["classify"] = 0
 
     def fake_answer(issue_id, options):
         if answer_raises:
@@ -3417,13 +3461,64 @@ def _domain_run(n, subject, answer=None, classify_reply=None, answer_raises=Fals
     if classify_reply is not None:
         def fake_plan(sp, up, messages=None):
             if sp.startswith("You decide which backend domain"):
+                calls["classify"] += 1
                 return classify_reply
             calls["plan_messages"].append(messages)
             calls["plan_prompts"].append(up)
             calls["plan_systems"].append(sp)
-            return "1. Objective: implement Hello\n2. Files: src/Hello.php"
+            return plan_text or "1. Objective: implement Hello\n2. Files: src/Hello.php"
         nodes._llm.generate_plan = fake_plan
     return compiled.invoke(initial(n, subject, "Implement the thing."), config={"recursion_limit": 60})
+
+
+def _widened_run(n, subject, **kw):
+    """_domain_run in spa mode with fake Boost facts; returns (final, DOMAIN/APP FACTS/Widened lines)."""
+    handler, node_logger = _ScopeLines(("DOMAIN:", "APP FACTS:", "Widened domain:")), logging.getLogger("graph.nodes")
+    previous_level = node_logger.level
+    node_logger.addHandler(handler)
+    node_logger.setLevel(logging.DEBUG if previous_level == logging.DEBUG else logging.INFO)
+    _facts_calls.clear()
+    try:
+        with patch.object(nodes, "tool_app_facts", _fake_facts):
+            return _domain_run(n, subject, answer_raises=True, app_mode="spa", **kw), handler.lines
+    finally:
+        node_logger.removeHandler(handler)
+        node_logger.setLevel(previous_level)
+
+
+_WIDE_PLAN = "SCOPE: fullstack\n1. Objective: show a currency badge\n2. Files: src/Hello.php"
+f, _wl = _widened_run(3410, "Change the badge colour on the /announcements/active page", plan_text=_WIDE_PLAN)
+check(_wl == ["DOMAIN: skipped · GitLab issue #3410 · frontend scope; Announcements if the planner widens it "
+              "(route /announcements/active)",
+              "APP FACTS: exported · GitLab issue #3410 · 1 table(s); scope widened by the planner: frontend → fullstack",
+              "Widened domain: Announcements · GitLab issue #3410 · route /announcements/active"]
+      and len(_facts_calls) == 1 and calls["classify"] == 0 and not calls["asks"],
+      f"a widened frontend run logs one DOMAIN and one APP FACTS line, facts once, no classification ({_wl})")
+check(f["scope"] == "fullstack" and f["domain"]["selected"] == ["Announcements"]
+      and "This issue belongs to the Announcements domain" in calls["code_systems"][0]
+      and "This issue belongs to" not in calls["plan_systems"][0]
+      and "## Application Facts" in calls["code_prompts"][0] and "## Application Facts" not in calls["plan_prompts"][0]
+      and "AnnouncementsController.php (complete)" in calls["code_prompts"][0],
+      "the widened code prompt carries the facts and the detected domain; the plan prompt ran without them")
+_one = '```json\n{"domains": ["Announcements"], "reason": "announcements"}\n```'
+f, _wl = _widened_run(3411, "Change the badge colour on the announcements page", plan_text=_WIDE_PLAN,
+                      classify_reply=_one)
+check(_wl[0] == "DOMAIN: skipped · GitLab issue #3411 · frontend scope; decided after planning if the planner widens it"
+      and _wl[-1] == "Widened domain: Announcements · GitLab issue #3411 · planner: announcements"
+      and len(_wl) == 3 and calls["classify"] == 1 and f["domain"]["selected"] == ["Announcements"]
+      and "This issue belongs to the Announcements domain" in calls["code_systems"][0],
+      f"without a detected domain a widened run classifies once and the single domain reaches the code prompt ({_wl})")
+f, _wl = _widened_run(3412, "Change the badge colour on the announcements page", plan_text=_WIDE_PLAN,
+                      classify_reply='{"domains": ["Announcements", "Members"], "reason": "both"}')
+check(_wl[-1] == "Widened domain: none · GitLab issue #3412 · planner found 2 plausible domains: Announcements, Members"
+      and calls["classify"] == 1 and f["domain"]["selected"] == [] and not calls["asks"] and not calls["pauses"]
+      and "This issue belongs to" not in calls["code_systems"][0] and f["mr_url"],
+      "two plausible classified domains give no domain, never a question or pause")
+f, _wl = _widened_run(3413, "Change the badge colour on the announcements page", classify_reply=_one)
+check(_wl == ["DOMAIN: skipped · GitLab issue #3413 · frontend scope; decided after planning if the planner widens it",
+              "APP FACTS: skipped · GitLab issue #3413 · frontend scope"]
+      and _facts_calls == [] and calls["classify"] == 0 and f["domain"]["selected"] == [],
+      f"a frontend run that stays frontend exports no facts and classifies nothing ({_wl})")
 
 
 f = _domain_run(3401, "Add a GET /test endpoint")
@@ -3440,7 +3535,6 @@ check(all("This issue belongs to the Announcements domain" in s and "routes/doma
 check("Current app/Domains/Announcements/Http/Controllers/AnnouncementsController.php (complete)"
       in calls["plan_prompts"][0] and "MembersController.php (complete)" not in calls["plan_prompts"][0],
       "the plan prompt quotes the chosen domain's files only")
-_one = '```json\n{"domains": ["Announcements"], "reason": "announcements"}\n```'
 f = _domain_run(3403, "Show only active announcements", classify_reply=_one)
 check(not calls["asks"] and f["domain"]["selected"] == ["Announcements"], "a single classified domain is accepted")
 f = _domain_run(3404, "Show only active announcements",
