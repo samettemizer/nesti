@@ -3435,6 +3435,53 @@ try:
         "Domain: Members, update README.md",
         "See https://x.io/README.md, works on Vue.js and Node.js",
     )), "domain files, ambiguous PHP names, negations, routes, stated domains, URLs and frameworks are not targets")
+    check(all(issue_domain.codebase_wide(s, "", _cat) for s in (
+        'Replace all occurrences of "OldBrand" with "NewBrand" across the entire codebase.',
+        "Replace all occurrences of foo with bar in the codebase",
+        'Replace all occurrences of "log in" with "sign in"',
+        'Replace "add" with "append" everywhere',
+        "Replace 'add' with 'append' everywhere",
+        "Rename Foo to Bar everywhere, it's a plain rename",
+        "Rename Foo to Bar project-wide",
+        "Replace FooHelper with BarHelper throughout the whole repository",
+        "Fix the typo throughout the whole source code.",
+        "Rename FooService to BarService everywhere",
+        "Rename FooService to BarService everywhere.",
+        "Rename FooService to BarService everywhere in the project",
+        "Update the licence header in every file",
+    )), "codebase-wide uniform edits are detected")
+    check(not any(issue_domain.codebase_wide(s, "", _cat) for s in (
+        "Replace Foo with Bar across the entire Members domain",
+        "Replace Foo with Bar across the entire Members module",
+        "Domain: Members, replace Foo with Bar across the entire codebase",
+        "Replace Foo with Bar across the entire codebase and add GET /test",
+        "Add GET /bulletins/x everywhere",
+        "Do not change it across the entire codebase, only fix the members list",
+        "Add a members export endpoint",
+        "Show only active bulletins",
+        "See https://x.io/docs/everywhere for the export endpoint",
+        "Add a filter in the full project list",
+        "Fix the bug in the complete application flow",
+        "Show a badge across the project tasks",
+        "Add dark mode in the whole app",
+        "Add an app-wide notification setting",
+        "Add an application-wide rate limit",
+        "Show the toast everywhere an order fails",
+        "Rename FooService to BarService everywhere in the Billing module",
+        "Replace all occurrences of foo in the InvoiceService",
+        "Add a project-wide search endpoint",
+        "Add a repository-wide settings page",
+        "Add search across the project",
+        "Add a Project model across the project",
+        "Show notifications everywhere",
+        "Users can create a project. Show it in the whole project.",
+        "Use BarHelper throughout the whole repository",
+        "Create an export page and update the menu everywhere",
+        "Add a new endpoint and update docs across the project",
+        "Create an export page. Update the menu everywhere.",
+        "Add a new endpoint; then rename Foo to Bar everywhere",
+    )), "domain-scoped phrases, stated domains, routes, negations, noun compounds, features, scoped "
+        "replacements and URLs are not codebase-wide")
     _put(_domain_probe, "routes/domains/Shared.php",
          "<?php\nuse App\\Domains\\Bulletins\\Http\\Controllers\\BulletinsController;\n"
          "use App\\Domains\\Members\\Http\\Controllers\\MembersController;\n"
@@ -3495,7 +3542,8 @@ finally:
     shutil.rmtree(_domain_probe, ignore_errors=True)
 
 
-def _domain_run(n, subject, answer=None, classify_reply=None, answer_raises=False, plan_text="", app_mode=None):
+def _domain_run(n, subject, answer=None, classify_reply=None, answer_raises=False, plan_text="", app_mode=None,
+                description="Implement the thing."):
     reset_calls(n)
     patch_tools(docker_outcomes=[True], code_responses=[PHP_CODE], plan_text=plan_text, app_mode=app_mode)
     nodes.tool_gitlab_clone = domain_clone
@@ -3522,11 +3570,13 @@ def _domain_run(n, subject, answer=None, classify_reply=None, answer_raises=Fals
             calls["plan_systems"].append(sp)
             return plan_text or "1. Objective: implement Hello\n2. Files: src/Hello.php"
         nodes._llm.generate_plan = fake_plan
-    return compiled.invoke(initial(n, subject, "Implement the thing."), config={"recursion_limit": 60})
+    return compiled.invoke(initial(n, subject, description), config={"recursion_limit": 60})
 
 
 def _widened_run(n, subject, **kw):
-    """_domain_run in spa mode with fake Boost facts; returns (final, DOMAIN/APP FACTS/Widened lines)."""
+    """_domain_run in spa mode with fake Boost facts; returns (final, DOMAIN/APP FACTS/Widened lines).
+
+    The answer lookup raises unless *answer_raises* is passed False."""
     handler, node_logger = _ScopeLines(("DOMAIN:", "APP FACTS:", "Widened domain:")), logging.getLogger("graph.nodes")
     previous_level = node_logger.level
     node_logger.addHandler(handler)
@@ -3534,7 +3584,7 @@ def _widened_run(n, subject, **kw):
     _facts_calls.clear()
     try:
         with patch.object(nodes, "tool_app_facts", _fake_facts):
-            return _domain_run(n, subject, answer_raises=True, app_mode="spa", **kw), handler.lines
+            return _domain_run(n, subject, app_mode="spa", **{"answer_raises": True, **kw}), handler.lines
     finally:
         node_logger.removeHandler(handler)
         node_logger.setLevel(previous_level)
@@ -3578,6 +3628,31 @@ check(_wl == ["DOMAIN: skipped · GitLab issue #3414 · documentation-only issue
               "APP FACTS: skipped · GitLab issue #3414 · documentation-only issue"]
       and _facts_calls == [] and calls["classify"] == 0 and not calls["asks"] and not calls["pauses"],
       f"a documentation-only issue gets no domain classification, question or app facts ({_wl})")
+f, _wl = _widened_run(3415, 'Replace all occurrences of "OldBrand" with "NewBrand" across the entire codebase.',
+                      classify_reply=_one, description="Keep the behaviour unchanged.")
+check(_wl[0] == "DOMAIN: skipped · GitLab issue #3415 · codebase-wide request"
+      and sum(line.startswith("DOMAIN:") for line in _wl) == 1
+      and calls["classify"] == 0 and not calls["asks"] and not calls["pauses"]
+      and f["domain"]["selected"] == [] and f["mr_url"],
+      f"a codebase-wide request skips the answer lookup, classification and question ({_wl})")
+f, _wl = _widened_run(3416, "Rename the OldBrand brand to NewBrand", answer_raises=False,
+                      classify_reply='{"domains": ["Bulletins", "Members"], "codebase_wide": true, '
+                                     '"reason": "renames a term everywhere"}')
+check(_wl[0] == "DOMAIN: skipped · GitLab issue #3416 · planner: codebase-wide request (renames a term everywhere)"
+      and sum(line.startswith("DOMAIN:") for line in _wl) == 1
+      and calls["classify"] == 1 and not calls["asks"] and not calls["pauses"]
+      and f["domain"]["selected"] == [] and f["mr_url"],
+      f"a planner-marked codebase-wide request proceeds without a question or domain filter ({_wl})")
+f, _wl = _widened_run(3417, "Rename the OldBrand button label to NewBrand across the entire codebase",
+                      plan_text=_WIDE_PLAN, classify_reply=_one, description="Keep the behaviour unchanged.")
+check(_wl[-1] == "Widened domain: none · GitLab issue #3417 · codebase-wide request"
+      and calls["classify"] == 0 and f["domain"]["selected"] == [] and not calls["asks"],
+      f"a widened codebase-wide request gets no domain and no classification ({_wl})")
+f, _wl = _widened_run(3418, "Change the badge colour on the bulletins page", plan_text=_WIDE_PLAN,
+                      classify_reply='{"domains": [], "codebase_wide": true, "reason": "rename"}')
+check(_wl[-1] == "Widened domain: none · GitLab issue #3418 · planner: codebase-wide request (rename)"
+      and calls["classify"] == 1 and f["domain"]["selected"] == [] and not calls["asks"],
+      f"a widened planner-marked codebase-wide request gets no domain ({_wl})")
 
 
 f = _domain_run(3401, "Add a GET /test endpoint")
@@ -3600,6 +3675,10 @@ f = _domain_run(3404, "Show only active bulletins",
                 classify_reply='{"domains": ["Bulletins", "Members"], "reason": "both"}')
 check(calls["asks"] and "2 plausible domains" in f["failure_reason"],
       "two plausible classified domains ask")
+f = _domain_run(3409, "Show only active bulletins",
+                classify_reply='{"domains": ["Bulletins", "Members"], "codebase_wide": false, "reason": "both"}')
+check(calls["asks"] and "2 plausible domains" in f["failure_reason"],
+      "a planner reply not marked codebase-wide still asks")
 f = _domain_run(3405, "Add a GET /test endpoint", answer=["Members"])
 check(not calls["asks"] and "belongs to the Members domain" in calls["plan_systems"][0],
       "an earlier human answer decides the domain")
