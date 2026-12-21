@@ -7,7 +7,10 @@ domains.  ``detect`` decides deterministically: every domain stated in the
 issue plus every domain owning a route the issue names (each route owned by
 exactly one domain).  ``classify`` then lets the planner LLM (passed in; this
 module never calls a provider itself) pick, and its answer counts only when
-exactly one domain is plausible.
+exactly one domain is plausible.  A uniform edit applied across the whole
+codebase (``codebase_wide``: "rename … across the entire codebase",
+"replace … project-wide", "rename … everywhere", …), or one the planner marks
+so in its classification reply, needs no domain at all and is never asked.
 
 Question protocol: when nothing decides, Nesti posts one note
 "Which domain is this request for?" listing the domains, carrying a hidden
@@ -70,12 +73,42 @@ _LARAVEL_DIR_RE = re.compile(r"(?:^|/)(?:app|bootstrap|config|database|lang|publ
 
 # Separators are mutually exclusive (comma / "and" / bare whitespace), so a long gap cannot backtrack exponentially.
 _NUMBERS_RE = re.compile(r"\s*\d+[.)]?(?:(?:\s*,\s*|\s+and\s+|\s+)\d+[.)]?)*\s*(?:,\s*)?", re.I)
+# A closed list of whole-codebase nouns, each ending its phrase (punctuation, end of text or a clause
+# word), so "across the entire Members domain", "in the full project list" or "across the project
+# tasks" never match.
+_WHOLE = r"(?:code[\s-]?base|source\s+code|project|repo(?:sitory)?)"
+_PHRASE_END = r"(?=\s*(?:[.,;:!?)\"'`]|$|(?:and|or|but|so|to|with|for|as|including|except)\b))"
+_WHOLE_SCOPE = rf"(?:(?:the|this|our)\s+)?(?:(?:entire|whole|full|complete)\s+)?{_WHOLE}{_PHRASE_END}"
+_EVERY_FILE = rf"(?:every|all(?:\s+the)?)\s+files?{_PHRASE_END}"
+_CODEBASE_WIDE_RE = re.compile(rf"""
+  \b(?:in|within|over)\s+(?:(?:the|this|our)\s+)?(?:entire|whole|full|complete)\s+{_WHOLE}{_PHRASE_END}
+| \b(?:across|throughout|all\s+over)\s+{_WHOLE_SCOPE}
+| \b(?:code[\s-]?base|project|repo(?:sitory)?)[\s-]wide\b
+| \beverywhere(?:{_PHRASE_END}|\s+in\s+{_WHOLE_SCOPE})
+| \bin\s+{_EVERY_FILE}
+""", re.I | re.M | re.X)
+# A codebase-wide scope counts only in a clause that carries a uniform-edit verb and no new-work verb.
+_EDIT_VERB_RE = re.compile(
+    r"\b(?:replace|rename|change|update|remove|delete|rewrite|swap|reformat"
+    r"|fix\s+(?:(?:a|the|all|every)\s+)?typos?)\b", re.I)
+_NEW_WORK_RE = re.compile(r"\b(?:add|create|implement|build|introduce|make\s+(?:an?\s+)?new)\b", re.I)
+# "replace all occurrences of X" counts only when no narrower "in/within …" scope follows in its clause.
+_ALL_OCCURRENCES_RE = re.compile(
+    r"\b(?:replace|rename|change|update|remove|delete|rewrite|swap)\s+(?:every|all(?:\s+the)?)\s+"
+    r"(?:occurrences?|instances?|usages?|uses|references?|mentions?)\s+of\b", re.I)
+_SCOPE_WORD_RE = re.compile(r"\b(?:in|within|inside|under)\s+", re.I)
+_WHOLE_SCOPE_RE = re.compile(rf"{_WHOLE_SCOPE}|{_EVERY_FILE}", re.I | re.M)
+_CLAUSE_END_RE = re.compile(r"[.;!?](?!\w)|\n")
+_QUOTED_RE = re.compile(r"\"[^\"\n]*\"|`[^`\n]*`|(?<!\w)'[^'\n]*'(?!\w)")
 _CLASSIFY_SYSTEM = (
     "You decide which backend domain of a Laravel application a %s issue changes. The backend "
     "splits its code into the domains the user lists. Answer with ONE JSON object and nothing else: "
-    '{"domains": ["<name>", ...], "reason": "<one sentence>"}. List every domain the requested backend '
-    "change could plausibly belong to, with names exactly as listed: several when it fits more than one, "
-    "none when no listed domain fits. Never pick a single domain you are unsure of."
+    '{"domains": ["<name>", ...], "codebase_wide": false, "reason": "<one sentence>"}. List every domain '
+    "the requested backend change could plausibly belong to, with names exactly as listed: several when it "
+    "fits more than one, none when no listed domain fits. Never pick a single domain you are unsure of. "
+    "Set codebase_wide to true only when the request applies one uniform change across the whole codebase "
+    "regardless of domain, such as renaming or replacing a term everywhere or reformatting every file; "
+    "never for a new feature, endpoint, model or behaviour change."
 )
 
 
@@ -293,8 +326,36 @@ def file_targets(subject: str, description: str, catalog: dict) -> list[str]:
     return found
 
 
-def classify(subject: str, description: str, catalog: dict, llm) -> tuple[list[str], str]:
-    """The domains the planner LLM finds plausible for the issue, with its reason."""
+def codebase_wide(subject: str, description: str, catalog: dict) -> bool:
+    """
+    True when one clause of the issue applies a uniform edit (rename, replace, …)
+    across the whole codebase, the issue asks for no new work (add, create, …)
+    and names no domain or route.  Quoted terms are ignored.
+    """
+    decision = detect(subject, description, catalog)
+    if decision.domains or decision.ask:
+        return False
+    text = _QUOTED_RE.sub(" ", _URL_RE.sub(" ", f"{subject}\n{description}"))
+    if _NEW_WORK_RE.search(text):
+        return False
+    for clause in _CLAUSE_END_RE.split(text):
+        if not _EDIT_VERB_RE.search(clause):
+            continue
+        if any(_not_negated(clause, m.start()) for m in _CODEBASE_WIDE_RE.finditer(clause)):
+            return True
+        # An "all occurrences of" hit counts only after the clause's last narrower "in/within …" scope.
+        narrow = max((s.start() for s in _SCOPE_WORD_RE.finditer(clause)
+                      if not _WHOLE_SCOPE_RE.match(clause, s.end())), default=-1)
+        if any(m.end() > narrow and _not_negated(clause, m.start()) for m in _ALL_OCCURRENCES_RE.finditer(clause)):
+            return True
+    return False
+
+
+def classify(subject: str, description: str, catalog: dict, llm) -> tuple[list[str], str, bool]:
+    """
+    The domains the planner LLM finds plausible for the issue, its reason, and
+    whether it marked the request as one uniform change across the whole codebase.
+    """
     names = [d["name"] for d in catalog["domains"]]
     lines = [f"Domains under app/{catalog['root']}/:"]
     for d in catalog["domains"]:
@@ -306,7 +367,7 @@ def classify(subject: str, description: str, catalog: dict, llm) -> tuple[list[s
     try:
         reply = llm.generate_plan(_CLASSIFY_SYSTEM % forge.term("forge"), user)
     except Exception as exc:  # pylint: disable=broad-except
-        return [], f"classification failed: {exc}"
+        return [], f"classification failed: {exc}", False
     match = re.search(r"\{.*\}", reply or "", re.S)
     try:
         data = json.loads(match.group(0)) if match else {}
@@ -316,7 +377,8 @@ def classify(subject: str, description: str, catalog: dict, llm) -> tuple[list[s
         data = {}
     raw = data.get("domains")
     wanted = {x.casefold() for x in (raw if isinstance(raw, list) else []) if isinstance(x, str)}
-    return [n for n in names if n.casefold() in wanted], str(data.get("reason") or "")[:200]
+    return ([n for n in names if n.casefold() in wanted], str(data.get("reason") or "")[:200],
+            data.get("codebase_wide") is True)
 
 
 def selection(catalog: dict, names: list[str]) -> dict:

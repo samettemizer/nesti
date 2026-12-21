@@ -324,14 +324,21 @@ test_live_laravel.py         opt-in real-container proof (Docker + network)
     the question again (one re-ask per reply; untrusted replies are ignored); manual pauses are never lifted.
     Greenfield backends, backends without a domain root (`domain_catalog()` is
     `None`), documentation-only issues (`DOMAIN: skipped`, no classification),
-    frontend-scope issues and issues whose only targets are explicit
+    frontend-scope issues, issues whose only targets are explicit
     file paths outside every domain (`file_targets()`: no stated domain, no
-    route) are never asked. When the planner widens a frontend issue text scope
-    to backend/fullstack, `node_plan` picks the domains for the code prompts
-    without an answer lookup, question or pause: the stated/route-owned domains,
-    else (no conflicting route, no file targets) one planner classification
-    accepted only for exactly one plausible domain; it logs one `Widened
-    domain:` line, never a second `DOMAIN:` line.
+    route) and codebase-wide requests (`codebase_wide()`: a clause with a
+    uniform-edit verb — rename, replace, … — and "across the entire codebase",
+    "project-wide", "everywhere", …, no new-work verb — add, create, … —
+    anywhere in the issue (quoted terms aside), no stated domain or route,
+    no answer lookup or classification; or a planner classification marked
+    `codebase_wide`) are never asked and get no domain filter. When the
+    planner widens a frontend issue text scope to backend/fullstack,
+    `node_plan` picks the domains for the code prompts without an answer
+    lookup, question or pause: the stated/route-owned domains, else (no
+    conflicting route, no file targets, not codebase-wide) one planner
+    classification accepted only for exactly one plausible domain and not
+    marked codebase-wide; it logs one `Widened domain:` line, never a second
+    `DOMAIN:` line.
     The domains shape prompts only, never a gate: the architecture block names
     only the chosen domains, their files are quoted, and unchosen domains' files
     stay out of the inventory listings, API contracts and `routes/<dir>/` quotes
@@ -412,6 +419,15 @@ test_live_laravel.py         opt-in real-container proof (Docker + network)
 43. **Every issue is written in English** — title, body and comments, on
     `samettemizer/nesti` and through Nesti's tools (`issue_create`,
     `scripts/seed_live_issues.py`), whatever language the conversation is in.
+44. **No target-project vocabulary in Nesti's codebase.** Words and phrases
+    that belong only to the repository Nesti works on (`NESTI_PROJECT_PATH`)
+    and mean nothing to Nesti itself — its specific module or domain names,
+    specialised variable, method or class names, brand, person or sample-data
+    names — never enter Nesti's code, tests, fixtures, prompts, docs or commit
+    messages. Tests and examples use neutral placeholders (`Foo`/`Bar`,
+    `OldBrand`/`NewBrand`). Generic words almost every project has — Auth,
+    Authentication, Authorization, User(s), Member(s), Role(s), Permission(s),
+    Domain, Session and the like — are not covered.
 
 ---
 
@@ -423,7 +439,7 @@ test_live_laravel.py         opt-in real-container proof (Docker + network)
 | `graph/nodes.py` | `graph/tools.py` | Returns `{"success": bool, ...}` — always |
 | `graph/nodes.py` | `llm_client.py` | `generate_plan/code(system, user, messages=None)` → `str` |
 | `graph/nodes.py` | `issue_scope.py` | `classify_issue()` / `declared_scope()` never raise; scope ∈ `backend`\|`frontend`\|`fullstack` |
-| `graph/nodes.py` | `issue_domain.py` | `domain_catalog()` → `dict`, `None` without a domain architecture; `detect()` → `DomainDecision(domains: tuple, ask, basis)`; `file_targets()` → `list[str]` of explicit file targets outside every domain, `[]` when a domain, route or domain-owned/ambiguous PHP path is named; `classify(..., llm)` → `(list[str], str)`, never raises; `selection(catalog, names)` → `{root, layers, names, selected, route_files, foreign_route_files}` |
+| `graph/nodes.py` | `issue_domain.py` | `domain_catalog()` → `dict`, `None` without a domain architecture; `detect()` → `DomainDecision(domains: tuple, ask, basis)`; `file_targets()` → `list[str]` of explicit file targets outside every domain, `[]` when a domain, route or domain-owned/ambiguous PHP path is named; `codebase_wide()` → `bool`, False when a domain or route is named; `classify(..., llm)` → `(list[str], str, bool)` (domains, reason, planner-marked codebase-wide), never raises; `selection(catalog, names)` → `{root, layers, names, selected, route_files, foreign_route_files}` |
 | `graph/nodes.py` | `prompt_builder.py` | `build_plan_prompt(..., scope, scope_evidence, auth_profile, plugin_skills, followups, open_mr_url)` / `build_code_prompt(..., scope, auth_profile, plugin_skills, followups, open_mr_url)` → `(system, user)`; `auth_profile` is `auth_profile.prompt_block()` text, `""` for a standard backend |
 | `graph/nodes.py` | `graph/tools.py` | `tool_gitlab_open_branch(repo_path, issue_id)` → `{"success", "result": {branch_name, mr_url}}`, both `""` when no issue branch has an open MR/PR; `tool_issue_followups(issue_id)` → `{"success", "result": list[str]}` (rule 42); `tool_gitlab_open_mr(...)` gives an MR/PR already open for the branch the new description and returns it |
 | `graph/nodes.py` | `auth_profile.py` | `resolve(backend, backend_dir, llm=None)` → profile dict `{standard, status: deterministic\|llm\|cached\|unresolved, reason, model, driver, api_prefix, routes, login_fields, spa, sources, fingerprint}`, never raises, ≤2 `llm.generate_plan` calls (only with `llm`, non-standard, a sign-in route and no matching resolved record); every non-standard profile written to `state/auth_profile.json`; `prompt_block(profile)` / `summary(profile)` → `str` |

@@ -90,7 +90,14 @@ import auth_profile as auth_profiles
 import forge
 import frontend_preset
 from forge import failed_run_marker
-from issue_domain import classify as classify_domain, detect as detect_domain, domain_catalog, file_targets, selection
+from issue_domain import (
+    classify as classify_domain,
+    codebase_wide,
+    detect as detect_domain,
+    domain_catalog,
+    file_targets,
+    selection,
+)
 from issue_scope import ScopeDecision, classify_issue, declared_scope, documentation_only, widen
 from llm_client import LLMClient
 from project_layout import (
@@ -1242,9 +1249,11 @@ def node_detect_domain(state: IssueState) -> dict:
     run continues unchanged.  Otherwise an earlier human answer to Nesti's
     question wins, then issue_domain.detect (every stated domain plus every
     domain owning a named route), then the planner classification (accepted
-    only when exactly one domain is plausible).  A frontend-scope issue, or one
-    whose only targets are explicit file paths outside every domain, skips the
-    decision; for a frontend scope node_plan decides it after planning when the
+    only when exactly one domain is plausible).  A frontend-scope issue, one
+    whose only targets are explicit file paths outside every domain, or a
+    codebase-wide request (issue_domain.codebase_wide, or the planner's
+    ``codebase_wide`` mark in that classification) skips the decision with no
+    domain filter; for a frontend scope node_plan decides it after planning when the
     planner widens the scope (``_widened_domain``), and the DOMAIN line names
     what detect would pick then.  When nothing decides, the issue gets the domain question and is
     paused; ``failure_reason`` routes to cleanup.  Logs exactly one ``DOMAIN:``
@@ -1295,6 +1304,9 @@ def node_detect_domain(state: IssueState) -> dict:
     if targets:
         log("skipped", "explicit file targets: " + ", ".join(targets))
         return {"domain": selection(catalog, [])}
+    if codebase_wide(subject, description, catalog):
+        log("skipped", "codebase-wide request")
+        return {"domain": selection(catalog, [])}
 
     answered = tool_issue_domain_answer(issue_id, names)
     if not answered["success"]:
@@ -1305,7 +1317,10 @@ def node_detect_domain(state: IssueState) -> dict:
         decision = detect_domain(subject, description, catalog)
         domains, basis = list(decision.domains), decision.basis
         if not domains and not decision.ask:
-            picked, reason = classify_domain(subject, description, catalog, _llm)
+            picked, reason, wide = classify_domain(subject, description, catalog, _llm)
+            if wide:
+                log("skipped", f"planner: codebase-wide request ({reason})")
+                return {"domain": selection(catalog, [])}
             if len(picked) == 1:
                 domains, basis = picked, f"planner: {reason}"
             else:
@@ -1588,8 +1603,9 @@ def _widened_domain(state: IssueState) -> dict:
     The domain selection for a frontend text scope the planner widened, for the code prompts.
 
     Deterministic detect first, else one planner classification accepted only for exactly
-    one plausible domain; explicit file targets or conflicting routes give none.  Never
-    asks or pauses.  Logs one ``Widened domain:`` line (the run's DOMAIN line came earlier).
+    one plausible domain; explicit file targets, conflicting routes or a codebase-wide
+    request (deterministic or marked by the planner) give none.  Never asks or pauses.
+    Logs one ``Widened domain:`` line (the run's DOMAIN line came earlier).
     """
     subject = state.get("subject", "")
     description = _issue_description(state)
@@ -1602,9 +1618,13 @@ def _widened_domain(state: IssueState) -> dict:
         targets = file_targets(subject, description, catalog)
         if targets:
             basis = "explicit file targets: " + ", ".join(targets)
+        elif codebase_wide(subject, description, catalog):
+            basis = "codebase-wide request"
         else:
-            picked, reason = classify_domain(subject, description, catalog, _llm)
-            if len(picked) == 1:
+            picked, reason, wide = classify_domain(subject, description, catalog, _llm)
+            if wide:
+                basis = f"planner: codebase-wide request ({reason})"
+            elif len(picked) == 1:
                 domains, basis = picked, f"planner: {reason}"
             else:
                 basis = (reason if not picked and reason.startswith("classification failed")
