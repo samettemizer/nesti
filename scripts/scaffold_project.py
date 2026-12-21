@@ -42,7 +42,7 @@ def _adopt_tree(path: Path, ref: Path) -> None:
             for name in dirs + files:
                 os.chown(os.path.join(top, name), st.st_uid, st.st_gid, follow_symlinks=False)
     except OSError as exc:
-        print(f"Warning: {path} keeps the container's owner: {exc}", file=sys.stderr)
+        logger.warning("%s keeps the container's owner: %s", path, exc)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -57,14 +57,14 @@ def main(argv: list[str] | None = None) -> int:
         root = project_layout.project_root()
         spa = project_layout.app_mode() == "spa"
     except (LayoutError, ValueError) as exc:
-        print(f"Scaffold refused: {exc}", file=sys.stderr)
+        logger.error("Scaffold refused: %s", exc)
         return 1
     spa_dir = spa_dir_for(SCAFFOLD_BACKEND_DIR)
     backend = root / SCAFFOLD_BACKEND_DIR
     created = [backend, root / spa_dir] if spa else [backend]
     existing = [path.name for path in created if os.path.lexists(path)]
     if existing:
-        print(f"Scaffold refused: {', '.join(existing)}/ already exists in {root}", file=sys.stderr)
+        logger.error("Scaffold refused: %s/ already exists in %s", ", ".join(existing), root)
         return 1
 
     error = ""
@@ -72,16 +72,16 @@ def main(argv: list[str] | None = None) -> int:
     if not result["success"]:
         error = f"Laravel bootstrap failed: {result['error']}"
     else:
-        print(result["result"]["reason"])
+        logger.info(result["result"]["reason"])
         if spa:
             profile = auth_profile.resolve(backend, SCAFFOLD_BACKEND_DIR, None)
             starter = tool_starter_kit(str(root), SCAFFOLD_BACKEND_DIR, spa_dir, profile)
             if starter["success"]:
-                print(starter["result"]["reason"])
+                logger.info(starter["result"]["reason"])
             else:
                 error = f"starter kit failed: {starter['error']}"
     if error:
-        print(error, file=sys.stderr)
+        logger.error(error)
         for path in created:
             shutil.rmtree(path, ignore_errors=True)
         return 1

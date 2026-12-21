@@ -301,6 +301,7 @@ python tests/test_graph_smoke.py   # offline smoke tests (no Docker, no network)
 python tests/test_plugins.py
 python tests/test_projects.py
 python tests/test_update.py
+python tests/test_install_scaffold.py
 python test_live_laravel.py        # live integration tests (needs Docker + network)
 ```
 

@@ -553,16 +553,18 @@ checkout_empty() (
     done
 )
 SCAFFOLD_MESSAGE="feat: initial Nesti orchestrator setup"
-# scaffold_commit BRANCH LOGIN HOST: commits the scaffold (an unborn HEAD becomes BRANCH); without a configured
-# git identity (a guessed one does not count) the token owner LOGIN commits, passed per command and never saved.
+# scaffold_commit BRANCH LOGIN HOST: commits the scaffold (an unborn HEAD becomes BRANCH). A missing user.name,
+# or a missing user.email and EMAIL, is filled with the token owner LOGIN, per command and never saved: git
+# would otherwise guess it from the account and host name. GIT_*/author.*/committer.* settings still win.
 scaffold_commit() {
     local identity=()
     if ! git -C "$PROJECT_CHECKOUT" rev-parse -q --verify HEAD >/dev/null; then
         git -C "$PROJECT_CHECKOUT" symbolic-ref HEAD "refs/heads/$1" || return
     fi
-    if ! git -c user.useConfigOnly=true -C "$PROJECT_CHECKOUT" var GIT_AUTHOR_IDENT >/dev/null 2>&1 \
-        || ! git -c user.useConfigOnly=true -C "$PROJECT_CHECKOUT" var GIT_COMMITTER_IDENT >/dev/null 2>&1; then
-        identity=(-c "user.name=$2" -c "user.email=$2@users.noreply.$3")
+    # `|| :`: an unset key exits 1, which would fire the ERR trap inside the command substitution (bash 3.2).
+    [ -n "$(git -C "$PROJECT_CHECKOUT" config --get user.name || :)" ] || identity=(-c "user.name=$2")
+    if [ -z "${EMAIL-}" ] && [ -z "$(git -C "$PROJECT_CHECKOUT" config --get user.email || :)" ]; then
+        identity+=(-c "user.email=$2@users.noreply.$3")
     fi
     git -C "$PROJECT_CHECKOUT" add -A || return
     git ${identity[@]+"${identity[@]}"} -C "$PROJECT_CHECKOUT" commit -q -m "$SCAFFOLD_MESSAGE"

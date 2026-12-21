@@ -409,6 +409,9 @@ test_live_laravel.py         opt-in real-container proof (Docker + network)
     line) and goes to cleanup before any branch, bootstrap or LLM call. A
     trusted comment newer than the latest failed-run marker makes the issue
     pending again.
+43. **Every issue is written in English** — title, body and comments, on
+    `samettemizer/nesti` and through Nesti's tools (`issue_create`,
+    `scripts/seed_live_issues.py`), whatever language the conversation is in.
 
 ---
 

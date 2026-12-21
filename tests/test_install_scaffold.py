@@ -26,6 +26,8 @@ _TMP = tempfile.TemporaryDirectory(prefix="nesti-install-scaffold-")
 BASE = Path(_TMP.name)
 INSTALLER = (REPO / "install.sh").read_text()
 FUNCTIONS = INSTALLER[INSTALLER.index("git_https() {"):INSTALLER.index('if [ "$NESTI_FORGE" = github ]; then\n    GIT_REMOTE=')]
+# install.sh's own ERR trap: a false "failed during" line on a successful step is a bug too.
+ERR_TRAP = next(line for line in INSTALLER.splitlines() if line.startswith("trap ") and line.endswith(" ERR"))
 SUBJECT = "feat: initial Nesti orchestrator setup"
 
 # No configured identity: Git could still guess one from the account name and host name.
@@ -51,7 +53,7 @@ def git(cwd, *args, env=None):
 def shell(body, env=None, **variables):
     """Run *body* after install.sh's checkout functions with *variables* set; → CompletedProcess."""
     assignments = "".join("%s=%s\n" % (name, shlex_quote(value)) for name, value in variables.items())
-    script = 'set -Eeuo pipefail\n%s%s\n%s' % (assignments, FUNCTIONS, body)
+    script = 'set -Eeuo pipefail\nSTEP="project scaffold"\n%s\n%s%s\n%s' % (ERR_TRAP, assignments, FUNCTIONS, body)
     return subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env or GIT_ENV)
 
 
@@ -108,7 +110,8 @@ checkout = scaffolded_clone(remote, "empty-checkout")
 result = shell('scaffold_commit main nesti-bot github.com\nscaffold_push main',
                PROJECT_CHECKOUT=checkout, GIT_REMOTE=remote, GIT_FORGE_URL="", GIT_CREDENTIAL="")
 log = git(remote, "log", "main", "--format=%s|%an <%ae>") if result.returncode == 0 else ""
-check(result.returncode == 0 and log == "%s|nesti-bot <nesti-bot@users.noreply.github.com>" % SUBJECT,
+check(result.returncode == 0 and log == "%s|nesti-bot <nesti-bot@users.noreply.github.com>" % SUBJECT
+      and "failed during" not in result.stderr,
       "the empty remote gains main with the one initial commit; no git identity → the token owner's noreply identity")
 check(git(checkout, "symbolic-ref", "--short", "HEAD") == "main",
       "the unborn local branch (init.defaultBranch master) becomes the configured default branch")
@@ -122,9 +125,25 @@ checkout = scaffolded_clone(remote, "guessed-checkout")
 result = shell('scaffold_commit main nesti-bot github.com',
                env=dict(GIT_ENV, GIT_AUTHOR_NAME="Dev", GIT_COMMITTER_NAME="Dev"),
                PROJECT_CHECKOUT=checkout, GIT_REMOTE=remote, GIT_FORGE_URL="", GIT_CREDENTIAL="")
-check(result.returncode == 0 and git(checkout, "log", "--format=%ae|%ce")
-      == "nesti-bot@users.noreply.github.com|nesti-bot@users.noreply.github.com",
-      "only a name, no configured e-mail: a guessed identity does not count, the noreply e-mail is used")
+check(result.returncode == 0 and "failed during" not in result.stderr and git(checkout, "log", "--format=%an|%cn|%ae|%ce")
+      == "Dev|Dev|nesti-bot@users.noreply.github.com|nesti-bot@users.noreply.github.com",
+      "names from GIT_*_NAME, no configured e-mail: the names stay, the noreply e-mail replaces a guessed one")
+
+checkout = scaffolded_clone(bare_remote("email-env"), "email-env-checkout")
+result = shell('scaffold_commit main nesti-bot github.com', env=dict(GIT_ENV, EMAIL="dev@example.invalid"),
+               PROJECT_CHECKOUT=checkout)
+check(result.returncode == 0 and "failed during" not in result.stderr and git(checkout, "log", "--format=%an|%cn|%ae|%ce")
+      == "nesti-bot|nesti-bot|dev@example.invalid|dev@example.invalid",
+      "an e-mail only in EMAIL counts as configured; only the missing name is filled")
+
+named = BASE / "gitconfig-named"
+named.write_text("[init]\n\tdefaultBranch = master\n[user]\n\tname = Configured Dev\n")
+checkout = scaffolded_clone(bare_remote("named"), "named-checkout")
+result = shell('scaffold_commit main nesti-bot gitlab.example.com', env=dict(GIT_ENV, GIT_CONFIG_GLOBAL=str(named)),
+               PROJECT_CHECKOUT=checkout)
+check(result.returncode == 0 and "failed during" not in result.stderr and git(checkout, "log", "--format=%an|%cn|%ae|%ce")
+      == "Configured Dev|Configured Dev|nesti-bot@users.noreply.gitlab.example.com|nesti-bot@users.noreply.gitlab.example.com",
+      "user.name configured, no e-mail: the configured name stays, only the noreply e-mail is added")
 
 checkout = scaffolded_clone(bare_remote("hooked"), "hooked-checkout")
 hook = checkout / ".git" / "hooks" / "pre-commit"
