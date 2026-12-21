@@ -419,6 +419,15 @@ test_live_laravel.py         opt-in real-container proof (Docker + network)
 43. **Every issue is written in English** — title, body and comments, on
     `samettemizer/nesti` and through Nesti's tools (`issue_create`,
     `scripts/seed_live_issues.py`), whatever language the conversation is in.
+44. **No target-project vocabulary in Nesti's codebase.** Words and phrases
+    that belong only to the repository Nesti works on (`NESTI_PROJECT_PATH`)
+    and mean nothing to Nesti itself — its specific module or domain names,
+    specialised variable, method or class names, brand, person or sample-data
+    names — never enter Nesti's code, tests, fixtures, prompts, docs or commit
+    messages. Tests and examples use neutral placeholders (`Foo`/`Bar`,
+    `OldBrand`/`NewBrand`). Generic words almost every project has — Auth,
+    Authentication, Authorization, User(s), Member(s), Role(s), Permission(s),
+    Domain, Session and the like — are not covered.
 
 ---
 
