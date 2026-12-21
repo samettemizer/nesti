@@ -327,6 +327,8 @@ class PrimeVueGoldenTests(unittest.TestCase):
         with patch.object(nodes._llm, "apply_provider_priority"), \
                 patch.object(nodes, "tool_issue_set_status", return_value={"success": True, "result": {}}), \
                 patch.object(nodes, "tool_gitlab_clone", side_effect=clone), \
+                patch.object(nodes, "tool_gitlab_open_branch",
+                             return_value={"success": True, "result": {"branch_name": "", "mr_url": ""}}), \
                 patch.object(nodes, "tool_issue_pause_with_note", side_effect=pause):
             result = nodes.node_setup({"issue_id": 42, "subject": ISSUE["subject"]})
         return {"notes": notes, "failure_reason": result.get("failure_reason", "")}

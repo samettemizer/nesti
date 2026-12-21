@@ -50,7 +50,7 @@ frontend_runner.py           Vitest + Playwright sandboxes
 gitlab_issues_client.py      issue intake + label lock; gitlab_client.py: repo + MR
 github_issues_client.py      GitHub counterpart (NESTI_FORGE=github): labels only via POST/DELETE …/labels,
                              trusted = OWNER/MEMBER/COLLABORATOR authors, 65,536-char note fit keeping the marker;
-                             github_client.py: repo + PR (422 "already exists" → the open PR, body fitted),
+                             github_client.py: repo + PR (422 "already exists" → the open PR gets the new body, fitted),
                              pull_request_event + deliver_event: signed GitHub pull_request webhook for plugins
 forge.py                     forge client Protocols + factory (NESTI_FORGE, default gitlab), display words
                              (term), failed_run_marker, acted-on project: .env (orchestrator) or the MCP
@@ -58,7 +58,8 @@ forge.py                     forge client Protocols + factory (NESTI_FORGE, defa
                              every per-issue Redis key; pr_ready_event(): the forge's plugin PR event ("" on GitLab)
 git_auth.py                  forge-neutral git auth: per-call http.extraHeader env (never in the remote
                              URL / .git/config) + credential redaction of git error text; GitRepoClient:
-                             the clone/branch/verified-push flow both repo clients share
+                             the clone/branch/verified-push flow both repo clients share, incl. the checkout
+                             and leased fast-forward of an issue branch under an open MR/PR (revision run)
 skill_catalog.py             offline corpus selection; skill_loader.py: issue URLs
 skill_concepts.py            neutral UI concept map: PrimeVue/Mantine slugs, Mantine aliases + planner vocabulary
 embedding.py, vector_store.py, semantic_cache.py   vector memory
@@ -384,6 +385,18 @@ test_live_laravel.py         opt-in real-container proof (Docker + network)
     Authentication" section for a non-standard backend), never a gate. A failed
     bootstrap or starter kit pauses the issue with one note (one `BOOTSTRAP:`
     line) and goes to cleanup; it never returns to the pending pool.
+42. **A reopened issue under an open MR/PR revises that MR/PR, never opens a
+    second one.** `node_setup` checks out the issue's `feature/issue-<id>-*`
+    branch that has an open MR/PR before reading the layout (one `REVISION:`
+    line); the trusted comments after Nesti's latest "opened/updated MR|PR" note
+    (else after its first failed-run note) reach the plan and code prompts as
+    follow-up comments, never the failed-run marker. `node_commit` pushes a
+    fast-forward leased to the observed head (a head the run did not start from
+    raises `OpenMergeRequestError`; never a force push over an open MR/PR),
+    gives the MR/PR the new description through the forge API (no LLM call),
+    re-sends the plugin event and closes the issue with an "updated" note. A
+    trusted comment newer than the latest failed-run marker makes the issue
+    pending again.
 
 ---
 
@@ -396,7 +409,8 @@ test_live_laravel.py         opt-in real-container proof (Docker + network)
 | `graph/nodes.py` | `llm_client.py` | `generate_plan/code(system, user, messages=None)` → `str` |
 | `graph/nodes.py` | `issue_scope.py` | `classify_issue()` / `declared_scope()` never raise; scope ∈ `backend`\|`frontend`\|`fullstack` |
 | `graph/nodes.py` | `issue_domain.py` | `domain_catalog()` → `dict`, `None` without a domain architecture; `detect()` → `DomainDecision(domains: tuple, ask, basis)`; `file_targets()` → `list[str]` of explicit file targets outside every domain, `[]` when a domain, route or domain-owned/ambiguous PHP path is named; `classify(..., llm)` → `(list[str], str)`, never raises; `selection(catalog, names)` → `{root, layers, names, selected, route_files, foreign_route_files}` |
-| `graph/nodes.py` | `prompt_builder.py` | `build_plan_prompt(..., scope, scope_evidence, auth_profile, plugin_skills)` / `build_code_prompt(..., scope, auth_profile, plugin_skills)` → `(system, user)`; `auth_profile` is `auth_profile.prompt_block()` text, `""` for a standard backend |
+| `graph/nodes.py` | `prompt_builder.py` | `build_plan_prompt(..., scope, scope_evidence, auth_profile, plugin_skills, followups, open_mr_url)` / `build_code_prompt(..., scope, auth_profile, plugin_skills, followups, open_mr_url)` → `(system, user)`; `auth_profile` is `auth_profile.prompt_block()` text, `""` for a standard backend |
+| `graph/nodes.py` | `graph/tools.py` | `tool_gitlab_open_branch(repo_path, issue_id)` → `{"success", "result": {branch_name, mr_url}}`, both `""` when no issue branch has an open MR/PR; `tool_issue_followups(issue_id)` → `{"success", "result": list[str]}` (rule 42); `tool_gitlab_open_mr(...)` gives an MR/PR already open for the branch the new description and returns it |
 | `graph/nodes.py` | `auth_profile.py` | `resolve(backend, backend_dir, llm=None)` → profile dict `{standard, status: deterministic\|llm\|cached\|unresolved, reason, model, driver, api_prefix, routes, login_fields, spa, sources, fingerprint}`, never raises, ≤2 `llm.generate_plan` calls (only with `llm`, non-standard, a sign-in route and no matching resolved record); every non-standard profile written to `state/auth_profile.json`; `prompt_block(profile)` / `summary(profile)` → `str` |
 | `graph/nodes.py` | `graph/tools.py` | `tool_starter_kit(repo_path, backend_dir, spa_dir, auth_profile=None)` → `{"success", "result": {variant, backend: bool, files, reason}}`; `backend` False = SPA-only starter (non-standard profile), no backend file touched |
 | `graph/nodes.py` | `conversation_store.py` | `append()` → updated `list[dict]` |

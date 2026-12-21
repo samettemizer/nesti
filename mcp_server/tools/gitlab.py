@@ -44,6 +44,7 @@ def gitlab_open_merge_request(
 ) -> dict:
     """
     Open a GitLab Merge Request / GitHub Pull Request (MR/PR) from branch_name
-    into the default branch. Returns the MR/PR web_url on success.
+    into the default branch; an MR/PR already open for branch_name gets this
+    description instead. Returns the MR/PR web_url on success.
     """
     return tool_gitlab_open_mr(branch_name, issue_id, subject, description)

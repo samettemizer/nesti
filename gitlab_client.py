@@ -59,7 +59,10 @@ class GitLabClient(git_auth.GitRepoClient):
         subject: str,
         description: str = "",
     ) -> dict | None:
-        """Open a GitLab Merge Request and return the MR dict, or None on failure."""
+        """
+        Open a GitLab Merge Request and return the MR dict, or None on failure.
+        A branch with an open MR (409) gives that MR the new description (a revision run) and returns it.
+        """
         encoded_path = requests.utils.quote(self.project_path, safe="")
         url = f"{self.gitlab_url}/api/v4/projects/{encoded_path}/merge_requests"
         # "Closes #N" is a GitLab closing keyword: it cross-links the MR to the
@@ -78,6 +81,13 @@ class GitLabClient(git_auth.GitRepoClient):
             mr = response.json()
             logger.info("Merge Request opened: %s", mr.get("web_url"))
             return mr
+        if response.status_code == 409 and (mr := self._open_mr(branch_name)):
+            updated = self._session.put(f"{url}/{mr['iid']}", json={"description": payload["description"]},
+                                        timeout=30)
+            updated.raise_for_status()
+            mr = {**mr, **updated.json()}
+            logger.info("Merge Request updated: %s", mr.get("web_url"))
+            return mr
         logger.error(
             "Failed to open MR – HTTP %s: %s",
             response.status_code,
@@ -94,6 +104,11 @@ class GitLabClient(git_auth.GitRepoClient):
 
     def _open_merge_request_url(self, branch_name: str) -> str | None:
         """web_url of an open merge request from *branch_name*, or None."""
+        mr = self._open_mr(branch_name)
+        return mr["web_url"] if mr else None
+
+    def _open_mr(self, branch_name: str) -> dict | None:
+        """The open merge request from *branch_name*, or None; raises when the lookup fails or the MR has no link."""
         encoded_path = requests.utils.quote(self.project_path, safe="")
         response = self._session.get(
             f"{self.gitlab_url}/api/v4/projects/{encoded_path}/merge_requests",
@@ -104,8 +119,7 @@ class GitLabClient(git_auth.GitRepoClient):
         mrs = response.json()
         if not mrs:
             return None
-        url = mrs[0].get("web_url")
-        if not url:
+        if not mrs[0].get("web_url"):
             # An open MR without its link must stop the run, never fall through to a force push.
             raise RuntimeError(f"Open {forge.term('mr')} from {branch_name} has no web_url; not pushing.")
-        return url
+        return mrs[0]

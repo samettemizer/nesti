@@ -73,7 +73,7 @@ import git
 
 from graph.state import IssueState
 from graph.tools import (
-    tool_skill_fetch, tool_gitlab_clone, tool_gitlab_create_branch,
+    tool_skill_fetch, tool_gitlab_clone, tool_gitlab_create_branch, tool_gitlab_open_branch, tool_issue_followups,
     tool_docker_run_tests, tool_gitlab_commit_and_push, tool_gitlab_open_mr,
     tool_issue_set_status, tool_detect_stack, tool_vitest_run_tests,
     tool_playwright_run_tests, tool_laravel_bootstrap, tool_openapi_export, tool_starter_kit,
@@ -1106,6 +1106,10 @@ def node_setup(state: IssueState) -> dict:
     A clone whose Laravel app renders its own frontend (rule 31) gets one
     refusal note and a pause, logs one ``UNSUPPORTED:`` line and goes to
     cleanup before the branch, bootstrap and any LLM call.
+
+    An issue branch under an open MR/PR is checked out before the layout is
+    read (a revision run: ``open_mr_url``, one ``REVISION:`` line); the trusted
+    comments since Nesti's last MR/PR note become ``followups`` for the prompts.
     """
     logger.debug("→ node_setup")
     issue_id = state["issue_id"]
@@ -1135,6 +1139,11 @@ def node_setup(state: IssueState) -> dict:
     if not cloned["success"]:
         shutil.rmtree(workspace, ignore_errors=True)
         raise RuntimeError(f"Repository clone failed: {cloned['error']}")
+    # Before the layout: the open MR/PR's branch may carry the scaffold or SPA the first run added.
+    reopened = tool_gitlab_open_branch(repo_path, issue_id)
+    if not reopened["success"]:
+        shutil.rmtree(workspace, ignore_errors=True)
+        raise RuntimeError(f"Open {forge.term('mr')} lookup failed: {reopened['error']}")
 
     try:
         layout = clone_layout(Path(repo_path))
@@ -1151,18 +1160,29 @@ def node_setup(state: IssueState) -> dict:
         shutil.rmtree(workspace, ignore_errors=True)
         raise RuntimeError(f"Project layout: {exc}") from exc
 
-    branched = tool_gitlab_create_branch(repo_path, issue_id, subject)
-    if not branched["success"]:
-        shutil.rmtree(workspace, ignore_errors=True)
-        raise RuntimeError(f"Branch creation failed: {branched['error']}")
+    branch_name, open_mr_url = reopened["result"]["branch_name"], reopened["result"]["mr_url"]
+    if not branch_name:
+        branched = tool_gitlab_create_branch(repo_path, issue_id, subject)
+        if not branched["success"]:
+            shutil.rmtree(workspace, ignore_errors=True)
+            raise RuntimeError(f"Branch creation failed: {branched['error']}")
+        branch_name = branched["result"]["branch_name"]
 
-    branch_name = branched["result"]["branch_name"]
+    followups = tool_issue_followups(issue_id)
+    if not followups["success"]:
+        shutil.rmtree(workspace, ignore_errors=True)
+        raise RuntimeError(f"Follow-up comment lookup failed: {followups['error']}")
+    if open_mr_url:
+        logger.info(f"REVISION: %s · {forge.term('forge')} issue #%s · %d follow-up comment(s)",
+                    open_mr_url, issue_id, len(followups["result"]))
     logger.debug("← node_setup (workspace=%s, branch=%s)", workspace, branch_name)
     return {
         "workspace": workspace,
         "repo_path": repo_path,
         "base_sha": cloned["result"]["head_sha"],
         "branch_name": branch_name,
+        "open_mr_url": open_mr_url,
+        "followups": followups["result"],
         "layout": layout,
     }
 
@@ -1600,7 +1620,8 @@ def node_plan(state: IssueState) -> dict:
     logger.info("Step 1 – Generating plan for issue #%s …", issue_id)
 
     subject = state.get("subject", "")
-    description = state["issue"].get("description", "") or ""
+    followups = state.get("followups") or []
+    description = "\n\n".join([state["issue"].get("description", "") or "", *followups])
     issue_text = f"{subject}\n{description}"
     decision = classify_issue(subject, description)
     plugins = tool_plugin_skills()
@@ -1670,6 +1691,8 @@ def node_plan(state: IssueState) -> dict:
         auth_profile=auth_profiles.prompt_block(state.get("auth_profile")),
         plugin_skills=plugin_skills,
         scope_evidence=decision.evidence(),
+        followups=followups,
+        open_mr_url=state.get("open_mr_url", ""),
         metrics=metrics,
     )
     messages = [{"role": "user", "content": user_prompt}]
@@ -1735,7 +1758,8 @@ def node_code(state: IssueState) -> dict:
     haystack = (
         f"{state.get('subject', '')}\n"
         f"{state['issue'].get('description', '') or ''}\n"
-        f"{state.get('plan', '')}"
+        + "".join(f"{comment}\n" for comment in state.get("followups") or [])
+        + f"{state.get('plan', '')}"
     )
     components, topics = _CODE_CATALOG_LIMITS.get(scope, _CODE_CATALOG_LIMITS["fullstack"])
     catalog_skills = _select_catalog_skills(
@@ -1813,6 +1837,8 @@ def node_code(state: IssueState) -> dict:
         app_facts=state.get("app_facts", ""),
         auth_profile=auth_profiles.prompt_block(state.get("auth_profile")),
         plugin_skills=state.get("plugin_skills") or [],
+        followups=state.get("followups") or [],
+        open_mr_url=state.get("open_mr_url", ""),
         metrics=metrics,
     )
     base_user_chars = len(user_prompt)
@@ -2200,13 +2226,17 @@ def _notify_plugins(issue_id: int, subject: str, mr: dict) -> None:
 
 
 def node_commit(state: IssueState) -> dict:
-    """Commit, push, open MR, close the issue, notify plugin subscribers, drop the history."""
+    """
+    Commit, push, open MR, close the issue, notify plugin subscribers, drop the history.
+    A revision run (``open_mr_url``) fast-forwards the open MR/PR and gives it the new description instead.
+    """
     logger.debug("→ node_commit")
     issue_id = state["issue_id"]
     subject = state.get("subject", f"issue-{issue_id}")
+    revised = bool(state.get("open_mr_url"))
 
     commit_message = (
-        f"feat: resolve issue #{issue_id} – {subject}\n\n"
+        f"{'fix: revise' if revised else 'feat: resolve'} issue #{issue_id} – {subject}\n\n"
         f"Automated implementation by Nesti developer.\n"
         f"Closes #{issue_id}"
     )
@@ -2291,7 +2321,7 @@ def node_commit(state: IssueState) -> dict:
     if not dropped["success"]:
         logger.warning("Issue #%s: %s – a restart could requeue it if the close fails.", issue_id, dropped["error"])
     tool_issue_set_status(
-        issue_id, "closed", note=f"Nesti developer opened {forge.term('mr')}: {mr_url}"
+        issue_id, "closed", note=f"Nesti developer {'updated' if revised else 'opened'} {forge.term('mr')}: {mr_url}"
         + (f"\n\n{state['frontend_note']}" if state.get("frontend_note") else ""),
     )
     _notify_plugins(issue_id, subject, mr["result"].get("mr") or {})

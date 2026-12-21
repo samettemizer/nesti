@@ -333,6 +333,33 @@ def tool_issue_notes(issue_id: int) -> dict:
         return _err(exc)
 
 
+_CHANGE_NOTE_RE = re.compile(r"^Nesti developer (?:opened|updated) (?:MR|PR): ")
+
+
+def tool_issue_followups(issue_id: int) -> dict:
+    """
+    Trusted comments by anyone but Nesti posted after its latest "opened/updated MR|PR" note on
+    *issue_id*, else after its first failed-run note; oldest first.  Graph-internal.
+    result: list[str], [] without such a note.
+    """
+    try:
+        client = forge.issue_client()
+        user_id = client.current_user_id()
+        notes = client.list_notes(issue_id)
+        mine = [n for n in notes if n.get("author_id") == user_id]
+        anchor = next((n["id"] for n in reversed(mine) if _CHANGE_NOTE_RE.match(n.get("body") or "")), None)
+        if anchor is None:
+            anchor = next((n["id"] for n in mine if forge.FAILED_RUN_RE.search(n.get("body") or "")), None)
+        if anchor is None:
+            return _ok([])
+        return _ok([n["body"].strip() for n in notes
+                    if n.get("trusted") is True and n.get("author_id") != user_id and n["id"] > anchor
+                    and (n.get("body") or "").strip()])
+    except Exception as exc:  # pylint: disable=broad-except
+        logger.warning("tool_issue_followups(%s) failed: %s", issue_id, exc)
+        return _err(exc)
+
+
 def tool_issue_domain_answer(issue_id: int, options: list[str]) -> dict:
     """
     The domains a human named in reply to Nesti's latest domain question on
@@ -585,6 +612,20 @@ def tool_gitlab_create_branch(repo_path: str, issue_id: int, subject: str) -> di
         return _err(exc)
 
 
+def tool_gitlab_open_branch(repo_path: str, issue_id: int) -> dict:
+    """
+    Check out the issue's branch under an open MR/PR (a revision run).  Graph-internal.
+    result: {"branch_name": str, "mr_url": str}; both "" when no issue branch has one.
+    """
+    try:
+        found = forge.repo_client().checkout_open_branch(git.Repo(repo_path), issue_id)
+        branch_name, mr_url = found or ("", "")
+        return _ok({"branch_name": branch_name, "mr_url": mr_url})
+    except Exception as exc:  # pylint: disable=broad-except
+        logger.warning("tool_gitlab_open_branch(%s) failed: %s", repo_path, exc)
+        return _err(exc)
+
+
 def tool_gitlab_commit_and_push(repo_path: str, branch_name: str, message: str) -> dict:
     """
     Stage all, commit, push.  result: {"pushed": bool}.
@@ -605,7 +646,10 @@ def tool_gitlab_commit_and_push(repo_path: str, branch_name: str, message: str) 
 
 
 def tool_gitlab_open_mr(branch_name: str, issue_id: int, subject: str, description: str) -> dict:
-    """Open a Merge Request (GitLab) or Pull Request (GitHub).  result: {"mr_url": str, "mr": dict}."""
+    """
+    Open a Merge Request (GitLab) or Pull Request (GitHub); one already open for the branch gets
+    *description* instead.  result: {"mr_url": str, "mr": dict}.
+    """
     try:
         mr = forge.repo_client().open_merge_request(
             branch_name=branch_name,

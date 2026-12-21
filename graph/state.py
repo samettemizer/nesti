@@ -76,6 +76,8 @@ class IssueState(TypedDict, total=False):
     app_facts: str                     # Laravel Boost app info + schema summary at HEAD; prompts only, never a gate
     auth_profile: dict                 # node_bootstrap: auth_profile.resolve() of the backend; starter kit + prompts only, never a gate
     branch_name: str                   # git branch
+    open_mr_url: str                   # node_setup: the open MR/PR the branch is under (a revision run); "" otherwise
+    followups: list[str]               # node_setup: trusted comments after Nesti's last MR/PR (else first failed-run) note
     workspace: str                     # tempdir path
 
     # ── Conversation ───────────────────────────────────────────────────────

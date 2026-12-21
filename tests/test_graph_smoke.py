@@ -241,6 +241,9 @@ def patch_tools(docker_outcomes, code_responses, plan_exc=None, code_exc_first=F
 
     nodes.tool_gitlab_create_branch = lambda repo_path, issue_id, subject: {
         "success": True, "result": {"branch_name": f"feature/issue-{issue_id}-test"}}
+    nodes.tool_gitlab_open_branch = lambda repo_path, issue_id: {
+        "success": True, "result": {"branch_name": "", "mr_url": ""}}
+    nodes.tool_issue_followups = lambda issue_id: {"success": True, "result": []}
 
     def fake_push(repo_path, branch_name, message):
         calls["pushes"].append(message)
@@ -403,6 +406,51 @@ check(os.path.isfile(os.path.join(f["repo_path"], "src", "Hello.php")) is False,
       "repo files gone with workspace")
 check("## Summary" in calls["mrs"][0] and "OK (2 tests" in calls["mrs"][0],
       "MR description has plan + test output")
+
+# ═════ Scenario 1b: a reopened issue under its open MR revises that MR ═════
+print("\n── Scenario 1b: revision of an open MR ──")
+reset_calls(161)
+patch_tools(docker_outcomes=[True], code_responses=[GOOD_CODE])
+_new_branches = []
+nodes.tool_gitlab_open_branch = lambda repo_path, issue_id: {
+    "success": True, "result": {"branch_name": "feature/issue-161-old-title", "mr_url": "https://gitlab.example/mr/161"}}
+nodes.tool_gitlab_create_branch = lambda *a: _new_branches.append(a) or {"success": False, "error": "unexpected"}
+nodes.tool_issue_followups = lambda issue_id: {"success": True, "result": ["Put the links on new lines."]}
+f = compiled.invoke(initial(161), config={"recursion_limit": 60})
+check(f["branch_name"] == "feature/issue-161-old-title" and not _new_branches
+      and f["mr_url"] == "https://gitlab.example/mr/161", "the open MR's branch is worked on; no new branch")
+check(all("Put the links on new lines." in p and "open MR https://gitlab.example/mr/161" in p
+          for p in calls["plan_prompts"] + calls["code_prompts"]),
+      "plan and code prompts carry the follow-up comment and the MR the branch already implements")
+check(calls["pushes"][0].startswith("fix: revise issue #161")
+      and calls["issues"][-1][1:] == ("closed", "Nesti developer updated MR: https://gitlab.example/mr/161"),
+      "the revision is committed as such and the issue closes with an 'updated MR' note")
+
+from types import SimpleNamespace  # noqa: E402
+import graph.tools as _followup_tools  # noqa: E402
+
+
+def _followups(notes, user_id=1):
+    client = SimpleNamespace(current_user_id=lambda: user_id, list_notes=lambda issue_id: notes)
+    with patch.object(_followup_tools.forge, "issue_client", lambda: client):
+        return _followup_tools.tool_issue_followups(17)["result"]
+
+
+def _note(note_id, body, author=2, trusted=True):
+    return {"id": note_id, "author_id": author, "body": body, "trusted": trusted}
+
+
+_marker = nodes.failed_run_marker("s", "d", "h")
+check(_followups([_note(1, "early"), _note(2, "Nesti developer opened PR: https://x/pull/18", 1),
+                  _note(3, " add note and links as new lines. "), _note(4, f"crashed\n\n{_marker}", 1),
+                  _note(5, "stranger", trusted=False), _note(6, "again")])
+      == ["add note and links as new lines.", "again"],
+      "follow-ups: trusted human comments after Nesti's latest PR note; Nesti's own and untrusted ones skipped")
+check(_followups([_note(1, "first"), _note(2, f"failed\n\n{_marker}", 1), _note(3, "clarified"),
+                  _note(4, f"failed\n\n{_marker}", 1), _note(5, "more")]) == ["clarified", "more"],
+      "without a PR note the follow-ups start at Nesti's first failed-run note")
+check(_followups([_note(1, "question answer"), _note(2, "Nesti developer: no files were generated.", 1)]) == [],
+      "no PR note and no failed-run note: no follow-ups")
 
 # ═════ Scenario 2: tests always fail → 3 attempts → failure path ═════
 print("\n── Scenario 2: exhausted attempts → failure ──")
@@ -4059,6 +4107,37 @@ with tempfile.TemporaryDirectory(prefix="nesti-g0b-") as _root, \
     check(_get.call_args.kwargs["params"] == {"source_branch": _branch, "state": "opened"},
           "the open-MR lookup asks GitLab for open MRs from the issue branch")
 
+# Revision run: the open MR's branch is checked out, fast-forwarded and given the new description.
+with tempfile.TemporaryDirectory(prefix="nesti-g0b-") as _root, \
+        patch.dict(os.environ, _g0b_env(_root, ssh=True)):
+    _bare, _client, _repo, _branch = _g0b_setup(_root)
+    _old = _g0b_leftover(_repo, _branch)
+    _repo.git.checkout("main")
+    _repo.git.branch("-D", _branch)
+    _repo.git.fetch("origin")
+    _url = "https://gitlab.test/acme/shop/-/merge_requests/7"
+    _mr = {"iid": 7, "web_url": _url}
+    with patch("requests.Session.get", _g0b_mrs([_mr])), \
+            patch.object(_gt.forge, "repo_client", lambda: _client):
+        _found = _gt.tool_gitlab_open_branch(_repo.working_tree_dir, 7)
+        check(_found == {"success": True, "result": {"branch_name": _branch, "mr_url": _url}}
+              and _repo.active_branch.name == _branch and _repo.head.commit.hexsha == _old,
+              "tool_gitlab_open_branch checks out the issue branch under the open MR at its head")
+        Path(_repo.working_tree_dir, "thing.txt").write_text("revised")
+        check(_client.commit_and_push(_repo, _branch, "fix: revise")
+              and _g0b_sha(_bare, _branch) == _repo.head.commit.hexsha
+              and _repo.head.commit.parents[0].hexsha == _old,
+              "a commit on top of the open MR's head is fast-forwarded onto its branch")
+    _conflict, _updated = MagicMock(status_code=409), MagicMock(status_code=200)
+    _updated.json.return_value = {"description": "Closes #7\n\nnew"}
+    _mr_put = MagicMock(return_value=_updated)
+    with patch("requests.Session.post", MagicMock(return_value=_conflict)), \
+            patch("requests.Session.get", _g0b_mrs([_mr])), patch("requests.Session.put", _mr_put):
+        _result = _client.open_merge_request(_branch, 7, "Add thing", "new")
+    check(_result["web_url"] == _url and _mr_put.call_args.args[0].endswith("/merge_requests/7")
+          and _mr_put.call_args.kwargs["json"] == {"description": "Closes #7\n\nnew"},
+          "a 409 for the branch gives its open MR the new description and returns it")
+
 
 def _git_clone(setup):
     """A fake clone: *setup* writes the tree, then one initial commit (empty for greenfield)."""
@@ -5470,17 +5549,19 @@ _server.shutdown()
 _server.server_close()
 
 
-def commit_with_event(event_result, plugin_skills=()):
+def commit_with_event(event_result, plugin_skills=(), **extra):
     """node_commit on a GitHub PR with the PR-ready tool stubbed; (result, seen)."""
-    seen = {"order": [], "descriptions": [], "events": [], "alerts": []}
+    seen = {"order": [], "descriptions": [], "events": [], "alerts": [], "notes": [], "messages": []}
     mr = {"iid": 12, "web_url": "https://github.test/acme/shop/pull/12"}
     with patch.dict(os.environ, {"NESTI_FORGE": "github"}), \
             patch.object(nodes, "tool_gitlab_commit_and_push",
-                         lambda *a: {"success": True, "result": {"pushed": True}}), \
+                         lambda path, branch, message: seen["messages"].append(message)
+                         or {"success": True, "result": {"pushed": True}}), \
             patch.object(nodes, "tool_gitlab_open_mr", lambda **kw: seen["descriptions"].append(kw["description"])
                          or {"success": True, "result": {"mr_url": mr["web_url"], "mr": mr}}), \
             patch.object(nodes, "tool_issue_set_status",
-                         lambda issue_id, status, note="": seen["order"].append(status) or {"success": True}), \
+                         lambda issue_id, status, note="": seen["order"].append(status) or seen["notes"].append(note)
+                         or {"success": True}), \
             patch.object(nodes, "tool_plugin_pr_ready",
                          lambda number: seen["order"].append("event") or seen["events"].append(number)
                          or event_result), \
@@ -5492,7 +5573,7 @@ def commit_with_event(event_result, plugin_skills=()):
         result = nodes.node_commit({"issue_id": 12, "subject": "Add <thing>", "repo_path": "/tmp/pr-event",
                                     "branch_name": "feature/issue-12-add-thing", "plan": "p",
                                     "issue": {"subject": "Add <thing>", "description": "d"}, "run_id": "ev",
-                                    "plugin_skills": list(plugin_skills)})
+                                    "plugin_skills": list(plugin_skills), **extra})
     return result, seen
 
 
@@ -5518,6 +5599,14 @@ _r, _seen = commit_with_event({"success": True, "result": []},
 check(not _seen["alerts"] and _seen["descriptions"][0].splitlines()[1].endswith(
     f"`) · plugin skills: lazy/lazy@{_SHA_A} (level=ultra, z=1); planner/plan@{_SHA_B}"),
       "no subscription: no alert; provenance lists every snapshot skill, arguments sorted")
+check(_seen["messages"][0].startswith("feat: resolve issue #12")
+      and _seen["notes"] == ["Nesti developer opened PR: https://github.test/acme/shop/pull/12"],
+      "a first run resolves the issue and announces the opened PR")
+_r, _seen = commit_with_event({"success": True, "result": []}, open_mr_url="https://github.test/acme/shop/pull/12")
+check(_r == {"mr_url": "https://github.test/acme/shop/pull/12"} and _seen["messages"][0].startswith("fix: revise issue #12")
+      and _seen["descriptions"] and _seen["order"] == ["closed", "event"] and _seen["events"] == [12]
+      and _seen["notes"] == ["Nesti developer updated PR: https://github.test/acme/shop/pull/12"],
+      "a revision run commits a revision, updates the PR description, re-sends the plugin event, notes 'updated'")
 shutil.rmtree(PLUGIN_ROOT, ignore_errors=True)
 
 # `nesti /arch` renders the frontend card from the preset's package rows.

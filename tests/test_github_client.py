@@ -81,6 +81,9 @@ class _Session:
     def post(self, url, **kw):
         return self._call("post", url, **kw)
 
+    def patch(self, url, **kw):
+        return self._call("patch", url, **kw)
+
 
 def _setup(root, session=None):
     """An empty bare origin at <root>/acme/shop.git, cloned over file://, on an issue branch."""
@@ -201,6 +204,29 @@ with tempfile.TemporaryDirectory(prefix="nesti-g2-") as root:
               and _sha(bare, branch) == old,
               f"{'a PR without html_url' if n == 0 else 'a failed lookup'} fails closed: nothing is pushed")
 
+print("── revision of an open pull request ──")
+with tempfile.TemporaryDirectory(prefix="nesti-g2-") as root:
+    bare, client, repo, branch = _setup(root)
+    old = _leftover(repo, branch)
+    repo.git.checkout("main")
+    repo.git.branch("-D", branch)
+    for other in ("feature/issue-7-a-older", "feature/issue-77-other"):
+        repo.git.push("origin", f"main:{other}")
+    repo.git.fetch("origin")
+    url = "https://github.test/acme/shop/pull/9"
+    open_pr = _Response([{"number": 9, "html_url": url}])
+    client._session = _Session(get=[_Response([]), open_pr])
+    check(client.checkout_open_branch(repo, 7) == (branch, url) and repo.active_branch.name == branch
+          and repo.head.commit.hexsha == old and Path(repo.working_tree_dir, "old.txt").is_file(),
+          "an issue branch under an open PR is found by the issue prefix and checked out at its head")
+    client._session = _Session(get=[_Response([]), _Response([])])
+    check(client.checkout_open_branch(repo, 7) is None, "no open PR on any issue branch → None")
+    Path(repo.working_tree_dir, "thing.txt").write_text("revised")
+    client._session = _Session(get=[open_pr])
+    check(client.commit_and_push(repo, branch, "fix: revise") and _sha(bare, branch) == repo.head.commit.hexsha
+          and repo.head.commit.parents[0].hexsha == old,
+          "a commit on top of the open PR's head is fast-forwarded onto the PR branch")
+
 print("── open pull request ──")
 pr = {"number": 12, "html_url": "https://github.test/acme/shop/pull/12"}
 gh._session = _Session(post=[_Response(pr, 201)])
@@ -214,11 +240,14 @@ check(mr["web_url"] == pr["html_url"] and mr["iid"] == 12, "the PR comes back MR
 
 gh._session = _Session(post=[_Response({"message": "Validation Failed", "errors": [
     {"message": "A pull request already exists for acme:feature/issue-7-add-thing."}]}, 422)],
-    get=[_Response([pr])])
+    get=[_Response([pr])], patch=[_Response({**pr, "body": "Closes #7\n\nd"})])
 mr = gh.open_merge_request("feature/issue-7-add-thing", 7, "Add thing", "d")
-check(mr["web_url"] == pr["html_url"]
+check(mr["web_url"] == pr["html_url"] and mr["iid"] == 12
       and gh._session.calls[1][2] == {"head": "acme:feature/issue-7-add-thing", "state": "open"},
       "422 already exists returns the open PR for owner:branch")
+check(gh._session.calls[2][:2] == ("patch", "https://api.github.test/repos/acme/shop/pulls/12")
+      and gh._session.calls[2][3] == {"body": "Closes #7\n\nd"},
+      "the open PR gets the new body (title untouched)")
 
 import graph.tools as tools  # noqa: E402
 for answer, get, case in ((_Response({"message": "A pull request already exists for acme:b."}, 422), [_Response([])],

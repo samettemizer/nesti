@@ -12,7 +12,7 @@ What differs from GitLab:
 - A PR body is limited to 65,536 characters; ``fit_body`` cuts the middle, so
   ``Closes #N`` and the provider line at the top survive.
 - Opening a PR for a head that already has one answers 422 "already exists";
-  the open PR is looked up and returned.
+  the open PR is looked up, gets the new body (a revision run) and is returned.
 - Deleting the head branch on merge is a repository setting; Nesti never
   touches it.
 """
@@ -60,7 +60,7 @@ class GitHubClient(git_auth.GitRepoClient):
         subject: str,
         description: str = "",
     ) -> dict | None:
-        """Open a pull request (or return the one already open for the branch) as an MR-shaped dict."""
+        """Open a pull request (or give the one already open for the branch the new body) as an MR-shaped dict."""
         payload = {
             "title": f"[Issue #{issue_id}] {subject}",
             "head": branch_name,
@@ -74,6 +74,13 @@ class GitHubClient(git_auth.GitRepoClient):
                 raise RuntimeError(f"{forge.term('mr')} opened from {branch_name} came back without an html_url.")
         elif response.status_code == 422 and "already exists" in response.text:
             pr = self._open_pull(branch_name)
+            if pr:
+                updated = self._session.patch(f"{self._repo_api}/pulls/{pr['iid']}", json={"body": payload["body"]},
+                                              timeout=_REQUEST_TIMEOUT)
+                raise_for_status(updated)
+                pr = self._mr_shape({**pr, **updated.json()})
+                logger.info("Pull Request updated: %s", pr["web_url"])
+                return pr
         else:
             logger.error("Failed to open PR – HTTP %s: %s", response.status_code, response.text[:200])
             raise_for_status(response)

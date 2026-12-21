@@ -61,6 +61,9 @@ default `nesti`). See
 Nesti locks the issue with `<label>::in-progress`; add `<label>::pause` to
 pause it. On success it removes the lock, posts the MR/PR link
 (`Closes #<iid>`) and closes the issue; after exhausted retries it posts the failure.
+To change an open MR/PR, comment on the issue and reopen it: Nesti applies your
+comments on top of that MR/PR's branch and updates its description instead of
+opening a second one. A comment after a failure also queues the issue again.
 
 ## Laravel 13 + SPA Role
 

@@ -209,15 +209,22 @@ class GitLabIssuesClient:
         return response.json()["commit"]["id"]
 
     def _failed_run(self, iid: int) -> str | None:
-        """The latest trusted failed-run marker on *iid* (highest note id), or None."""
+        """
+        The latest trusted failed-run marker on *iid* (highest note id), or None; a note by anyone
+        else after it lifts it, so a comment asks for another run.
+        """
         user_id = self.current_user_id()
+        notes = [n for n in self._paginate(f"{self._project_api}/issues/{iid}/notes") if not n.get("system")]
         latest: tuple[int, str] | None = None
-        for note in self._paginate(f"{self._project_api}/issues/{iid}/notes"):
-            if (not note.get("system") and (note.get("author") or {}).get("id") == user_id
+        for note in notes:
+            if ((note.get("author") or {}).get("id") == user_id
                     and (match := forge.FAILED_RUN_RE.search(note.get("body") or ""))
                     and (latest is None or note.get("id", 0) > latest[0])):
                 latest = (note.get("id", 0), match.group(0))
-        return latest[1] if latest else None
+        if latest is None or any((n.get("author") or {}).get("id") != user_id and n.get("id", 0) > latest[0]
+                                 for n in notes):
+            return None
+        return latest[1]
 
     # ------------------------------------------------------------------
     # Public API

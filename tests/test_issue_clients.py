@@ -367,6 +367,13 @@ def scenarios(name: str) -> None:
     s.head = None
     check([i["id"] for i in c.list_pending()] == [9, 12, 13], "a missing target branch matches no marker")
     s.head = "h1"
+    s.add_note(12, "add the links as new lines", author=20, assoc="NONE")
+    check([i["id"] for i in c.list_pending()] == ([9, 12, 13] if name == "gitlab" else [9, 13]),
+          "a later comment by an untrusted author does not lift the failed-run marker (GitLab notes are all trusted)")
+    s.add_note(12, "add the links as new lines", author=20)
+    check([i["id"] for i in c.list_pending()] == [9, 12, 13],
+          "a trusted comment after the failed run makes the issue pending again")
+    s.notes[12] = s.notes[12][:1]
     check(c.get_next_issue()["id"] == 9, "next issue is the oldest pending one")
     check(c.project_info()["path_with_namespace"] and c.project_info()["issues_enabled"] is True,
           "project_info carries path_with_namespace and issues_enabled")

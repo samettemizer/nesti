@@ -107,6 +107,23 @@ class GitRepoClient:
         logger.info("Created branch: %s", branch_name)
         return branch_name
 
+    def checkout_open_branch(self, repo: git.Repo, issue_id: int) -> tuple[str, str] | None:
+        """
+        Check out the issue's remote ``feature/issue-<id>-*`` branch that is under an open merge
+        request and return ``(branch, url)``; None when no such branch has one.  Matching the issue
+        prefix, not the slug, finds the branch after a title change.  Raises when a lookup fails.
+        """
+        branches = repo.git.for_each_ref(
+            "--format=%(refname:lstrip=3)", f"refs/remotes/origin/feature/issue-{issue_id}-*"
+        ).split()
+        for branch in branches:
+            url = self._open_merge_request_url(branch)
+            if url:
+                repo.git.checkout("-b", branch, f"origin/{branch}")
+                logger.info("Checked out %s under the open %s %s.", branch, forge.term("mr"), url)
+                return branch, url
+        return None
+
     def commit_and_push(
         self, repo: git.Repo, branch_name: str, message: str
     ) -> bool:
@@ -114,8 +131,10 @@ class GitRepoClient:
         Stage all changes, commit and push to origin; False when nothing changed.
 
         A branch already on the remote is either under an open merge request
-        (raises ``forge.OpenMergeRequestError``, nothing is pushed) or left over
-        from an earlier run (overwritten, leased to the observed remote SHA).
+        (fast-forwarded when the local commit descends from the remote head, as
+        after ``checkout_open_branch``; otherwise ``forge.OpenMergeRequestError``
+        is raised and nothing is pushed) or left over from an earlier run
+        (overwritten).  Either push is leased to the observed remote SHA.
         The push is verified by reading the remote branch back.
         """
         repo.git.add(A=True)
@@ -130,13 +149,14 @@ class GitRepoClient:
             lease = {}
             if observed:
                 mr_url = self._open_merge_request_url(branch_name)
-                if mr_url:
+                if mr_url and not self._descends(repo, observed):
                     raise forge.OpenMergeRequestError(
                         f"Branch {branch_name} already has an open {forge.term('mr')}: {mr_url}; not pushing.",
                         mr_url,
                     )
                 lease = {"force_with_lease": f"{branch_name}:{observed}"}
-                logger.info("Overwriting leftover remote branch %s (%s).", branch_name, observed)
+                if not mr_url:
+                    logger.info("Overwriting leftover remote branch %s (%s).", branch_name, observed)
             repo.remote("origin").push(
                 refspec=f"{branch_name}:{branch_name}", env=self._git_env, **lease
             ).raise_if_error()
@@ -148,6 +168,14 @@ class GitRepoClient:
             )
         logger.info("Pushed branch %s to origin.", branch_name)
         return True
+
+    @staticmethod
+    def _descends(repo: git.Repo, sha: str) -> bool:
+        """True when HEAD descends from *sha*; False for a commit the clone does not have."""
+        try:
+            return repo.is_ancestor(sha, "HEAD")
+        except git.GitCommandError:
+            return False
 
     def _remote_sha(self, repo: git.Repo, ref: str) -> str:
         """The SHA of *ref* on origin, or "" when origin has no such ref."""

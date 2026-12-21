@@ -245,15 +245,21 @@ class GitHubIssuesClient:
         return response.json()["commit"]["sha"]
 
     def _failed_run(self, number: int) -> str | None:
-        """The latest trusted failed-run marker on *number* (highest comment id), or None."""
+        """
+        The latest trusted failed-run marker on *number* (highest comment id), or None; a trusted
+        comment by anyone else after it lifts it, so a comment asks for another run.
+        """
         user_id = self.current_user_id()
+        notes = self.list_notes(number)
         latest: tuple[int, str] | None = None
-        for note in self.list_notes(number):
+        for note in notes:
             if (note["author_id"] == user_id
                     and (match := forge.FAILED_RUN_RE.search(note["body"] or ""))
                     and (latest is None or note["id"] > latest[0])):
                 latest = (note["id"], match.group(0))
-        return latest[1] if latest else None
+        if latest is None or any(n["trusted"] and n["author_id"] != user_id and n["id"] > latest[0] for n in notes):
+            return None
+        return latest[1]
 
     # ------------------------------------------------------------------
     # Public API

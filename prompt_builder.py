@@ -1044,6 +1044,26 @@ def _auth_section(auth_profile: str) -> str:
     return f"\n## Backend Authentication (repository HEAD before this change)\n{auth_profile.strip()}\n"
 
 
+def _followup_section(followups: "list[str] | None", open_mr_url: str) -> str:
+    """The issue's follow-up comments (node_setup) and, on a revision run, the open MR/PR the branch carries."""
+    if not followups and not open_mr_url:
+        return ""
+    lines = ["", "### Follow-up comments"]
+    if open_mr_url:
+        lines.append(
+            f"The working branch is the open {forge.term('mr')} {open_mr_url}, which already implements the "
+            "description. Change only what the comments below ask, on top of the files as they are now; "
+            "keep everything else."
+            if followups else
+            f"The working branch is the open {forge.term('mr')} {open_mr_url}, which already implements the "
+            "description, and no comment asks for a change: complete only what the description still lacks."
+        )
+    else:
+        lines.append("Posted after Nesti's last attempt; where they differ from the description, the comments win.")
+    lines += [f"Comment {number}:\n{body}" for number, body in enumerate(followups or [], start=1)]
+    return "\n\n".join(lines) + "\n"
+
+
 # ── Public builder functions ───────────────────────────────────────────────────
 
 def build_plan_prompt(
@@ -1062,6 +1082,8 @@ def build_plan_prompt(
     app_facts: str = "",
     auth_profile: str = "",
     plugin_skills: "list[dict] | None" = None,
+    followups: "list[str] | None" = None,
+    open_mr_url: str = "",
 ) -> tuple[str, str]:
     """
     Return (system_prompt, user_prompt) for the planning phase.
@@ -1110,6 +1132,9 @@ def build_plan_prompt(
         node_plan's snapshot of the enabled plugin skill bindings
         (graph.tools.tool_plugin_skills); the plan-phase ones enter the system
         prompt verbatim before TASK SCOPE.
+    followups / open_mr_url:
+        Trusted comments since Nesti's last MR/PR (or failure) and the open MR/PR
+        a revision run works on; rendered under the description.
     """
     issue_id = issue.get("id", "?")
     subject = (issue.get("subject", "") or "").strip()
@@ -1148,7 +1173,7 @@ GitLab Issue #{issue_id}: {subject}
 
 ### Description
 {description or "(no description provided)"}
-""",
+{_followup_section(followups, open_mr_url)}""",
         "repo": repo_section,
         "facts": _facts_section(app_facts, scope),
         "auth": _auth_section(auth_profile),
@@ -1168,7 +1193,8 @@ Write the plan now. No code, no preamble.\
     }
     user_prompt = "".join(sections.values())
     system_prompt = _planning_system_prompt(
-        scope, documentation_request(subject, description), layout, domain, plugin_skills
+        scope, documentation_request(subject, "\n\n".join([description, *(followups or [])])),
+        layout, domain, plugin_skills,
     )
     if metrics is not None:
         metrics.update({f"{name}_chars": len(text) for name, text in sections.items()})
@@ -1192,6 +1218,8 @@ def build_code_prompt(
     app_facts: str = "",
     auth_profile: str = "",
     plugin_skills: "list[dict] | None" = None,
+    followups: "list[str] | None" = None,
+    open_mr_url: str = "",
 ) -> tuple[str, str]:
     """
     Return (system_prompt, user_prompt) for the code-generation phase.
@@ -1235,6 +1263,8 @@ def build_code_prompt(
         The plan-time snapshot of the enabled plugin skill bindings, the same on
         every attempt; the code-phase ones enter the system prompt verbatim
         before TASK SCOPE.
+    followups / open_mr_url:
+        The same follow-up section as the plan prompt, on every attempt.
     """
     issue_id = issue.get("id", "?")
     subject = (issue.get("subject", "") or "").strip()
@@ -1270,7 +1300,7 @@ GitLab Issue #{issue_id}: {subject}
 
 ### Description
 {description or "(no description provided)"}
-""",
+{_followup_section(followups, open_mr_url)}""",
         "plan": f"\n## Approved Implementation Plan\n{plan.strip()}\n",
         "catalog": catalog_section,
         "rag": retrieved_section,
@@ -1292,7 +1322,8 @@ Implement the approved plan above:
     }
     user_prompt = "".join(sections.values())
     system_prompt = _coding_system_prompt(
-        scope, documentation_request(subject, description), layout, domain, plugin_skills
+        scope, documentation_request(subject, "\n\n".join([description, *(followups or [])])),
+        layout, domain, plugin_skills,
     )
     if metrics is not None:
         metrics.update({f"{name}_chars": len(text) for name, text in sections.items()})
