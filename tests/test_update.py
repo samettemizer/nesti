@@ -590,7 +590,7 @@ check("STUB notice" in out and "docker exec -it nesti-orchestrator nesti" in out
     '#!/bin/sh\necho "docker $*" >> "$DOCKER_LOG"\n'
     'case "$1 $2" in\n'
     '  "inspect "*) printf "%s\\n" $DOCKER_STATES; [ -z "$DOCKER_MISSING" ] ;;\n'
-    '  "network inspect") [ -z "$NEW_NETWORK" ] ;;\n'
+    '  "network inspect") if [ -z "$NEW_NETWORK" ]; then echo "[]"; else exit 1; fi ;;\n'
     '  "network create") echo network-id ;;\n'
     '  "exec -i") [ -z "$MCP_FRAME" ] || echo "$MCP_FRAME" ;;\n'
     'esac\n')
