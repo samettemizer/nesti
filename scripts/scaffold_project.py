@@ -72,16 +72,16 @@ def main(argv: list[str] | None = None) -> int:
     if not result["success"]:
         error = f"Laravel bootstrap failed: {result['error']}"
     else:
-        logger.info(result["result"]["reason"])
+        logger.info("%s", result["result"]["reason"])
         if spa:
             profile = auth_profile.resolve(backend, SCAFFOLD_BACKEND_DIR, None)
             starter = tool_starter_kit(str(root), SCAFFOLD_BACKEND_DIR, spa_dir, profile)
             if starter["success"]:
-                logger.info(starter["result"]["reason"])
+                logger.info("%s", starter["result"]["reason"])
             else:
                 error = f"starter kit failed: {starter['error']}"
     if error:
-        logger.error(error)
+        logger.error("%s", error)
         for path in created:
             shutil.rmtree(path, ignore_errors=True)
         return 1
