@@ -1001,6 +1001,11 @@ try:
     check(_gates(["README.md", "app/Models/Task.php"]) == (True, False)
           and _gates(["README.md", ".frontend/src/components/TaskTable.vue"]) == (False, True),
           "documentation next to code leaves the code's layers unchanged")
+    check(_gates([]) == (True, False), "an empty change still runs PHPUnit")
+    check(_gates(["public/robots.txt"]) == _gates(["requirements.txt"]) == (True, False),
+          "a .txt outside the doc locations (served content, requirements) is code")
+    check(_gates(["NOTES.txt"]) == _gates(["docs/a/b.txt"]) == _gates([".frontend/CHANGES.txt"]) == (False, False),
+          "a .txt at a project root or under docs/ is documentation")
     check(_gates(None) == (True, True), "written_files=None → every layer (MCP callers)")
     os.remove(_existing_vue)
     check(_gates([".frontend/src/main.js"]) == (True, False),

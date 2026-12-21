@@ -43,7 +43,7 @@ import os
 import re
 import shutil
 import tempfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
 import git
@@ -84,7 +84,7 @@ _STACK_SCAN_PRUNE = frozenset({
 # Markers that prove a layer is present even before any source file matches.
 _PHP_PROJECT_FILES = ("composer.json", "composer.lock")
 # Documentation gates no test layer: a change of only these files commits without a sandbox.
-_DOC_SUFFIXES = (".md", ".markdown", ".txt", ".rst", ".adoc")
+_DOC_SUFFIXES = (".md", ".markdown", ".rst", ".adoc")
 
 # Laravel / OpenAPI layer markers.  Checked with direct is_file() calls rather
 # than through _scan_workspace: both are fixed, known paths, and the walk must
@@ -748,6 +748,25 @@ def _under(files: "list[str] | None", folder: str) -> "list[str] | None":
     ]
 
 
+def _is_documentation(path: str, backend_dir: str, frontend_dir: str) -> bool:
+    """
+    A documentation file: ``_DOC_SUFFIXES`` anywhere; a ``.txt`` only at the repository,
+    backend or frontend root or under a ``docs`` folder, and never ``requirements*.txt``
+    (``public/robots.txt`` is served content).
+    """
+    lowered = path.lower()
+    if lowered.endswith(_DOC_SUFFIXES):
+        return True
+    if not lowered.endswith(".txt"):
+        return False
+    pure = PurePosixPath(path.replace("\\", "/").removeprefix("./"))
+    if pure.name.lower().startswith("requirements"):
+        return False
+    parent = pure.parent.as_posix()
+    roots = {".", (backend_dir or ".").strip("/") or ".", (frontend_dir or ".").strip("/") or "."}
+    return parent in roots or "docs" in (part.lower() for part in pure.parent.parts)
+
+
 def tool_detect_stack(
     workspace_path: str,
     written_files: "list[str] | None" = None,
@@ -780,8 +799,9 @@ def tool_detect_stack(
     or the frontend layers do not run — so no code change (a change in a
     repository without an SPA, a root config file) reaches commit untested.
 
-    Documentation files (``_DOC_SUFFIXES``: README.md, notes.txt, …) count for
-    no side: a change of documentation only runs no layer at all.
+    Documentation files (``_is_documentation``: README.md, docs/notes.txt, …) count
+    for no side: a non-empty change of documentation only runs no layer at all; an
+    empty change still runs PHPUnit.
 
     ``run_openapi`` is the same kind of gate for the Scramble layer and needs
     all three of: a Laravel app (``artisan``), a registered API surface
@@ -809,7 +829,7 @@ def tool_detect_stack(
         is_laravel = (backend / _LARAVEL_MARKER).is_file()
         has_api_routes = (backend / _API_ROUTES_FILE).is_file()
         code_files = None if written_files is None else [
-            f for f in written_files if not f.lower().endswith(_DOC_SUFFIXES)]
+            f for f in written_files if not _is_documentation(f, backend_dir, frontend_dir)]
         backend_files = _under(code_files, backend_dir)
         if backend_dir == "." and frontend_dir and backend_files is not None:
             # A root backend's SPA (.frontend/) is the frontend side, never a backend change.
@@ -842,7 +862,8 @@ def tool_detect_stack(
         touches_backend = code_files is None or bool(backend_files)
         touches_frontend = bool(frontend_dir) and (code_files is None or bool(frontend_files))
         run_frontend = has_vue and touches_frontend
-        run_phpunit = touches_backend or not (run_frontend or code_files == [])
+        docs_only = bool(written_files) and code_files == []
+        run_phpunit = touches_backend or not (run_frontend or docs_only)
         return _ok({
             "stack": stack,
             "has_vue": has_vue,

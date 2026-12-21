@@ -31,7 +31,7 @@ flowchart LR
 - Gates run **PHPUnit → OpenAPI → Vitest → Playwright**, chosen by the changed
   files: backend → PHPUnit (+ OpenAPI on API changes), SPA → Vitest +
   Playwright, both → backend and SPA gates, neither → PHPUnit; documentation
-  files only (`.md`, `.txt`, …) → no gate.
+  files only (`.md`, a `.txt` in a root or `docs/` folder, …) → no gate.
 - A failed gate escalates the coder for up to `MAX_CODE_RETRIES` extra attempts.
 - `README.md`, `CHANGELOG.md` and `docs/` change only when the issue names them.
 

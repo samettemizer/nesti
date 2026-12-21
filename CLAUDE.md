@@ -135,8 +135,10 @@ test_live_laravel.py         opt-in real-container proof (Docker + network)
    `Http/Controllers`, `Http/Resources` or `Http/Requests` folder anywhere
    under `app/` (domains included) does not run the OpenAPI layer. No code
    change reaches `commit` without at least one layer having run green; a
-   change of documentation files only (`.md`, `.markdown`, `.txt`, `.rst`,
-   `.adoc`) runs no layer and goes straight to `commit`.
+   non-empty change of documentation files only (`.md`, `.markdown`, `.rst`,
+   `.adoc` anywhere; a `.txt` at the repository, backend or SPA root or under a
+   `docs` folder, never `requirements*.txt`) runs no layer and goes straight
+   to `commit`.
 6. **Never add direct LLM API calls outside `llm_client.py`.**
 7. **Never make `telegram_notifier.py` raise exceptions** — always fire-and-forget.
 8. **Sandbox containers must never survive their run.** `docker_runner.py` and
@@ -169,8 +171,9 @@ test_live_laravel.py         opt-in real-container proof (Docker + network)
 17. **Never force PHPUnit on a stack that cannot run it.** `run_phpunit` is the
     single gate and is change-aware: `run_phpunit` is False for a change that
     touched only the SPA folder while the frontend layers run, and True
-    whenever the frontend layers do not run and a non-documentation file
-    changed (rule 5). Hard-wiring `detect_stack → phpunit_test`
+    whenever the frontend layers do not run, unless every written file is
+    documentation (rule 5; an empty written list still runs PHPUnit).
+    Hard-wiring `detect_stack → phpunit_test`
     sends every frontend-only issue to permanent failure.
 18. **Never scan the workspace without pruning** `node_modules` and `vendor`
     (see `rule://frontend-testing`) — a bare `rglob("*.vue")` (or `*.tsx`) misdetects installed
