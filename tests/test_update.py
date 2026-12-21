@@ -534,9 +534,9 @@ env["PATH"] = "%s:%s" % (fakebin, env["PATH"])
 nesti = str(launch_root / "scripts" / "nesti")
 
 
-def launcher(*args, script=None, **extra):
+def launcher(*args, script=None, text=True, **extra):
     return subprocess.run(["sh", script or nesti, *args], env=dict(env, **extra), stdin=subprocess.DEVNULL,
-                          capture_output=True, text=True)
+                          capture_output=True, text=text)
 
 
 def terminal(args, script=None, **extra):
@@ -588,8 +588,16 @@ check("STUB notice" in out and "docker exec -it nesti-orchestrator nesti" in out
 # Container start: a stopped or removed service brings the stack up with existing images; running ones are left alone.
 (fakebin / "docker").write_text(
     '#!/bin/sh\necho "docker $*" >> "$DOCKER_LOG"\n'
-    'case "$1" in inspect) printf "%s\\n" $DOCKER_STATES; [ -z "$DOCKER_MISSING" ] ;; esac\n')
-(fakebin / "docker-compose").write_text('#!/bin/sh\necho "compose $* in $(pwd)" >> "$DOCKER_LOG"\n')
+    'case "$1 $2" in\n'
+    '  "inspect "*) printf "%s\\n" $DOCKER_STATES; [ -z "$DOCKER_MISSING" ] ;;\n'
+    '  "network inspect") [ -z "$NEW_NETWORK" ] ;;\n'
+    '  "network create") echo network-id ;;\n'
+    '  "exec -i") [ -z "$MCP_FRAME" ] || echo "$MCP_FRAME" ;;\n'
+    'esac\n')
+(fakebin / "docker-compose").write_text(
+    '#!/bin/sh\necho "compose $* in $(pwd)" >> "$DOCKER_LOG"\n'
+    'echo "compose starting"\n'
+    'if [ -n "$COMPOSE_FAIL" ]; then echo "compose failed" >&2; exit 1; fi\n')
 (fakebin / "docker-compose").chmod(0o755)
 docker_log = BASE / "docker.log"
 for label, states, missing, starts in (("all running", "true true true true true", "", False),
@@ -602,10 +610,21 @@ for label, states, missing, starts in (("all running", "true true true true true
     check(started == starts and "build" not in calls.replace("--no-build", "")
           and calls.rstrip().endswith("docker exec -i nesti-orchestrator nesti /provider"),
           "%s: containers %s, never built, then the command" % (label, "started" if starts else "left alone"))
-docker_log.write_text("")
-result = launcher("mcp", DOCKER_LOG=str(docker_log), DOCKER_STATES="", DOCKER_MISSING="1")
-check("compose up -d --no-build --no-recreate" in docker_log.read_text() and result.stdout == "",
-      "mcp: containers started with stdout left to the protocol")
+# A silent compose stub would pass even if the launcher forgot to redirect it.
+frame = '{"jsonrpc":"2.0","id":1,"result":{}}'
+for label, fresh, fail in (("new network", "1", ""), ("compose failure", "", "1")):
+    docker_log.write_text("")
+    result = launcher("mcp", text=False, DOCKER_LOG=str(docker_log), DOCKER_STATES="", DOCKER_MISSING="1",
+                      NEW_NETWORK=fresh, COMPOSE_FAIL=fail, MCP_FRAME=frame)
+    calls = docker_log.read_text()
+    check(("docker network create --internal nesti-plugins" in calls) == bool(fresh)
+          and "compose up -d --no-build --no-recreate" in calls, "mcp: exercised " + label)
+    check(calls.rstrip().endswith("docker exec -i -e NESTI_CLIENT_REMOTE nesti-mcp python -m mcp_server.server")
+          and result.returncode == 0 and result.stdout == (frame + "\n").encode(),
+          "mcp: only the protocol frame reaches stdout on " + label)
+    check(b"compose starting" in result.stderr and (b"compose failed" in result.stderr) == bool(fail)
+          and (b"could not start the containers" in result.stderr) == bool(fail),
+          "mcp: compose diagnostics go to stderr on " + label)
 docker_log.write_text("")
 launcher("update", "--check", DOCKER_LOG=str(docker_log), DOCKER_STATES="", DOCKER_MISSING="1")
 check(docker_log.read_text() == "", "update never touches the containers itself")
