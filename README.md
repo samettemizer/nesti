@@ -90,7 +90,9 @@ DDL or destructive resets.
 - Backend with its own sign-in (custom User model, table or login route): the starter
   adds only the SPA, wired to that sign-in; Nesti records it in `state/auth_profile.json`.
 - `composer.json` without `artisan`: refused.
-- Empty repository: Nesti asks on the issue and pauses it. Reply with one
+- Empty repository (nothing but `README.md`) at install time: `install.sh` scaffolds
+  it (see [Installation](#installation)).
+- Empty repository later: Nesti asks on the issue and pauses it. Reply with one
   option, by name or number, to get an API-only skeleton in `webservice/`
   (Sanctum, Scramble, spatie/laravel-permission):
   1. `Laravel - default blank project`
@@ -154,9 +156,17 @@ stats server, Redis and Qdrant; dependencies are in
 
 ## Installation
 
-The wizard checks prerequisites, asks for the forge (`NESTI_FORGE`) and app
-mode, writes `.env`, creates the opt-in labels, starts the containers, offers
-provider logins and installs the `nesti` launcher to `~/.local/bin`:
+The wizard checks prerequisites, asks for the forge (`NESTI_FORGE`), writes
+`.env`, creates the opt-in labels, checks out the project, asks for the app
+mode, starts the containers, offers provider logins and installs the `nesti`
+launcher to `~/.local/bin`.
+
+When the checkout is empty (no files, or only `README.md`), the wizard also asks
+for the Laravel project (default or domain focused blank project; `--yes` takes
+the default). Before the containers start, it scaffolds `webservice/` and, in `spa`
+mode, the starter SPA in `frontend/`. It then commits them as
+`feat: initial Nesti orchestrator setup` and pushes that commit to the default
+branch. If the push fails, the wizard prints the command to push it yourself.
 
 ```bash
 ./install.sh           # interactive

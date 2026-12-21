@@ -718,11 +718,11 @@ check(result.returncode == 1 and "xcode-select --install" in result.stderr and n
       "install.sh: the Command Line Tools git stub stops the prerequisites with the xcode-select hint")
 
 installer = (REPO / "install.sh").read_text()
-clone_function = installer[installer.index("clone_https() {"):installer.index('if [ -e "$PROJECT_CHECKOUT" ]')]
+clone_function = installer[installer.index("git_https() {"):installer.index("# project_git <git args...>")]
 credential = "oauth2:" + "glpat-" + "x" * 80  # longer than one 76-column base64 line
 header_log = BASE / "header.txt"
 script = ('set -Eeuo pipefail\ndie() { echo "$*" >&2; exit 1; }\nPROJECT_CHECKOUT=%s\n%s\n'
-          'clone_https https://gitlab.test "$CREDENTIAL" https://gitlab.test/g/p.git\n'
+          'git_https https://gitlab.test "$CREDENTIAL" clone https://gitlab.test/g/p.git "$PROJECT_CHECKOUT"\n'
           % (BASE / "checkout", clone_function))
 result = subprocess.run(["bash", "-c", script], env=dict(env, CREDENTIAL=credential, HEADER_LOG=str(header_log), **mac),
                         capture_output=True, text=True)

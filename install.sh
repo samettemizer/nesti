@@ -283,6 +283,7 @@ if [ "$NESTI_FORGE" = github ]; then
     NESTI_GITHUB_REPOSITORY=$REPLY_VALUE
     ask NESTI_GITHUB_DEFAULT_BRANCH "Default branch" valid_nonempty
     NESTI_GITHUB_DEFAULT_BRANCH=$REPLY_VALUE
+    DEFAULT_BRANCH=$NESTI_GITHUB_DEFAULT_BRANCH
     REPO_PATH=$NESTI_GITHUB_REPOSITORY
     PROJECT_URL="$NESTI_GITHUB_URL/$NESTI_GITHUB_REPOSITORY"
 else
@@ -295,9 +296,14 @@ else
     NESTI_GITLAB_REPOSITORY=$REPLY_VALUE
     ask NESTI_GITLAB_DEFAULT_BRANCH "Default branch" valid_nonempty
     NESTI_GITLAB_DEFAULT_BRANCH=$REPLY_VALUE
+    DEFAULT_BRANCH=$NESTI_GITLAB_DEFAULT_BRANCH
     REPO_PATH=$NESTI_GITLAB_REPOSITORY
     PROJECT_URL="$NESTI_GITLAB_URL/$NESTI_GITLAB_REPOSITORY"
 fi
+# Forge host without scheme, path or port: the fallback commit e-mail domain.
+FORGE_HOST=${PROJECT_URL#*://}
+FORGE_HOST=${FORGE_HOST%%/*}
+FORGE_HOST=${FORGE_HOST%%:*}
 ask NESTI_ISSUE_LABEL "Opt-in issue label" valid_nonempty
 NESTI_ISSUE_LABEL=$REPLY_VALUE
 
@@ -321,30 +327,6 @@ if [ "$WINDOWS" -eq 1 ]; then
     NESTI_PROJECT_PATH="/run/desktop/mnt/host/${project_drive,,}${PROJECT_CHECKOUT:2}"
 fi
 export NESTI_PROJECT_PATH
-if [ "$INTERACTIVE" -eq 1 ]; then
-    cat <<'EOF'
-What will you use Nesti for?
-  1) Laravel API only (backend)
-  2) Laravel API (backend) + SPA (frontend)
-Nesti does not build Laravel apps that render their own frontend (Blade, Inertia, Livewire).
-EOF
-fi
-ask NESTI_APP_MODE "Choose 1 or 2" valid_app_mode
-NESTI_APP_MODE=$(app_mode_value "$REPLY_VALUE")
-if [ "$NESTI_APP_MODE" = spa ]; then
-    if [ "$INTERACTIVE" -eq 1 ]; then
-        cat <<'EOF'
-Which frontend should Nesti build?
-  1) PrimeVue 5 (Vue 3)
-  2) React 19 + Mantine 9 (MIT)
-Licence note: PrimeVue 5 is distributed under the PrimeUI License, not MIT. The free Community
-licence covers only eligible organisations (https://primeui.dev/licenses/community); others need
-a commercial licence and a PrimeUI licence key. Projects Nesti builds with option 1 inherit that.
-EOF
-    fi
-    ask NESTI_FRONTEND "Choose 1 or 2" valid_frontend
-    NESTI_FRONTEND=$(frontend_value "$REPLY_VALUE")
-fi
 
 # Providers: y/N each. Order and active/inactive are changed later in the nesti menu.
 PRIORITY_NOW=$(default_for NESTI_PROVIDER_PRIORITY | tr -d '[:space:]')
@@ -377,8 +359,6 @@ else
 fi
 env_set NESTI_PROJECT_PATH "$NESTI_PROJECT_PATH"
 env_set NESTI_ISSUE_LABEL "$NESTI_ISSUE_LABEL"
-env_set NESTI_APP_MODE "$NESTI_APP_MODE"
-if [ "$NESTI_APP_MODE" = spa ]; then env_set NESTI_FRONTEND "$NESTI_FRONTEND"; fi
 
 for api in OPENROUTER ANTHROPIC; do
     case $api in OPENROUTER) name=openrouter ;; ANTHROPIC) name=anthropic ;; esac
@@ -474,6 +454,7 @@ PY
 if [ "$NESTI_FORGE" = github ]; then
     STEP="GitHub check"
     GH_LOGIN=$(github_check probe) || die "GitHub check failed."
+    TOKEN_LOGIN=$GH_LOGIN
     # A personal token makes the maintainer's own replies look like Nesti's notes (domain answers never resolve).
     if [ "$INTERACTIVE" -eq 1 ]; then
         yes_no "Is '$GH_LOGIN' a dedicated bot account for Nesti?" n \
@@ -522,8 +503,6 @@ if not info.get("issues_enabled"):
     sys.exit("  issues are disabled on this project")
 login = call("GET", "/user")["username"]
 print(f"GitLab: {info['web_url']} (access level {level}, token owner '{login}')", file=sys.stderr)
-if info.get("empty_repo"):
-    print("  The repository is empty: Nesti will create the first commit.", file=sys.stderr)
 labels = call("GET", f"/projects/{project}/labels?search={urllib.parse.quote(label)}&per_page=100")
 if any(item["name"] == label for item in labels):
     print(f"  Label '{label}' exists.", file=sys.stderr)
@@ -533,6 +512,7 @@ else:
 print(login, end="")
 PY
     ) || die "GitLab check failed."
+    TOKEN_LOGIN=$GL_LOGIN
     # A personal token makes the maintainer's own replies look like Nesti's notes (domain answers never resolve).
     if [ "$INTERACTIVE" -eq 1 ]; then
         yes_no "Is '$GL_LOGIN' a dedicated bot account for Nesti?" n \
@@ -545,29 +525,124 @@ fi
 # --- 5. Project checkout ---------------------------------------------------------
 STEP="project checkout"
 # The token header reaches git through its environment, scoped to the forge URL: never argv (ps) or .git/config.
-clone_https() {  # <forge url> <user:token> <repository url>
+git_https() {  # <forge url> <user:token> <git args...>
     local major minor
     IFS=. read -r major minor _ <<<"$(git --version | awk '{print $3}')"
-    (( major > 2 || (major == 2 && minor >= 31) )) \
-        || die "git >= 2.31 is required for token-less HTTPS clone (found $(git --version)); use SSH or upgrade git"
+    if ! (( major > 2 || (major == 2 && minor >= 31) )); then
+        echo "install.sh: git >= 2.31 is required for token-less HTTPS git (found $(git --version)); use SSH or upgrade git" >&2
+        return 1
+    fi
     # No base64 -w0: macOS's BSD base64 has no -w; tr drops GNU's line wrapping.
     GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.$1/.extraHeader" \
         GIT_CONFIG_VALUE_0="Authorization: Basic $(printf '%s' "$2" | base64 | tr -d '\n')" \
-        git clone "$3" "$PROJECT_CHECKOUT"
+        git "${@:3}"
 }
-if [ -e "$PROJECT_CHECKOUT" ]; then
+# project_git <git args...>: git with the forge token over HTTPS, or the user's own SSH key.
+project_git() {
+    if [ -n "$GIT_FORGE_URL" ]; then git_https "$GIT_FORGE_URL" "$GIT_CREDENTIAL" "$@"; else git "$@"; fi
+}
+# checkout_empty DIR: nothing besides .git and a README.md file.
+checkout_empty() (
+    shopt -s dotglob nullglob
+    for entry in "$1"/*; do
+        case ${entry##*/} in
+            .git) ;;
+            README.md) [ -f "$entry" ] && [ ! -L "$entry" ] || return 1 ;;
+            *) return 1 ;;
+        esac
+    done
+)
+SCAFFOLD_MESSAGE="feat: initial Nesti orchestrator setup"
+# scaffold_commit BRANCH LOGIN HOST: commits the scaffold (an unborn HEAD becomes BRANCH); without a configured
+# git identity (a guessed one does not count) the token owner LOGIN commits, passed per command and never saved.
+scaffold_commit() {
+    local identity=()
+    if ! git -C "$PROJECT_CHECKOUT" rev-parse -q --verify HEAD >/dev/null; then
+        git -C "$PROJECT_CHECKOUT" symbolic-ref HEAD "refs/heads/$1" || return
+    fi
+    if ! git -c user.useConfigOnly=true -C "$PROJECT_CHECKOUT" var GIT_AUTHOR_IDENT >/dev/null 2>&1 \
+        || ! git -c user.useConfigOnly=true -C "$PROJECT_CHECKOUT" var GIT_COMMITTER_IDENT >/dev/null 2>&1; then
+        identity=(-c "user.name=$2" -c "user.email=$2@users.noreply.$3")
+    fi
+    git -C "$PROJECT_CHECKOUT" add -A || return
+    git ${identity[@]+"${identity[@]}"} -C "$PROJECT_CHECKOUT" commit -q -m "$SCAFFOLD_MESSAGE"
+}
+# scaffold_push BRANCH: HEAD to BRANCH of the configured repository (created on an empty remote);
+# a failure only warns with the manual command, the commit stays.
+scaffold_push() {
+    project_git -C "$PROJECT_CHECKOUT" push "$GIT_REMOTE" "HEAD:refs/heads/$1" && return 0
+    echo "Warning: pushing the initial commit failed; push it with: git -C \"$PROJECT_CHECKOUT\" push $GIT_REMOTE HEAD:refs/heads/$1" >&2
+}
+if [ "$NESTI_FORGE" = github ]; then
+    GIT_REMOTE="$NESTI_GITHUB_URL/$NESTI_GITHUB_REPOSITORY.git" GIT_FORGE_URL=$NESTI_GITHUB_URL
+    GIT_CREDENTIAL="x-access-token:$NESTI_GITHUB_TOKEN"
+elif [ "$(default_for NESTI_GITLAB_USE_SSH)" = true ]; then
+    GIT_REMOTE=$NESTI_GITLAB_REPO_SSH GIT_FORGE_URL="" GIT_CREDENTIAL=""
+else
+    GIT_REMOTE=$NESTI_GITLAB_REPO_HTTPS GIT_FORGE_URL=$NESTI_GITLAB_URL GIT_CREDENTIAL="oauth2:$NESTI_GITLAB_TOKEN"
+fi
+# An existing folder without any entry is cloned into.
+if [ -e "$PROJECT_CHECKOUT" ] && [ -n "$(ls -A "$PROJECT_CHECKOUT")" ]; then
     [ -d "$PROJECT_CHECKOUT" ] && [ ! -L "$PROJECT_CHECKOUT" ] \
         || die "$PROJECT_CHECKOUT must be a directory, not a symlink."
     echo "Project checkout: $PROJECT_CHECKOUT (existing)"
 else
-    if [ "$NESTI_FORGE" = github ]; then
-        clone_https "$NESTI_GITHUB_URL" "x-access-token:$NESTI_GITHUB_TOKEN" "$NESTI_GITHUB_URL/$NESTI_GITHUB_REPOSITORY.git"
-    elif [ "$(default_for NESTI_GITLAB_USE_SSH)" = true ]; then
-        git clone "$NESTI_GITLAB_REPO_SSH" "$PROJECT_CHECKOUT"
-    else
-        clone_https "$NESTI_GITLAB_URL" "oauth2:$NESTI_GITLAB_TOKEN" "$NESTI_GITLAB_REPO_HTTPS"
-    fi
+    project_git clone "$GIT_REMOTE" "$PROJECT_CHECKOUT"
     echo "Project checkout: $PROJECT_CHECKOUT (cloned)"
+fi
+# Empty (nothing but README.md): scaffolded and committed below, before the orchestrator polls.
+SCAFFOLD=0
+if checkout_empty "$PROJECT_CHECKOUT"; then
+    [ -e "$PROJECT_CHECKOUT/.git" ] \
+        || die "$PROJECT_CHECKOUT holds only README.md and is not a Git checkout of $REPO_PATH: remove it and re-run ./install.sh to clone it."
+    SCAFFOLD=1
+fi
+
+# App mode: asked after the checkout, so an empty repository's scaffold follows the same answers.
+STEP="app mode"
+if [ "$SCAFFOLD" -eq 1 ]; then echo "The repository looks empty; Nesti will scaffold it."; fi
+if [ "$INTERACTIVE" -eq 1 ]; then
+    cat <<'EOF'
+What will you use Nesti for?
+  1) Laravel API only (backend)
+  2) Laravel API (backend) + SPA (frontend)
+Nesti does not build Laravel apps that render their own frontend (Blade, Inertia, Livewire).
+EOF
+fi
+ask NESTI_APP_MODE "Choose 1 or 2" valid_app_mode
+NESTI_APP_MODE=$(app_mode_value "$REPLY_VALUE")
+if [ "$NESTI_APP_MODE" = spa ]; then
+    if [ "$INTERACTIVE" -eq 1 ]; then
+        cat <<'EOF'
+Which frontend should Nesti build?
+  1) PrimeVue 5 (Vue 3)
+  2) React 19 + Mantine 9 (MIT)
+Licence note: PrimeVue 5 is distributed under the PrimeUI License, not MIT. The free Community
+licence covers only eligible organisations (https://primeui.dev/licenses/community); others need
+a commercial licence and a PrimeUI licence key. Projects Nesti builds with option 1 inherit that.
+EOF
+    fi
+    ask NESTI_FRONTEND "Choose 1 or 2" valid_frontend
+    NESTI_FRONTEND=$(frontend_value "$REPLY_VALUE")
+fi
+env_set NESTI_APP_MODE "$NESTI_APP_MODE"
+if [ "$NESTI_APP_MODE" = spa ]; then env_set NESTI_FRONTEND "$NESTI_FRONTEND"; fi
+# Laravel variant of the scaffold: --yes and non-TTY runs take the default blank project.
+SCAFFOLD_ARGS=()
+if [ "$SCAFFOLD" -eq 1 ] && [ "$INTERACTIVE" -eq 1 ]; then
+    cat <<'EOF'
+Which Laravel project should Nesti scaffold?
+  1) Laravel - default blank project
+  2) Laravel - domain focused blank project
+EOF
+    while :; do
+        read -r -p "Choose 1 or 2 [1]: " variant || variant=""
+        case ${variant:-1} in
+            1) break ;;
+            2) SCAFFOLD_ARGS=(--domain-focused); break ;;
+            *) echo "  choose 1 or 2" >&2 ;;
+        esac
+    done
 fi
 
 # --- 6. Containers -------------------------------------------------------------
@@ -587,6 +662,19 @@ if [ "$WINDOWS" -eq 1 ]; then
         --entrypoint python nesti-orchestrator:latest \
         -c 'import os, sys; assert os.path.isdir(sys.argv[1]), sys.argv[1]' "$NESTI_PROJECT_PATH" \
         || die "project mount failed: use Docker Desktop's WSL 2 Linux engine and a shared local drive."
+fi
+if [ "$SCAFFOLD" -eq 1 ]; then
+    STEP="project scaffold"
+    # A running older orchestrator would poll the half-scaffolded checkout; up -d below starts it again.
+    "${COMPOSE[@]}" stop nesti-orchestrator
+    # One-shot run of the orchestrator image (no Redis/Qdrant, no polling) with the pipeline's own scaffold tools.
+    "${COMPOSE[@]}" run --rm --no-deps -T --entrypoint python nesti-orchestrator -m scripts.scaffold_project \
+        ${SCAFFOLD_ARGS[@]+"${SCAFFOLD_ARGS[@]}"} \
+        || die "scaffolding $PROJECT_CHECKOUT failed (output above); re-run ./install.sh to retry."
+    scaffold_commit "$DEFAULT_BRANCH" "$TOKEN_LOGIN" "$FORGE_HOST" \
+        || die "committing the scaffold failed (output above); commit and push it yourself: git -C \"$PROJECT_CHECKOUT\" add -A && git -C \"$PROJECT_CHECKOUT\" commit -m '$SCAFFOLD_MESSAGE' && git -C \"$PROJECT_CHECKOUT\" push $GIT_REMOTE HEAD:refs/heads/$DEFAULT_BRANCH"
+    scaffold_push "$DEFAULT_BRANCH"
+    STEP="containers"
 fi
 "${COMPOSE[@]}" up -d
 
