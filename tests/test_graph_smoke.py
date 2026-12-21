@@ -426,6 +426,20 @@ check(calls["pushes"][0].startswith("fix: revise issue #161")
       and calls["issues"][-1][1:] == ("closed", "Nesti developer updated MR: https://gitlab.example/mr/161"),
       "the revision is committed as such and the issue closes with an 'updated MR' note")
 
+reset_calls(162)
+patch_tools(docker_outcomes=[True], code_responses=[GOOD_CODE])
+_new_branches = []
+nodes.tool_gitlab_open_branch = lambda repo_path, issue_id: {
+    "success": True, "result": {"branch_name": "feature/issue-162-old", "mr_url": "https://gitlab.example/mr/162"}}
+nodes.tool_gitlab_create_branch = lambda *a: _new_branches.append(a) or {"success": False, "error": "unexpected"}
+f = compiled.invoke(initial(162), config={"recursion_limit": 60})
+check(f["failure_reason"].startswith("Reopened without a follow-up comment")
+      and calls["issues"][-1][1] == "closed"
+      and "reopened without a new comment; MR https://gitlab.example/mr/162 already implements" in calls["issues"][-1][2]
+      and not calls["plan_prompts"] and not calls["code_prompts"] and not _new_branches and not calls["bootstrap"]
+      and not any(os.path.exists(w) for w in calls["workspaces"]),
+      "a reopened issue under its open MR without a follow-up comment is closed with a note, no work done")
+
 from types import SimpleNamespace  # noqa: E402
 import graph.tools as _followup_tools  # noqa: E402
 

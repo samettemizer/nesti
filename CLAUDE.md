@@ -398,6 +398,9 @@ test_live_laravel.py         opt-in real-container proof (Docker + network)
     raises `OpenMergeRequestError`; never a force push over an open MR/PR),
     gives the MR/PR the new description through the forge API (no LLM call),
     re-sends the plugin event and closes the issue with an "updated" note. A
+    reopen with no such follow-up comment does no work: `node_setup` closes the
+    issue again with a note pointing at the open MR/PR (one `REVISION: skipped`
+    line) and goes to cleanup before any branch, bootstrap or LLM call. A
     trusted comment newer than the latest failed-run marker makes the issue
     pending again.
 

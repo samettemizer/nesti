@@ -1163,6 +1163,24 @@ def node_setup(state: IssueState) -> dict:
         raise RuntimeError(f"Project layout: {exc}") from exc
 
     branch_name, open_mr_url = reopened["result"]["branch_name"], reopened["result"]["mr_url"]
+    followups = tool_issue_followups(issue_id)
+    if not followups["success"]:
+        shutil.rmtree(workspace, ignore_errors=True)
+        raise RuntimeError(f"Follow-up comment lookup failed: {followups['error']}")
+    if open_mr_url and not followups["result"]:
+        # Nothing new to do: the open MR/PR already implements the issue as written.
+        shutil.rmtree(workspace, ignore_errors=True)
+        closed = tool_issue_set_status(
+            issue_id, "closed",
+            note=f"Nesti developer: reopened without a new comment; {forge.term('mr')} {open_mr_url} "
+                 "already implements this issue. Comment what to change, then reopen it.",
+        )
+        if not closed["success"]:
+            raise RuntimeError(f"Issue close failed: {closed['error']}")
+        logger.info(f"REVISION: skipped · %s · {forge.term('forge')} issue #%s · no follow-up comment",
+                    open_mr_url, issue_id)
+        logger.debug("← node_setup (reopened without a follow-up comment)")
+        return {"failure_reason": f"Reopened without a follow-up comment: {open_mr_url} already implements it"}
     if not branch_name:
         branched = tool_gitlab_create_branch(repo_path, issue_id, subject)
         if not branched["success"]:
@@ -1170,10 +1188,6 @@ def node_setup(state: IssueState) -> dict:
             raise RuntimeError(f"Branch creation failed: {branched['error']}")
         branch_name = branched["result"]["branch_name"]
 
-    followups = tool_issue_followups(issue_id)
-    if not followups["success"]:
-        shutil.rmtree(workspace, ignore_errors=True)
-        raise RuntimeError(f"Follow-up comment lookup failed: {followups['error']}")
     if open_mr_url:
         logger.info(f"REVISION: %s · {forge.term('forge')} issue #%s · %d follow-up comment(s)",
                     open_mr_url, issue_id, len(followups["result"]))
