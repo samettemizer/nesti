@@ -1055,6 +1055,8 @@ def _test_report(state: IssueState) -> str:
     if state.get("playwright_output"):
         sections.append(("Playwright", state["playwright_output"]))
     if not sections:
+        if not state.get("run_phpunit", True) and not state.get("run_frontend", False):
+            return "_No test layer ran: the change touches documentation files only._"
         sections.append(("PHPUnit", ""))
 
     return "\n\n".join(
@@ -1944,7 +1946,8 @@ def node_detect_stack(state: IssueState) -> dict:
     developer never declares the stack in the issue, and the issue's scope
     never decides a layer: a backend change skips Vitest and Playwright even
     in a repository full of .vue files, a frontend-only change skips PHPUnit,
-    and a change on neither side still runs PHPUnit.
+    a code change on neither side still runs PHPUnit, and a change of
+    documentation files only runs no layer.
     """
     logger.debug("→ node_detect_stack")
 
@@ -1988,6 +1991,9 @@ def node_detect_stack(state: IssueState) -> dict:
         "yes" if run_frontend else "skipped",
         f" [{len(detected['vue_files'])} {frontend_preset.current().component_label} file(s)]" if has_vue else "",
     )
+    if not run_phpunit and not run_frontend:
+        logger.info(f"Test layers skipped · {forge.term('forge')} issue #%s · documentation-only change",
+                    state.get("issue_id", "?"))
     logger.debug("← node_detect_stack (stack=%s)", stack)
     return {
         "has_vue_files": has_vue,

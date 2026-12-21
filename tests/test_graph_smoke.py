@@ -976,8 +976,13 @@ try:
           "a frontend-only change skips PHPUnit")
     check(_gates(["app/Models/Task.php", ".frontend/src/components/TaskTable.vue"]) == (True, True),
           "a change on both sides runs every layer")
-    check(_gates(["README.md"]) == (True, False),
-          "a change on neither side still runs PHPUnit — never commits untested")
+    check(_gates([".github/workflows/ci.yml"]) == (True, False),
+          "a code change on neither side still runs PHPUnit — never commits untested")
+    check(_gates(["README.md"]) == _gates(["docs/notes.TXT", ".frontend/README.md"]) == (False, False),
+          "a documentation-only change runs no test layer")
+    check(_gates(["README.md", "app/Models/Task.php"]) == (True, False)
+          and _gates(["README.md", ".frontend/src/components/TaskTable.vue"]) == (False, True),
+          "documentation next to code leaves the code's layers unchanged")
     check(_gates(None) == (True, True), "written_files=None → every layer (MCP callers)")
     os.remove(_existing_vue)
     check(_gates([".frontend/src/main.js"]) == (True, False),
@@ -2001,6 +2006,13 @@ check(route_after_detect_stack({"run_phpunit": True}) == "phpunit_test",
 check(route_after_detect_stack({"run_phpunit": False, "stack": "vue"}) == "vitest_test",
       "edge: vue stack → vitest_test (PHPUnit bypassed)")
 check(route_after_detect_stack({}) == "phpunit_test", "edge: default → phpunit_test")
+check(route_after_detect_stack({"run_phpunit": False, "run_frontend": False}) == "commit",
+      "edge: documentation only → commit")
+f = run(131, subject="Mention the sample in the README", description="Add a note to README.md.",
+        docker_outcomes=[True], code_responses=["### FILE: README.md\n```md\n# Sample\n```\n"])
+check(f["mr_url"] and calls["layers"] == [] and calls["openapi"] == 0
+      and "No test layer ran: the change touches documentation files only." in calls["mrs"][0],
+      "a README-only change commits without any sandbox and says so in the MR body")
 check(route_after_phpunit({"test_passed": True}) == "commit",
       "edge: pass, frontend untouched → commit")
 check(route_after_phpunit({"test_passed": True, "run_openapi": True}) == "openapi_test",

@@ -83,6 +83,8 @@ _STACK_SCAN_PRUNE = frozenset({
 
 # Markers that prove a layer is present even before any source file matches.
 _PHP_PROJECT_FILES = ("composer.json", "composer.lock")
+# Documentation gates no test layer: a change of only these files commits without a sandbox.
+_DOC_SUFFIXES = (".md", ".markdown", ".txt", ".rst", ".adoc")
 
 # Laravel / OpenAPI layer markers.  Checked with direct is_file() calls rather
 # than through _scan_workspace: both are fixed, known paths, and the walk must
@@ -775,8 +777,11 @@ def tool_detect_stack(
     a repository that merely contains such files never starts two Node containers.
 
     ``run_phpunit`` gates the PHP layer: the change touched the backend folder,
-    or the frontend layers do not run — so no change (README-only, a change in
-    a repository without an SPA) ever reaches commit untested.
+    or the frontend layers do not run — so no code change (a change in a
+    repository without an SPA, a root config file) reaches commit untested.
+
+    Documentation files (``_DOC_SUFFIXES``: README.md, notes.txt, …) count for
+    no side: a change of documentation only runs no layer at all.
 
     ``run_openapi`` is the same kind of gate for the Scramble layer and needs
     all three of: a Laravel app (``artisan``), a registered API surface
@@ -803,12 +808,14 @@ def tool_detect_stack(
         backend = root / backend_dir
         is_laravel = (backend / _LARAVEL_MARKER).is_file()
         has_api_routes = (backend / _API_ROUTES_FILE).is_file()
-        backend_files = _under(written_files, backend_dir)
+        code_files = None if written_files is None else [
+            f for f in written_files if not f.lower().endswith(_DOC_SUFFIXES)]
+        backend_files = _under(code_files, backend_dir)
         if backend_dir == "." and frontend_dir and backend_files is not None:
             # A root backend's SPA (.frontend/) is the frontend side, never a backend change.
             backend_files = [f for f in backend_files
                              if not f.replace("\\", "/").removeprefix("./").startswith(frontend_dir + "/")]
-        frontend_files = _under(written_files, frontend_dir) if frontend_dir else []
+        frontend_files = _under(code_files, frontend_dir) if frontend_dir else []
         run_openapi = is_laravel and has_api_routes and _touches_api(backend_files)
 
         override = os.environ.get("NESTI_STACK", "auto").strip().lower()
@@ -832,10 +839,10 @@ def tool_detect_stack(
             stack = ("fullstack" if has_php else preset.stack) if has_vue else ("php" if has_php else "unknown")
             source = "auto"
 
-        touches_backend = written_files is None or bool(backend_files)
-        touches_frontend = bool(frontend_dir) and (written_files is None or bool(frontend_files))
+        touches_backend = code_files is None or bool(backend_files)
+        touches_frontend = bool(frontend_dir) and (code_files is None or bool(frontend_files))
         run_frontend = has_vue and touches_frontend
-        run_phpunit = touches_backend or not run_frontend
+        run_phpunit = touches_backend or not (run_frontend or code_files == [])
         return _ok({
             "stack": stack,
             "has_vue": has_vue,

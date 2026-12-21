@@ -32,7 +32,8 @@ they cannot start a test layer or report a PHPUnit failure.
 
 ``detect_stack`` picks the entry layer: PHP-bearing stacks start at
 ``phpunit_test``; a frontend-only stack jumps straight to ``vitest_test`` so a
-repository without composer.json is never forced through PHPUnit.  Each layer
+repository without composer.json is never forced through PHPUnit; a change of
+documentation files only goes straight to ``commit``.  Each layer
 then either advances to the next applicable one or funnels into the single
 escalation node ``on_layer_failure``, which loops back to ``code``.
 
@@ -135,6 +136,7 @@ def build_graph():
         {
             "phpunit_test": "phpunit_test",
             "vitest_test":  "vitest_test",
+            "commit":       "commit",
         },
     )
     g.add_conditional_edges(

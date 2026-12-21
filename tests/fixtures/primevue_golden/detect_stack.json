@@ -30,7 +30,7 @@
           "stack": "fullstack",
           "has_vue": true,
           "has_php": true,
-          "run_phpunit": true,
+          "run_phpunit": false,
           "run_frontend": false,
           "vue_files": [
             "frontend/src/App.vue",
@@ -127,7 +127,7 @@
           "stack": "fullstack",
           "has_vue": true,
           "has_php": true,
-          "run_phpunit": true,
+          "run_phpunit": false,
           "run_frontend": false,
           "vue_files": [
             "frontend/src/App.vue",
