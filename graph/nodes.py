@@ -91,7 +91,7 @@ import forge
 import frontend_preset
 from forge import failed_run_marker
 from issue_domain import classify as classify_domain, detect as detect_domain, domain_catalog, file_targets, selection
-from issue_scope import ScopeDecision, classify_issue, declared_scope, widen
+from issue_scope import ScopeDecision, classify_issue, declared_scope, documentation_only, widen
 from llm_client import LLMClient
 from project_layout import (
     SCAFFOLD_BACKEND_DIR, UNSUPPORTED_NOTE, LayoutError, UnsupportedProjectError, app_mode, clone_layout,
@@ -1203,6 +1203,11 @@ def node_setup(state: IssueState) -> dict:
     }
 
 
+def _issue_description(state: IssueState) -> str:
+    """The issue description plus its trusted follow-up comments, as every node reads the issue."""
+    return "\n\n".join([state["issue"].get("description", "") or "", *(state.get("followups") or [])])
+
+
 def _scaffold_choice(state: IssueState) -> dict:
     """
     The greenfield API skeleton the issue's trusted human chose, or the scaffold
@@ -1274,7 +1279,10 @@ def node_detect_domain(state: IssueState) -> dict:
         return {"domain": None}
     names = [d["name"] for d in catalog["domains"]]
     subject = state.get("subject", "")
-    description = state["issue"].get("description", "") or ""
+    description = _issue_description(state)
+    if documentation_only(subject, description):
+        log("skipped", "documentation-only issue")
+        return {"domain": selection(catalog, [])}
     if classify_issue(subject, description).scope == "frontend":
         decision = detect_domain(subject, description, catalog)
         if decision.domains and not decision.ask:
@@ -1550,14 +1558,17 @@ def _log_scope(issue_id: int, scope: str, decision: ScopeDecision, planner: str)
     )
 
 
-def _app_facts(state: IssueState, scope: str, widened: str = "") -> str:
+def _app_facts(state: IssueState, scope: str, widened: str = "", docs_only: bool = False) -> str:
     """
     Boost facts of the backend at the cloned HEAD for the prompts; logs the run's one ``APP FACTS:`` line.
 
-    *widened* (``"frontend → fullstack"``) marks an export the planner's widened scope triggered.
+    *widened* (``"frontend → fullstack"``) marks an export the planner's widened scope triggered;
+    *docs_only* skips the export for a documentation-only issue.
     """
     facts, backend = "", state["layout"].get("backend")
-    if scope == "frontend" or backend is None:
+    if docs_only:
+        verdict, basis = "skipped", "documentation-only issue"
+    elif scope == "frontend" or backend is None:
         verdict, basis = "skipped", "frontend scope" if scope == "frontend" else "no backend"
     else:
         result = tool_app_facts(_layer_path(state, "backend"))
@@ -1581,7 +1592,7 @@ def _widened_domain(state: IssueState) -> dict:
     asks or pauses.  Logs one ``Widened domain:`` line (the run's DOMAIN line came earlier).
     """
     subject = state.get("subject", "")
-    description = state["issue"].get("description", "") or ""
+    description = _issue_description(state)
     catalog = domain_catalog(Path(_layer_path(state, "backend")))
     if catalog is None:
         return {}
@@ -1636,10 +1647,10 @@ def node_plan(state: IssueState) -> dict:
     logger.info("Step 1 – Generating plan for issue #%s …", issue_id)
 
     subject = state.get("subject", "")
-    followups = state.get("followups") or []
-    description = "\n\n".join([state["issue"].get("description", "") or "", *followups])
+    description = _issue_description(state)
     issue_text = f"{subject}\n{description}"
     decision = classify_issue(subject, description)
+    docs_only = documentation_only(subject, description)
     plugins = tool_plugin_skills()
     if not plugins["success"]:
         error = f"Plugin skills unusable: {plugins['error']}"
@@ -1669,7 +1680,8 @@ def node_plan(state: IssueState) -> dict:
     )
     _log_search(issue_id, search)
     # A frontend text scope defers its one APP FACTS line until the planner's scope is known.
-    app_facts = _app_facts(state, decision.scope) if decision.scope != "frontend" else ""
+    app_facts = (_app_facts(state, decision.scope, docs_only=docs_only)
+                 if docs_only or decision.scope != "frontend" else "")
 
     # memory: how similar issues were solved before (Redis solution
     # cache) and the corpus passages the keyword catalog missed (Qdrant).
@@ -1707,7 +1719,7 @@ def node_plan(state: IssueState) -> dict:
         auth_profile=auth_profiles.prompt_block(state.get("auth_profile")),
         plugin_skills=plugin_skills,
         scope_evidence=decision.evidence(),
-        followups=followups,
+        followups=state.get("followups") or [],
         open_mr_url=state.get("open_mr_url", ""),
         metrics=metrics,
     )
@@ -1721,7 +1733,7 @@ def node_plan(state: IssueState) -> dict:
         # All planners failed – route_after_plan will send us to node_failure.
         logger.error("All planners failed for issue #%s: %s", issue_id, exc)
         _log_scope(issue_id, decision.scope, decision, "failed")
-        if decision.scope == "frontend":
+        if decision.scope == "frontend" and not docs_only:
             _app_facts(state, "frontend")
         logger.debug("← node_plan (failed)")
         return {
@@ -1736,7 +1748,7 @@ def node_plan(state: IssueState) -> dict:
         scope = "backend"  # a planner's frontend declaration without an SPA to change: backend part only
     _log_scope(issue_id, scope, decision, declared or "no declaration")
     widened: dict = {}
-    if decision.scope == "frontend":
+    if decision.scope == "frontend" and not docs_only:
         # The planner ran without facts or domain; a widened scope still gets both in the code prompts.
         change = f"frontend → {scope}" if scope != "frontend" else ""
         app_facts = _app_facts(state, scope, change)

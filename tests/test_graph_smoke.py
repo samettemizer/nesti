@@ -860,7 +860,7 @@ check(f["failure_reason"] == "Paused: starter kit failed"
 # ═════ Scenario 24: issue scope — classification, declaration, documentation ═════
 print("\n── Scenario 24: issue_scope ──")
 from issue_scope import (  # noqa: E402
-    SCOPES, classify_issue, declared_scope, documentation_request, widen,
+    SCOPES, classify_issue, declared_scope, documentation_only, documentation_request, widen,
 )
 
 # docs/ISSUE_GUIDELINE.md examples 1–5.
@@ -936,6 +936,10 @@ check(documentation_request("Add /api/ping", "Do not touch the README.") == "",
       "a negated README mention is not a request")
 check(documentation_request("Show tasks", "https://primevue.dev/llms/components/datatable.md")
       == "", "a skill URL ending in .md is not a documentation request")
+check(documentation_only("Update the README with the install steps", "")
+      and not documentation_only("Add a /api/tasks endpoint and document it in the README", "")
+      and not documentation_only("Change the Save button label on the settings page", "Update the README too."),
+      "documentation_only: a bare documentation request only, never one with a code or UI signal")
 check(documentation_request("Add /api/tasks", "The OpenAPI documentation must list it.") == "",
       "OpenAPI documentation is Scramble's job, not a documentation file")
 
@@ -3564,6 +3568,11 @@ check(_wl == ["DOMAIN: skipped · GitLab issue #3413 · frontend scope; decided 
               "APP FACTS: skipped · GitLab issue #3413 · frontend scope"]
       and _facts_calls == [] and calls["classify"] == 0 and f["domain"]["selected"] == [],
       f"a frontend run that stays frontend exports no facts and classifies nothing ({_wl})")
+f, _wl = _widened_run(3414, "Update the README with the install steps", classify_reply=_one)
+check(_wl == ["DOMAIN: skipped · GitLab issue #3414 · documentation-only issue",
+              "APP FACTS: skipped · GitLab issue #3414 · documentation-only issue"]
+      and _facts_calls == [] and calls["classify"] == 0 and not calls["asks"] and not calls["pauses"],
+      f"a documentation-only issue gets no domain classification, question or app facts ({_wl})")
 
 
 f = _domain_run(3401, "Add a GET /test endpoint")

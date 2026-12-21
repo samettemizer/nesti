@@ -317,3 +317,13 @@ def documentation_request(subject: str, description: str) -> str:
         if _not_negated(text, match.start()):
             return match.group(0).strip(" .:;-\n")
     return ""
+
+
+def documentation_only(subject: str, description: str) -> bool:
+    """
+    True when the issue asks for documentation and names nothing else: a
+    documentation request with no explicit scope and no scope signal.  Such an
+    issue needs no domain decision and no application facts.
+    """
+    return bool(documentation_request(subject, description)) and (
+        classify_issue(subject, description).basis == "no signals")

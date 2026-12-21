@@ -292,7 +292,9 @@ test_live_laravel.py         opt-in real-container proof (Docker + network)
     gate on it; a failed export leaves the section out. A frontend issue text
     scope defers the export until the planner's scope is known: it runs after
     planning, for the code prompts only, when the planner widens the scope to
-    backend/fullstack, and never when it stays frontend. `node_plan` logs
+    backend/fullstack, and never when it stays frontend. A documentation-only
+    issue (`issue_scope.documentation_only`: a documentation request with no
+    scope signal, follow-up comments included) never exports. `node_plan` logs
     exactly one `APP FACTS:` line per run.
 33. **Wire a feature into the existing SPA.** Register a new page in the SPA's
     existing router (and its layout menu when it has one), call the API through
@@ -318,7 +320,8 @@ test_live_laravel.py         opt-in real-container proof (Docker + network)
     more options (by name, or a bare list of numbers); each unmatched trusted reply gets
     the question again (one re-ask per reply; untrusted replies are ignored); manual pauses are never lifted.
     Greenfield backends, backends without a domain root (`domain_catalog()` is
-    `None`), frontend-scope issues and issues whose only targets are explicit
+    `None`), documentation-only issues (`DOMAIN: skipped`, no classification),
+    frontend-scope issues and issues whose only targets are explicit
     file paths outside every domain (`file_targets()`: no stated domain, no
     route) are never asked. When the planner widens a frontend issue text scope
     to backend/fullstack, `node_plan` picks the domains for the code prompts
