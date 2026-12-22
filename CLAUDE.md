@@ -84,10 +84,15 @@ scripts/                     oauth.py (`nesti` CLI), nesti (host launcher), fetc
                              nesti_plugins.py: host-only `nesti /plugin` (Python 3.6+ stdlib, no Nesti imports) →
                              state/plugins/registry.json + runtime/active.json; sources in .private/plugins/
                              (mounted read-only into the orchestrator); graph/tools.py reuses its constants;
-                             a service's optional `configure` step runs at enable with its .env, NESTI_PROJECT_PATH
-                             and NESTI_PLUGIN_CONTEXT (other packages' skills); enable recreates, list flags stale;
-                             `nesti /<name> settings|<value>|<KEY> <value>` shows/switches a native plugin's declared
-                             settings (one `args` for a plain skill package); secrets only via `-`; a `model`
+                             a service's optional `configure` step runs at enable with its .env, NESTI_PROJECT_PATH,
+                             NESTI_FORGE, NESTI_REPOSITORY, NESTI_FORGE_LOGIN (Nesti's token owner, resolved on the host;
+                             the token never reaches the plugin) and NESTI_PLUGIN_CONTEXT (other packages' skills);
+                             Compose gets the same NESTI_* values; enable generates an empty event secret_key into the
+                             plugin .env; enable recreates, list flags stale;
+                             `nesti /<name> settings|<value>|<KEY> <value>` shows/switches a native plugin's settings
+                             (declared, config.required, .env.example and .env keys, NESTI_* aside; one `args` for a
+                             plain skill package); secret values never shown, set only via `-`; install on a TTY
+                             opens `nesti_menu.py --plugin <name>` when .venv has Textual; a `model`
                              setting takes an ID from Nesti's OpenRouter catalog (checked through nesti-orchestrator);
                              records the installed version (manifest `version` X.Y.Z, else nearest ancestor vX.Y.Z
                              tag, else unknown); `outdated` (git ls-remote, non-interactive, timed): latest vX.Y.Z

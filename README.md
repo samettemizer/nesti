@@ -243,7 +243,9 @@ List a provider's models with `nesti /provider models <name>`; pick one with `ne
 Install a plugin with `nesti /plugin`, then enable it. Without `--ref` the
 current default branch is snapshotted; updates are manual
 (`nesti /plugin update <name> --ref <tag-or-commit>`). Service plugins run code
-with your Docker privileges: trust only known sources.
+with your Docker privileges: trust only known sources. On a terminal, install
+then opens the `nesti` menu on the new plugin, where you fill in its settings
+and enable it.
 
 Example, [Ponytail](https://github.com/DietrichGebert/ponytail) — install with
 **one** of the first three lines, then enable it:

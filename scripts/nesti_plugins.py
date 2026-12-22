@@ -9,9 +9,19 @@ service packages run through host Docker Compose.
 
 Native manifests declare multiple ``settings`` with a ``key`` and optional
 ``choices``, ``secret: true`` or ``model: <provider>`` (an ID from Nesti's model
-catalog, ``nesti /provider models <provider>``). Plain skill packages expose one
-inferred ``args`` setting. Secret values are accepted only through ``-`` (hidden
-prompt or stdin).
+catalog, ``nesti /provider models <provider>``). Every other key of the package's
+``config.required``, ``.env.example`` and current ``.env`` is a setting too (``NESTI_*``
+keys aside, which Nesti supplies); such a key is secret when it is an event ``secret_key``
+or its name has a KEY, SECRET, TOKEN, PASSWORD, PASSWD or CREDENTIAL(S) part. Plain skill
+packages expose one inferred ``args`` setting. Secret values are accepted only through
+``-`` (hidden prompt or stdin) and are never displayed.
+
+An event's ``secret_key`` that is empty in the package's .env gets a generated value
+(``secrets.token_hex(32)``) at enable; an existing value is never replaced.
+
+After an install on an interactive terminal, when ./.venv's Python has Textual, the host
+menu opens on the installed plugin (``nesti_menu.py --plugin <name>``) instead of the
+post-install text.
 
 Storage below the Nesti root:
   .private/plugins/packages/<name>/<sha>/      installed sources, read-only by contract
@@ -29,8 +39,15 @@ NESTI_PLUGIN_WORK_DIR. ``active.json`` (atomic replace) is what the container re
    "subscriptions": [{"package", "revision", "event", "url" (on the nesti-plugins network),
                       "secret_file" (under CONTAINER_SECRETS_DIR)}]}
 
+Prepare, configure and Compose interpolation get the NESTI_PLUGIN_* paths and, from Nesti's .env,
+NESTI_PROJECT_PATH, NESTI_FORGE (github | gitlab, default gitlab) and NESTI_REPOSITORY (the forge's
+NESTI_<FORGE>_REPOSITORY; omitted when unset or a placeholder). At enable, configure and Compose
+also get NESTI_FORGE_LOGIN: the login Nesti's own forge token belongs to, asked from the forge API
+on this host (timed, no redirects); the token itself never reaches the plugin, and an unresolved
+login is omitted with one warning.
+
 A service's optional ``configure`` step runs at every enable, before Compose starts, with the
-package's .env values, the NESTI_PLUGIN_* paths, NESTI_PROJECT_PATH (Nesti's .env) and
+package's .env values, those Nesti values and
 NESTI_PLUGIN_CONTEXT: a temporary JSON file, removed afterwards, holding the runtime context
   {"version": 1, "project_path", "skills": [{"package", "skill", "revision", "ref", "arguments",
                                             "phases", "text"}]}
@@ -59,11 +76,14 @@ import secrets
 import shlex
 import shutil
 import signal
+import ssl
 import stat
 import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
+import urllib.request
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import urlsplit
 
@@ -107,6 +127,11 @@ SETTING_VALUE_RE = re.compile(r"[^\s'\"#$\\\x00-\x1f\x7f]{1,128}")  # fullmatch;
 URL_PATH_RE = re.compile(r"^/[A-Za-z0-9._~/%-]*$")
 SEMVER_RE = re.compile(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)")  # fullmatch: a manifest's stable version
 TAG_RE = re.compile(r"v(\d+)\.(\d+)\.(\d+)")  # fullmatch: a stable release tag, as nesti_update.VERSION_RE
+SECRET_NAME_RE = re.compile(r"(?:^|_)(?:KEY|SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIALS?)(?:_|$)", re.I)
+FORGES = ("github", "gitlab")
+GITHUB_API = "https://api.github.com"
+PLACEHOLDER_REPOSITORY = "owner/your-repo"  # Nesti's .env.example value
+LOGIN_TIMEOUT = 10
 LS_REMOTE_TIMEOUT = 20
 EXIT_AVAILABLE = 3  # 'outdated' found updates; nesti_update --check uses the same status
 _MANIFEST_KEYS = {"schema_version", "name", "nesti_plugin_api", "version", "compose", "prepare", "configure", "config",
@@ -966,19 +991,85 @@ def _project(name: str) -> str:
     return "nesti-plugin-%s" % name
 
 
+def _nesti_env(paths: Paths) -> Dict[str, str]:
+    """Nesti's own .env values."""
+    return _read_env(os.path.join(paths.root, ".env"))
+
+
 def _project_path(paths: Paths) -> str:
     """NESTI_PROJECT_PATH from Nesti's own .env: the managed project Nesti mounts; '' when unset."""
-    return _read_env(os.path.join(paths.root, ".env")).get("NESTI_PROJECT_PATH", "")
+    return _nesti_env(paths).get("NESTI_PROJECT_PATH", "")
+
+
+def _forge(nesti: Dict[str, str]) -> str:
+    """NESTI_FORGE of Nesti's .env (empty → gitlab); '' for an unsupported value."""
+    forge = nesti.get("NESTI_FORGE", "").strip().lower() or "gitlab"
+    return forge if forge in FORGES else ""
+
+
+def _usable(value: str) -> bool:
+    return bool(value) and not value.startswith("your_") and value != PLACEHOLDER_REPOSITORY
 
 
 def _plugin_env(paths: Paths, name: str, sha: str) -> Dict[str, str]:
+    """The NESTI_* values a package's steps and Compose interpolation get (never a Nesti credential)."""
     env = {"NESTI_PLUGIN_NAME": name, "NESTI_PLUGIN_SHA": sha, "NESTI_PLUGIN_DIR": paths.package(name, sha),
            "NESTI_PLUGIN_CONFIG_DIR": paths.config(name), "NESTI_PLUGIN_WORK_DIR": paths.work(name, sha),
            "NESTI_PLUGIN_NETWORK": NETWORK}
-    project_path = _project_path(paths)
-    if project_path:
-        env["NESTI_PROJECT_PATH"] = project_path
+    nesti = _nesti_env(paths)
+    if nesti.get("NESTI_PROJECT_PATH"):
+        env["NESTI_PROJECT_PATH"] = nesti["NESTI_PROJECT_PATH"]
+    forge = _forge(nesti)
+    if forge:
+        env["NESTI_FORGE"] = forge
+        repository = nesti.get("NESTI_%s_REPOSITORY" % forge.upper(), "").strip()
+        if _usable(repository):
+            env["NESTI_REPOSITORY"] = repository
     return env
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Never follow a redirect with Nesti's token."""
+
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
+def forge_login(nesti: Dict[str, str]) -> Tuple[Optional[str], str]:
+    """(login Nesti's forge token belongs to, '') or (None, reason); the reason never holds the token."""
+    forge = _forge(nesti)
+    if not forge:
+        return None, "NESTI_FORGE %r is not supported" % nesti.get("NESTI_FORGE", "")
+    token = nesti.get("NESTI_%s_TOKEN" % forge.upper(), "").strip()
+    if not token or token.startswith("your_"):
+        return None, "NESTI_%s_TOKEN is not set in Nesti's .env" % forge.upper()
+    context = None
+    if forge == "github":
+        url = (nesti.get("NESTI_GITHUB_API_URL") or GITHUB_API).rstrip("/") + "/user"
+        headers, field = {"Authorization": "Bearer %s" % token, "Accept": "application/vnd.github+json"}, "login"
+    else:
+        base = nesti.get("NESTI_GITLAB_URL", "").rstrip("/")
+        if not base:
+            return None, "NESTI_GITLAB_URL is not set in Nesti's .env"
+        url, headers, field = base + "/api/v4/user", {"PRIVATE-TOKEN": token}, "username"
+        if nesti.get("NESTI_GITLAB_SSL_VERIFY", "true").lower() == "false":
+            context = ssl.create_default_context()
+            context.check_hostname = False
+            context.verify_mode = ssl.CERT_NONE
+    headers["User-Agent"] = "nesti-plugins"
+    handlers = [_NoRedirect()] + ([urllib.request.HTTPSHandler(context=context)] if context else [])
+    try:
+        with urllib.request.build_opener(*handlers).open(urllib.request.Request(url, headers=headers),
+                                                         timeout=LOGIN_TIMEOUT) as response:
+            data = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        return None, "%s answered HTTP %d for Nesti's token" % (urlsplit(url).netloc, exc.code)
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        return None, _redact("cannot reach %s: %s" % (urlsplit(url).netloc, exc), {"token": token})
+    login = data.get(field) if isinstance(data, dict) else None
+    if not isinstance(login, str) or not login:
+        return None, "%s returned no %s" % (urlsplit(url).netloc, field)
+    return login, ""
 
 
 def plugin_context(paths: Paths, registry: Dict[str, Any], name: str) -> Dict[str, Any]:
@@ -1010,8 +1101,8 @@ def _redact(text: str, values: Dict[str, str]) -> str:
 
 
 def _configure(paths: Paths, docker: Docker, registry: Dict[str, Any], name: str, sha: str,
-               argv: List[str], values: Dict[str, str]) -> str:
-    """Run the package's configure step with settings and runtime context; returns the context digest."""
+               argv: List[str], values: Dict[str, str], plugin_env: Dict[str, str]) -> str:
+    """Run the package's configure step with settings, Nesti's values and runtime context; returns the context digest."""
     context = plugin_context(paths, registry, name)
     os.makedirs(paths.tmp, exist_ok=True)
     fd, context_file = tempfile.mkstemp(prefix="context-", suffix=".json", dir=paths.tmp)
@@ -1019,7 +1110,7 @@ def _configure(paths: Paths, docker: Docker, registry: Dict[str, Any], name: str
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             json.dump(context, handle, indent=2, sort_keys=True)
         env = dict(values)
-        env.update(_plugin_env(paths, name, sha))
+        env.update(plugin_env)
         env["NESTI_PLUGIN_CONTEXT"] = context_file
         os.makedirs(paths.work(name, sha), exist_ok=True)
         source_dir = paths.package(name, sha)
@@ -1081,12 +1172,23 @@ def _settings(paths: Paths, name: str, manifest: Dict[str, Any]) -> Dict[str, st
     """The package's .env values; fails naming (never printing) missing required keys."""
     env_file = os.path.join(paths.config(name), ".env")
     values = _read_env(env_file)
-    required = list(manifest.get("config", {}).get("required", []))
-    required += [event["secret_key"] for event in manifest.get("events", [])]
-    missing = sorted(set(key for key in required if not values.get(key)))
+    missing = sorted(set(key for key in manifest.get("config", {}).get("required", []) if not values.get(key)))
     if missing:
         raise PluginError("missing settings in %s: %s" % (env_file, ", ".join(missing)))
     return values
+
+
+def _ensure_event_secrets(paths: Paths, name: str, manifest: Dict[str, Any]) -> None:
+    """Generate every empty event secret_key into the package's .env; an existing value is never replaced."""
+    env_file = os.path.join(paths.config(name), ".env")
+    values = _read_env(env_file)
+    generated = {}
+    for event in manifest.get("events", []):
+        if not values.get(event["secret_key"]):
+            generated[event["secret_key"]] = secrets.token_hex(32)
+    if generated:
+        os.makedirs(paths.config(name), mode=0o700, exist_ok=True)
+        _set_env(env_file, generated)
 
 
 def _describe_compose(config: Dict[str, Any], compose_dir: str) -> List[str]:
@@ -1212,17 +1314,23 @@ def _activate(paths: Paths, docker: Docker, registry: Dict[str, Any], name: str,
     project = _project(name)
     values = {}
     try:
+        _ensure_event_secrets(paths, name, manifest)
         values = _settings(paths, name, manifest)
         docker = Docker(docker.runner, docker.compose(), redactions=values)
         compose_file = _package_path(source_dir, manifest["compose"], "compose")
+        plugin_env = _plugin_env(paths, name, sha)
+        login, reason = forge_login(_nesti_env(paths))
+        if login:
+            plugin_env["NESTI_FORGE_LOGIN"] = login
+        else:
+            print("nesti /plugin: warning: NESTI_FORGE_LOGIN is not set: %s" % reason, file=sys.stderr)
         digest = None
         if manifest.get("configure"):
-            digest = _configure(paths, docker, registry, name, sha, manifest["configure"], values)
+            digest = _configure(paths, docker, registry, name, sha, manifest["configure"], values, plugin_env)
         docker.ensure_network()
         if events:
             docker.ensure_probe_image()
-        docker.up(project, compose_file, os.path.join(paths.config(name), ".env"), source_dir,
-                  _plugin_env(paths, name, sha))
+        docker.up(project, compose_file, os.path.join(paths.config(name), ".env"), source_dir, plugin_env)
         containers = docker.containers(project)
         subscriptions, ready = [], []
         for event in events:
@@ -1270,8 +1378,22 @@ def _write_bindings_template(paths: Paths, name: str, info: Dict[str, Any]) -> N
         _write_json(path, {"skills": _default_bindings(info)})
 
 
-def cmd_install(paths: Paths, docker: Docker, url: str, ref: Optional[str], trust: bool) -> None:
-    """Clone, validate and record a revision; service packages are trusted and prepared, never started."""
+def _menu_python(paths: Paths, docker: Docker) -> Optional[str]:
+    """./.venv's Python when it has Textual and both stdin and stdout are a terminal; else None."""
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        return None
+    for rel in ((".venv", "Scripts", "python.exe"), (".venv", "bin", "python")):
+        python = os.path.join(paths.root, *rel)
+        if os.path.isfile(python) and docker.runner([python, "-c", "import textual"], timeout=CATALOG_TIMEOUT)[0] == 0:
+            return python
+    return None
+
+
+def cmd_install(paths: Paths, docker: Docker, url: str, ref: Optional[str], trust: bool) -> int:
+    """Clone, validate and record a revision; service packages are trusted and prepared, never started.
+
+    On a terminal with the host menu available it then opens the menu on the plugin and returns its status.
+    """
     check_url(url)
     if ref is not None:
         check_ref(ref)
@@ -1292,7 +1414,7 @@ def cmd_install(paths: Paths, docker: Docker, url: str, ref: Optional[str], trus
                                       % (name, record["source"]))
                 if record["sha"] == sha:
                     print("%s is already installed at %s (ref %s); nothing changed." % (name, sha, record["ref"]))
-                    return
+                    return 0
                 raise PluginError("%s is installed at %s; switch with 'nesti /plugin update %s --ref %s'"
                                   % (name, record["sha"], name, ref))
             for other, other_record in registry["packages"].items():
@@ -1322,6 +1444,11 @@ def cmd_install(paths: Paths, docker: Docker, url: str, ref: Optional[str], trus
             _rmtree(paths.package(name))
             _rmtree(paths.work(name))
             raise
+    python = _menu_python(paths, docker)
+    if python:
+        print("Installed %s %s from %s" % (name, version_text(registry["packages"][name]), source))
+        menu = os.path.join(os.path.dirname(os.path.abspath(__file__)), "nesti_menu.py")
+        return docker.runner([python, menu, "--plugin", name], stream=True)[0]
     print("Installed %s %s (%s) from %s" % (name, ref, sha, source))
     print("  sources:  %s" % paths.package(name, sha))
     _print_skills(paths, name, info)
@@ -1329,7 +1456,7 @@ def cmd_install(paths: Paths, docker: Docker, url: str, ref: Optional[str], trus
         print("  bindings: %s" % _bindings_file(paths, name))
     if info["kind"] == "service":
         config = info["manifest"].get("config", {})
-        required = list(config.get("required", [])) + [e["secret_key"] for e in info["manifest"].get("events", [])]
+        required = config.get("required", [])
         example = " (copy %s)" % os.path.join(paths.package(name, sha), *config["env_example"].split("/")) \
             if config.get("env_example") else ""
         print("  settings: %s%s" % (os.path.join(paths.config(name), ".env"), example))
@@ -1337,6 +1464,7 @@ def cmd_install(paths: Paths, docker: Docker, url: str, ref: Optional[str], trus
             print("  required: %s" % ", ".join(sorted(set(required))))
     _print_settings(paths, name, info, paths.package(name, sha))
     print("Enable with: nesti /plugin enable %s" % name)
+    return 0
 
 
 def cmd_enable(paths: Paths, docker: Docker, name: str) -> None:
@@ -1401,8 +1529,30 @@ def _declared_settings(source_dir: str, info: Dict[str, Any]) -> List[Dict[str, 
              "default": default}]
 
 
+def _plugin_settings(paths: Paths, name: str, source_dir: str, info: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Every editable setting: declared, then config.required, .env.example and .env keys (NESTI_* aside)."""
+    settings = _declared_settings(source_dir, info)
+    manifest = info["manifest"]
+    if not manifest:
+        return settings
+    config = manifest.get("config", {})
+    keys = list(config.get("required", []))
+    if config.get("env_example"):
+        keys += list(_read_env(_package_path(source_dir, config["env_example"], "env_example")))
+    keys += list(_read_env(os.path.join(paths.config(name), ".env")))
+    event_keys = {event["secret_key"] for event in manifest.get("events", [])}
+    seen = {s["name"] for s in settings}
+    for key in keys:
+        if key in seen or key.startswith("NESTI_") or not ENV_KEY_RE.match(key):
+            continue
+        seen.add(key)
+        settings.append({"name": key, "choices": None, "model": None, "skill": None,
+                         "secret": key in event_keys or bool(SECRET_NAME_RE.search(key))})
+    return settings
+
+
 def _setting_text(paths: Paths, name: str, info: Dict[str, Any], setting: Dict[str, Any]) -> str:
-    """'<name> = <value> (choices: ...)'; reads only the declared key, never another .env value."""
+    """'<name> = <value> (choices: ...)'; reads only this key, never another .env value; a secret only as set/not set."""
     label = setting["name"]
     default_note = ""
     if setting["skill"]:
@@ -1435,7 +1585,7 @@ def _change_hint(name: str, settings: List[Dict[str, Any]], setting: Dict[str, A
 
 def _print_settings(paths: Paths, name: str, info: Dict[str, Any], source_dir: str) -> None:
     try:
-        settings = _declared_settings(source_dir, info)
+        settings = _plugin_settings(paths, name, source_dir, info)
         for setting in settings:
             print("  setting:  %s; change with: %s" % (_setting_text(paths, name, info, setting),
                                                       _change_hint(name, settings, setting)))
@@ -1473,11 +1623,11 @@ def _set_env(path: str, values: Dict[str, str]) -> None:
 
 
 def cmd_settings(paths: Paths, name: str) -> None:
-    """Show the plugin's declared settings and safe current values; read-only."""
+    """Show the plugin's settings and safe current values; read-only."""
     record = _record(load_registry(paths), name)
     source_dir = paths.package(name, record["sha"])
     info = inspect_package(source_dir, record["source"])
-    settings = _declared_settings(source_dir, info)
+    settings = _plugin_settings(paths, name, source_dir, info)
     if not settings:
         print("%s offers no settings." % name)
         return
@@ -1492,12 +1642,12 @@ def cmd_settings(paths: Paths, name: str) -> None:
 
 def cmd_set(paths: Paths, docker: Docker, name: str, value: str, key: Optional[str] = None,
             prompted: bool = False) -> None:
-    """Switch a declared setting; an enabled plugin is re-enabled to apply it."""
+    """Switch a setting; an enabled plugin is re-enabled to apply it."""
     with _locked(paths):
         record = _record(load_registry(paths), name)
         source_dir = paths.package(name, record["sha"])
         info = inspect_package(source_dir, record["source"])
-        settings = _declared_settings(source_dir, info)
+        settings = _plugin_settings(paths, name, source_dir, info)
         if not settings:
             raise PluginError("%s offers no settings" % name)
         keys = ", ".join(s["name"] for s in settings)
@@ -1734,7 +1884,7 @@ def cmd_outdated(paths: Paths) -> int:
 
 
 def plugin_overview(paths: Paths) -> List[Dict[str, Any]]:
-    """Read only declared settings for display; never return secret values."""
+    """Each plugin with its settings for display; never returns secret values."""
     registry = load_registry(paths)
     entries = []
     for name in sorted(registry["packages"]):
@@ -1744,7 +1894,7 @@ def plugin_overview(paths: Paths) -> List[Dict[str, Any]]:
         try:
             source_dir = paths.package(name, record["sha"])
             info = inspect_package(source_dir, record["source"])
-            settings = _declared_settings(source_dir, info)
+            settings = _plugin_settings(paths, name, source_dir, info)
             env = _read_env(os.path.join(paths.config(name), ".env")) if any(s["model"] for s in settings) else {}
             entry["settings"] = [{"name": s["name"], "text": _setting_text(paths, name, info, s),
                                   "choices": s["choices"], "secret": s["secret"], "model": s["model"],
@@ -1803,7 +1953,7 @@ def main(argv: Optional[List[str]] = None, root: Optional[str] = None, runner: O
     status = 0
     try:
         if args.command == "install":
-            cmd_install(paths, docker, args.repo_url, args.ref, args.trust)
+            status = cmd_install(paths, docker, args.repo_url, args.ref, args.trust)
         elif args.command == "update":
             cmd_update(paths, docker, args.name, args.ref, args.trust)
         elif args.command == "list":

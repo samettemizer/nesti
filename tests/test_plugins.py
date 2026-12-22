@@ -459,11 +459,21 @@ check(code == 0 and len(prep) == 1 and prep[0]["argv"] == ["sh", "prepare.sh"] a
 check(prep[0]["env"]["NESTI_PLUGIN_WORK_DIR"] == PATHS.work("hookbox", hook1) and Path(PATHS.work("hookbox", hook1)).is_dir(),
       "prepare gets its own work dir")
 check(not FAKE.argvs("up") and registry()["packages"]["hookbox"]["trusted_sha"] == hook1, "install prepares only; trust recorded")
-check(os.path.join(PATHS.config("hookbox"), ".env") in out and "API_TOKEN, HOOK_SECRET" in out, "install prints settings path and required keys")
+check(os.path.join(PATHS.config("hookbox"), ".env") in out and "  required: API_TOKEN\n" in out,
+      "install prints settings path and required keys; the event secret is Nesti's to generate")
+check("  setting:  API_TOKEN = not set (secret); change with: nesti /hookbox API_TOKEN -" in out
+      and "  setting:  HOOK_SECRET = not set (secret); change with: nesti /hookbox HOOK_SECRET -" in out,
+      "undeclared .env.example keys are settings; KEY/TOKEN/SECRET names and event keys are secret")
 
 code, _, err = run("enable", "hookbox")
-check(code == 1 and "API_TOKEN, HOOK_SECRET" in err and not FAKE.argvs("up"), "missing settings: no Compose start")
-Path(PATHS.config("hookbox"), ".env").write_text("API_TOKEN=tok-123\nHOOK_SECRET=%s\n" % SECRET)
+generated = np._read_env(os.path.join(PATHS.config("hookbox"), ".env")).get("HOOK_SECRET", "")
+check(code == 1 and "missing settings" in err and "API_TOKEN" in err and "HOOK_SECRET" not in err
+      and not FAKE.argvs("up"), "missing settings: no Compose start, the event secret is not reported")
+check(len(generated) == 64 and int(generated, 16) >= 0 and generated not in out + err
+      and stat.S_IMODE(Path(PATHS.config("hookbox"), ".env").stat().st_mode) == 0o600,
+      "an empty event secret is generated into the package .env (mode 600), never printed")
+env_file = Path(PATHS.config("hookbox"), ".env")
+env_file.write_text("API_TOKEN=tok-123\nHOOK_SECRET=%s\n" % SECRET)
 FAKE.image = False
 code, _, err = run("enable", "hookbox")
 check(code == 1 and "build Nesti first" in err and not FAKE.argvs("up"), "missing probe image: clear message, no start")
@@ -483,7 +493,9 @@ check(runtime()["subscriptions"] == [{"package": "hookbox", "revision": hook1, "
                                       "url": "http://nesti-plugin-hookbox-receiver-1:8080/hook",
                                       "secret_file": "/orchestrator/plugins/secrets/hookbox/github.pull_request.ready.key"}],
       "subscription published after readiness")
-check(key.read_text() == SECRET and stat.S_IMODE(key.stat().st_mode) == 0o600, "signing key file holds only the key, mode 600")
+check(key.read_text() == SECRET and stat.S_IMODE(key.stat().st_mode) == 0o600
+      and np._read_env(str(env_file))["HOOK_SECRET"] == SECRET,
+      "an existing event secret is kept; the signing key file holds only it, mode 600")
 check(SECRET not in Path(PATHS.registry).read_text() + Path(PATHS.runtime).read_text() + out + err, "secret never in registry, runtime or output")
 code, out, _ = run("list")
 check("service:  running 1/1" in out, "list shows the running service")
@@ -841,7 +853,7 @@ commit(SETBOX, {"nesti-plugin.json": json.dumps(dict(manifest, name="setbox", se
                 "compose.yml": "services: {}\n", "prepare.sh": "true\n", ".env.example": "API_TOKEN=\nHOOK_SECRET=\nMODEL=\n"},
        tag="v1")
 code, out, err = run("install", str(SETBOX), "--ref", "v1", "--trust")
-check(code == 0 and "setting:  MODEL = not set (plugin default); change with: nesti /setbox <value>" in out,
+check(code == 0 and "setting:  MODEL = not set (plugin default); change with: nesti /setbox MODEL <value>" in out,
       "install prints the manifest setting: %s" % err.strip())
 env_file = Path(PATHS.config("setbox"), ".env")
 original = ("# reviewer settings\r\nAPI_TOKEN=tok-789\nexport MODEL=old/model # pick one\nHOOK_SECRET=%s\n\n# trailing" % SECRET).encode()
@@ -849,24 +861,25 @@ env_file.write_bytes(original)
 os.chmod(str(env_file), 0o600)
 ups = len(FAKE.argvs("up"))
 model = "nvidia/nemotron-3-ultra-550b-a55b:free"
-code, out, err = run("settings", "setbox", model)
+code, out, err = run("settings", "setbox", "MODEL", model)
 check(code == 0 and env_file.read_bytes() == original.replace(b"export MODEL=old/model # pick one", b"export MODEL=" + model.encode())
       and stat.S_IMODE(env_file.stat().st_mode) == 0o600, "only the MODEL line changes; other bytes and mode 600 kept: %s" % err.strip())
 check(len(FAKE.argvs("up")) == ups and "next 'nesti /plugin enable setbox'" in out, "disabled: saved, nothing restarted")
 code, out, _ = run("settings", "setbox")
-check(code == 0 and out == "setbox settings:\n  MODEL = %s\nChange with: nesti /setbox <value>\n" % model,
-      "settings prints only the declared key, never other .env values")
+check(code == 0 and out == "setbox settings:\n  MODEL = %s\n  API_TOKEN = set (secret)\n  HOOK_SECRET = set (secret)\n"
+      "Change with: nesti /setbox <KEY> <value>; a secret takes '-' and is typed at the prompt\n" % model,
+      "settings lists declared, then .env.example keys; secret values never shown")
 saved = env_file.read_bytes()
 for bad in ("a b", 'x"y', "a#b", "$HOME", "a\\b", "x" * 129, ""):
-    code, _, err = run("settings", "setbox", bad)
+    code, _, err = run("settings", "setbox", "MODEL", bad)
     check(code == 2 and env_file.read_bytes() == saved, "invalid value %r rejected, nothing written" % bad[:12])
 env_file.write_text("API_TOKEN=tok-789\nHOOK_SECRET=%s" % SECRET)
-code, _, err = run("settings", "setbox", "deepseek/deepseek-v4-pro")
+code, _, err = run("settings", "setbox", "MODEL", "deepseek/deepseek-v4-pro")
 check(code == 0 and env_file.read_text() == "API_TOKEN=tok-789\nHOOK_SECRET=%s\nMODEL=deepseek/deepseek-v4-pro\n" % SECRET,
       "an absent key is appended on its own line: %s" % err.strip())
 code, _, err = run("enable", "setbox")
 ups = len(FAKE.argvs("up"))
-code, out, err = run("settings", "setbox", model)
+code, out, err = run("settings", "setbox", "MODEL", model)
 check(code == 0 and len(FAKE.argvs("up")) == ups + 1 and "Enabled setbox" in out
       and np._read_env(str(env_file))["MODEL"] == model and registry()["packages"]["setbox"]["enabled"],
       "enabled: the value is saved and the service re-enabled: %s" % err.strip())
@@ -893,7 +906,8 @@ code, out, _ = run("settings", "modelbox")
 check(code == 0 and "  MODEL = nvidia/free %s\n" % catalog_note in out and "old-key" not in out,
       "settings shows the model value and its catalog")
 modelbox_entry = next(e for e in np.plugin_overview(PATHS) if e["name"] == "modelbox")
-check([(s["model"], s["value"]) for s in modelbox_entry["settings"]] == [("openrouter", "nvidia/free"), (None, None)]
+check([(s["model"], s["value"]) for s in modelbox_entry["settings"]]
+      == [("openrouter", "nvidia/free"), (None, None), (None, None), (None, None)]
       and "old-key" not in json.dumps(modelbox_entry), "overview carries the model provider and current ID, no secret")
 saved = env_file.read_bytes()
 code, _, err = run("enable", "modelbox")
@@ -928,7 +942,7 @@ code, out, err = run("settings", "multibox")
 check(code == 0 and "MODEL = not set (plugin default) (choices: a/b, c/d)" in out
       and "API_KEY = set (secret)" in out and not any(s in out + err for s in ("old-key", "tok-789", SECRET)),
       "multiple settings display only declared public values and secret presence")
-for args, diagnostic in ((("a/b",), "2 settings"), (("UNKNOWN", "c/d"), "has no setting UNKNOWN"),
+for args, diagnostic in ((("a/b",), "4 settings"), (("UNKNOWN", "c/d"), "has no setting UNKNOWN"),
                          (("API_KEY", "new-key"), "'-'")):
     code, out, err = run("settings", "multibox", *args)
     check(code == 2 and diagnostic in err and "new-key" not in out + err and env_file.read_bytes() == original,
@@ -952,7 +966,7 @@ with mock.patch.object(sys, "stdin") as stream, mock.patch.object(np.getpass, "g
     check(np._read_value("Value: ") == "", "TTY EOF becomes empty input")
 overview = np.plugin_overview(PATHS)
 entry = next(e for e in overview if e["name"] == "multibox")
-check([s["name"] for s in entry["settings"]] == ["MODEL", "API_KEY"]
+check([s["name"] for s in entry["settings"]] == ["MODEL", "API_KEY", "API_TOKEN", "HOOK_SECRET"]
       and entry["settings"][1]["text"] == "API_KEY = set (secret)"
       and [e["name"] for e in overview] == sorted(e["name"] for e in overview)
       and not any(s in json.dumps(overview) for s in ("new-key", "tok-789", SECRET)),
@@ -1035,6 +1049,165 @@ for failing_command in ("up", "ps", "stop", "network"):
           and (failing_command != "ps" or "service state unknown" in err.getvalue())
           and (failing_command != "stop" or "service still running" in err.getvalue()),
           "activation failure cleanup and state diagnostics remain intact for %s" % failing_command)
+
+# ---------------------------------------------------------------------------
+print("\n[12a] Nesti-supplied values, every .env setting, install opens the menu")
+from http.server import BaseHTTPRequestHandler, HTTPServer  # noqa: E402
+
+NESTI_TOKEN = "nesti-forge-token-0123456789"
+
+
+class FakeForge(BaseHTTPRequestHandler):
+    """GitHub /user and GitLab /api/v4/user for NESTI_TOKEN only; /redirect/* answers 302."""
+
+    seen = []
+
+    def do_GET(self):
+        FakeForge.seen.append((self.path, {k.lower(): v for k, v in self.headers.items()}))
+        if self.path.startswith("/redirect/"):
+            self.send_response(302)
+            self.send_header("Location", "/user")
+            self.end_headers()
+            return
+        github = self.path == "/user" and self.headers.get("Authorization") == "Bearer " + NESTI_TOKEN
+        gitlab = self.path == "/api/v4/user" and self.headers.get("PRIVATE-TOKEN") == NESTI_TOKEN
+        body = json.dumps({"login": "nesti-bot"} if github else {"username": "nesti-lab-bot"}).encode()
+        self.send_response(200 if github or gitlab else 401)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(body if github or gitlab else b'{"message": "Bad credentials"}')
+
+    def log_message(self, *args):
+        pass
+
+
+forge_server = HTTPServer(("127.0.0.1", 0), FakeForge)
+threading.Thread(target=forge_server.serve_forever, daemon=True).start()
+forge_url = "http://127.0.0.1:%d" % forge_server.server_port
+nesti_env_before = (ROOT / ".env").read_text()
+FORGEBOX = BASE / "forgebox"
+commit(FORGEBOX, {"nesti-plugin.json": json.dumps(dict(manifest, name="forgebox", configure=["sh", "configure.sh"],
+                                                       config={"env_example": ".env.example",
+                                                               "required": ["API_TOKEN", "REGION"]})),
+                  "compose.yml": "services: {}\n", "prepare.sh": "true\n", "configure.sh": "true\n",
+                  ".env.example": "API_TOKEN=\nDISPLAY_NAME=\nNESTI_EXTRA=x\n"}, tag="v1")
+code, _, err = run("install", str(FORGEBOX), "--ref", "v1", "--trust")
+check(code == 0, "forgebox installs: %s" % err.strip())
+forge_env = Path(PATHS.config("forgebox"), ".env")
+forge_env.write_text("API_TOKEN=tok-321\nREGION=eu\nDISPLAY_NAME=Foo\nDB_PASSWORD=pw-secret-1\n")
+
+
+def enable_with(nesti_env):
+    (ROOT / ".env").write_text(nesti_env)
+    FakeForge.seen = []
+    code, out, err = run("enable", "forgebox")
+    return code, out, err, FAKE.argvs("configure.sh")[-1]["env"], FAKE.argvs("up")[-1]["env"]
+
+
+def leaked(*texts):
+    return any(NESTI_TOKEN in text for text in texts)
+
+
+code, out, err, conf_env, up_env = enable_with(
+    "NESTI_FORGE=github\nNESTI_GITHUB_REPOSITORY=acme/widgets\nNESTI_GITHUB_TOKEN=%s\nNESTI_GITHUB_API_URL=%s\n"
+    % (NESTI_TOKEN, forge_url))
+check(code == 0 and all((e.get("NESTI_FORGE"), e.get("NESTI_REPOSITORY"), e.get("NESTI_FORGE_LOGIN"))
+                        == ("github", "acme/widgets", "nesti-bot") for e in (conf_env, up_env)),
+      "GitHub: configure and Compose get NESTI_FORGE, NESTI_REPOSITORY and the token's login: %s" % err.strip())
+check([(p, h.get("authorization")) for p, h in FakeForge.seen] == [("/user", "Bearer " + NESTI_TOKEN)]
+      and "warning" not in err and not leaked(out, err, json.dumps(conf_env), json.dumps(up_env),
+                                              Path(PATHS.registry).read_text(), forge_env.read_text()),
+      "the login is asked once with Nesti's token, which never reaches the plugin, its .env or the output")
+code, out, err, conf_env, up_env = enable_with(
+    "NESTI_GITLAB_URL=%s\nNESTI_GITLAB_REPOSITORY=group/widgets\nNESTI_GITLAB_TOKEN=%s\nNESTI_GITLAB_SSL_VERIFY=false\n"
+    % (forge_url, NESTI_TOKEN))
+check(code == 0 and all((e.get("NESTI_FORGE"), e.get("NESTI_REPOSITORY"), e.get("NESTI_FORGE_LOGIN"))
+                        == ("gitlab", "group/widgets", "nesti-lab-bot") for e in (conf_env, up_env))
+      and [(p, h.get("private-token")) for p, h in FakeForge.seen] == [("/api/v4/user", NESTI_TOKEN)]
+      and not leaked(out, err, json.dumps(conf_env), json.dumps(up_env)),
+      "GitLab (NESTI_FORGE unset = gitlab): the same values from /api/v4/user with PRIVATE-TOKEN: %s" % err.strip())
+for label, nesti_env, reason in (
+        ("a rejected token", "NESTI_FORGE=github\nNESTI_GITHUB_REPOSITORY=owner/your-repo\nNESTI_GITHUB_TOKEN=wrong-%s\n"
+         "NESTI_GITHUB_API_URL=%s\n" % (NESTI_TOKEN, forge_url), "HTTP 401"),
+        ("a redirect", "NESTI_FORGE=github\nNESTI_GITHUB_TOKEN=%s\nNESTI_GITHUB_API_URL=%s/redirect\n"
+         % (NESTI_TOKEN, forge_url), "HTTP 302"),
+        ("no token", "NESTI_FORGE=github\nNESTI_GITHUB_TOKEN=\n", "NESTI_GITHUB_TOKEN is not set")):
+    code, out, err, conf_env, up_env = enable_with(nesti_env)
+    check(code == 0 and "NESTI_FORGE_LOGIN" not in conf_env and "NESTI_FORGE_LOGIN" not in up_env
+          and "NESTI_REPOSITORY" not in conf_env and err.count("warning: NESTI_FORGE_LOGIN is not set") == 1
+          and reason in err and not leaked(out, err, json.dumps(conf_env), json.dumps(up_env))
+          and (label != "a redirect" or [p for p, _ in FakeForge.seen] == ["/redirect/user"]),
+          "%s: no login (one warning, enable continues), placeholder repository omitted, token never shown" % label)
+code, out, _ = run("settings", "forgebox")
+check(code == 0 and out == "forgebox settings:\n  API_TOKEN = set (secret)\n  REGION = eu\n  DISPLAY_NAME = Foo\n"
+      "  DB_PASSWORD = set (secret)\n  HOOK_SECRET = set (secret)\n"
+      "Change with: nesti /forgebox <KEY> <value>; a secret takes '-' and is typed at the prompt\n",
+      "every setting: required, .env.example then .env keys; NESTI_* skipped, secret names hidden")
+forge_entry = next(e for e in np.plugin_overview(PATHS) if e["name"] == "forgebox")
+check([(s["name"], s["secret"]) for s in forge_entry["settings"]]
+      == [("API_TOKEN", True), ("REGION", False), ("DISPLAY_NAME", False), ("DB_PASSWORD", True), ("HOOK_SECRET", True)]
+      and not any(s in json.dumps(forge_entry) for s in ("tok-321", "pw-secret-1",
+                                                         np._read_env(str(forge_env))["HOOK_SECRET"])),
+      "the overview lists the same settings without secret values")
+ups = len(FAKE.argvs("up"))
+code, out, err = run("settings", "forgebox", "DISPLAY_NAME", "Bar")
+check(code == 0 and np._read_env(str(forge_env))["DISPLAY_NAME"] == "Bar" and "Enabled forgebox" in out
+      and len(FAKE.argvs("up")) == ups + 1, "an undeclared key is set and the plugin re-enabled: %s" % err.strip())
+saved = forge_env.read_bytes()
+for args, stdin, diagnostic in ((("DB_PASSWORD", "pw-new"), "", "'-'"), (("DISPLAY_NAME", "a b"), "", "1 to 128")):
+    code, out, err = run("settings", "forgebox", *args, stdin=stdin)
+    check(code == 2 and diagnostic in err and forge_env.read_bytes() == saved and "pw-new" not in out + err,
+          "an undeclared secret on argv / an invalid value is refused without a write")
+code, out, err = run("settings", "forgebox", "DB_PASSWORD", "-", stdin="pw-new\n")
+check(code == 0 and np._read_env(str(forge_env))["DB_PASSWORD"] == "pw-new" and "pw-new" not in out + err,
+      "an undeclared secret is set through stdin: %s" % err.strip())
+run("remove", "forgebox")
+(ROOT / ".env").write_text(nesti_env_before)
+forge_server.shutdown()
+forge_server.server_close()
+
+
+class TerminalOut(io.StringIO):
+    def isatty(self):
+        return True
+
+
+MENUBOX = BASE / "menubox"
+commit(MENUBOX, {"skills/menubox/SKILL.md": "---\nname: menubox\n---\nMenu box.\n"}, tag="v1.0.0")
+venv_python = ROOT / ".venv" / "bin" / "python"
+venv_python.parent.mkdir(parents=True)
+venv_python.write_text("")
+menu_calls = []
+
+
+def install_on_terminal(textual=0, tty=True):
+    def runner(argv, **kwargs):
+        menu_calls.append((argv, kwargs.get("stream", False)))
+        return (textual if argv[1:] == ["-c", "import textual"] else 7), ""
+
+    out, err = TerminalOut() if tty else io.StringIO(), io.StringIO()
+    stdin = mock.MagicMock()
+    stdin.isatty.return_value = tty
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), mock.patch.object(sys, "stdin", stdin):
+        code = np.main(["install", str(MENUBOX), "--ref", "v1.0.0"], root=str(ROOT), runner=runner)
+    run("remove", "menubox")
+    return code, out.getvalue(), err.getvalue()
+
+
+code, out, err = install_on_terminal()
+check(code == 7 and out == "Installed menubox v1.0.0 from %s\n" % MENUBOX
+      and menu_calls[-1] == ([str(venv_python), str(REPO / "scripts" / "nesti_menu.py"), "--plugin", "menubox"], True),
+      "install on a terminal prints one line and opens the menu on the plugin (its status returned): %s" % err.strip())
+menu_calls.clear()
+code, out, _ = install_on_terminal(textual=1)
+check(code == 0 and "Installed menubox v1.0.0 (" in out and "Enable with: nesti /plugin enable menubox" in out
+      and [argv for argv, _ in menu_calls] == [[str(venv_python), "-c", "import textual"]],
+      "without Textual in .venv the post-install text stays")
+menu_calls.clear()
+code, out, _ = install_on_terminal(tty=False)
+check(code == 0 and "Enable with: nesti /plugin enable menubox" in out and menu_calls == [],
+      "off a terminal the post-install text stays and no menu is probed")
+shutil.rmtree(ROOT / ".venv")
 
 # ---------------------------------------------------------------------------
 print("\n[12b] Plugin versions and update checks (local repositories, fake ls-remote output)")
@@ -1277,8 +1450,10 @@ class Menu:
     """Drive nesti_menu.NestiMenu headless through Textual's Pilot; scripts/nesti is never run."""
 
     def __init__(self, entries=None, running=True, consumers=None, metadata=metadata_for, selected=None,
-                 capture_status=0, overview_error=None, capture=None, updates=None, check=None, projects=None):
+                 capture_status=0, overview_error=None, capture=None, updates=None, check=None, projects=None,
+                 start=None):
         self.entries = [menu_entry] if entries is None else entries
+        self.start = start
         self.projects = ([], None) if projects is None else projects  # never the checkout's .env or state/
         self.running, self.consumers, self.metadata, self.selected = running, consumers, metadata, selected
         self.capture_status, self.overview_error, self.capture = capture_status, overview_error, capture
@@ -1293,7 +1468,7 @@ class Menu:
             return notify(app, message, **kwargs)
 
         async def session():
-            self.app = nm.NestiMenu()
+            self.app = nm.NestiMenu(self.start)
             async with self.app.run_test(size=(120, 40)) as self.pilot:
                 await self.idle()
                 await script(self)
@@ -2030,8 +2205,26 @@ check(menu.result is None and ("reason", "error") in menu.notes,
       "a container CLI error inside the menu becomes a notification instead of text under the screen")
 with mock.patch.object(nm.sys, "platform", "win32"), mock.patch.object(nm, "_windows_console", return_value=False), \
         mock.patch.object(nm, "NestiMenu") as app, contextlib.redirect_stderr(io.StringIO()) as err:
-    check(nm.main() == 1 and "winpty nesti" in err.getvalue() and not app.called,
+    check(nm.main([]) == 1 and "winpty nesti" in err.getvalue() and not app.called,
           "a Windows terminal without a console gets guidance instead of a hung menu")
+
+
+async def start_on_plugin(menu):
+    dialog = await menu.screen(nm.ChoiceScreen)
+    menu.heading = dialog.heading
+    await menu.pilot.press("escape")
+    await menu.idle()
+
+
+menu = Menu(start=menu_entry).run(start_on_plugin)
+check(menu.heading == menu_entry["name"] and not isinstance(menu.final_screen, nm.ModalScreen) and not menu.launched,
+      "--plugin opens on the plugin's screen; leaving it shows the main menu")
+with mock.patch.object(np, "plugin_overview", return_value=[menu_entry]), mock.patch.object(nm, "NestiMenu") as app, \
+        contextlib.redirect_stderr(io.StringIO()) as err:
+    check(nm.main(["--plugin", "nope"]) == 1 and "nope is not an installed plugin" in err.getvalue() and not app.called,
+          "--plugin with an unknown name exits with a message")
+    nm.main(["--plugin", menu_entry["name"]])
+    check(app.call_args == mock.call(menu_entry), "--plugin hands the plugin's overview entry to the menu")
 
 installer = (REPO / "install.sh").read_text()
 install_function = installer[installer.index("install_menu() {"):installer.index('LAUNCHER="$HOME/.local/bin/nesti"')]

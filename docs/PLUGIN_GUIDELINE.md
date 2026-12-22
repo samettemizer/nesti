@@ -80,18 +80,19 @@ package. A symlink that points outside the package rejects the whole package.
   "schema_version": 1,
   "name": "pr-reviewer",
   "nesti_plugin_api": 1,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "compose": "compose.yml",
   "prepare": ["python3", "scripts/prepare.py"],
   "configure": ["python3", "scripts/configure.py"],
   "config": {
     "env_example": ".env.example",
-    "required": ["GITHUB_TOKEN", "OPENROUTER_API_KEY", "REVIEWER_BOT_LOGIN", "REVIEWER_NESTI_LOGIN", "REVIEWER_REPO"]
+    "required": ["GITHUB_TOKEN", "OPENROUTER_API_KEY"]
   },
   "settings": [
     {"key": "REVIEWER_MODEL", "model": "openrouter"},
     {"key": "REVIEWER_EFFORT", "choices": ["none", "minimal", "low", "medium", "high", "xhigh"]},
-    {"key": "OPENROUTER_API_KEY", "secret": true}
+    {"key": "OPENROUTER_API_KEY", "secret": true},
+    {"key": "GITHUB_TOKEN", "secret": true}
   ],
   "events": [
     {"name": "github.pull_request.ready", "service": "reviewer", "port": 8080, "path": "/webhook/github",
@@ -112,7 +113,7 @@ Any key not listed below rejects the manifest. A manifest must declare
 | `compose` | path, optional | The Compose file; makes the package a service |
 | `prepare` | argv, optional | Needs `compose`. 1–32 non-empty strings, run without a shell. A first element containing `/` must be a file in the package |
 | `configure` | argv, optional | Same rules as `prepare` |
-| `config.env_example` | path, optional | Template for the operator's `.env` |
+| `config.env_example` | path, optional | Template for the operator's `.env`; each key in it is a setting |
 | `config.required` | list of env names | Keys that must be non-empty before enable; env names match `^[A-Za-z_][A-Za-z0-9_]*$` |
 | `settings` | list, optional | Needs `compose`; see [Settings](#settings) |
 | `skills` | list, optional | See below |
@@ -120,8 +121,8 @@ Any key not listed below rejects the manifest. A manifest must declare
 
 `config` may contain only `env_example` and `required`.
 
-**`settings` entries.** Each entry is an object with `key` (an env name) plus
-at most one of:
+**`settings` entries.** Declare a key here when it needs metadata. Each entry
+is an object with `key` (an env name) plus at most one of:
 
 - `choices`: a non-empty list of values;
 - `secret: true`: a secret, which cannot have `choices`;
@@ -206,8 +207,17 @@ directory. It gets:
 | `NESTI_PLUGIN_WORK_DIR` | `.private/plugins/work/<name>/<sha>/`, your output directory |
 | `NESTI_PLUGIN_NETWORK` | `nesti-plugins` |
 | `NESTI_PROJECT_PATH` | The managed project, when Nesti's `.env` sets it |
+| `NESTI_FORGE` | `github` or `gitlab`, from Nesti's `.env` (unset there = `gitlab`) |
+| `NESTI_REPOSITORY` | The `owner/repo` Nesti manages (`NESTI_GITHUB_REPOSITORY` or `NESTI_GITLAB_REPOSITORY`), when set |
 
-Compose receives the same variables.
+Compose receives the same variables. At enable, `configure` and Compose
+also get **`NESTI_FORGE_LOGIN`**: the login Nesti's own forge token belongs
+to. Nesti asks the forge API for it on the host (GitHub `GET /user`, GitLab
+`GET /api/v4/user`, 10 s timeout, no redirects). The token itself never
+reaches your package. When the login cannot be resolved, Nesti prints one
+warning and leaves the variable out, so refuse in `configure` (or with
+`${NESTI_FORGE_LOGIN:?…}` in Compose) when you need it. Never ask the
+operator for a value Nesti supplies.
 
 `configure` runs at **every** enable, before Compose starts. It gets the same
 variables, plus all values from the package's `.env` and
@@ -270,9 +280,13 @@ def verify_signature(secret: bytes, body: bytes, header: Optional[str]) -> bool:
     return hmac.compare_digest(header or "", "sha256=" + hmac.new(secret, body, hashlib.sha256).hexdigest())
 ```
 
-`secret_key` counts as a required setting. At enable, Nesti copies its value
-into `.private/plugins/secrets/<name>/<event>.key`, readable only by the
-owner, and signs with that file.
+The operator never has to create the `secret_key` value: at enable, when it
+is empty in the package's `.env`, Nesti writes a random one there
+(64 hex characters). An existing value is kept, so the operator may rotate
+it with `nesti /<name> <secret_key> -`. Nesti then copies the value into
+`.private/plugins/secrets/<name>/<event>.key`, readable only by the owner,
+and signs with that file. Leave it out of `.env.example` and
+`config.required`; read it in Compose as `${<secret_key>:?…}`.
 
 **Readiness.** After Compose starts, Nesti sends `GET <readiness_path>`
 from a throwaway container on `nesti-plugins` until it answers 2xx. It waits
@@ -292,8 +306,16 @@ never reaches your service: bring your own token as a setting.
 ## Settings
 
 Settings are keys in the operator's `.private/plugins/config/<name>/.env`.
-Install prints that path and tells the operator to copy `env_example` there.
-The operator manages the settings like this:
+Every key of `config.required`, `env_example` and that `.env` is a
+setting, in that order after the declared `settings`; `NESTI_*` keys are
+Nesti's and never listed. An undeclared key is a secret when it is an
+event's `secret_key` or its name has a `KEY`, `SECRET`, `TOKEN`, `PASSWORD`,
+`PASSWD` or `CREDENTIAL(S)` part (`API_KEY`, `DB_PASSWORD`).
+
+On a terminal where the host menu is available, install opens the menu on
+the new plugin, with one row per setting plus Enable. Elsewhere it prints the
+`.env` path, the required keys and every setting. The operator manages the
+settings like this:
 
 ```bash
 nesti /pr-reviewer settings                 # show keys and safe current values
@@ -372,9 +394,14 @@ summary ends with *"trusting it is not a sandbox"*. The operator answers
 `y`, or passes `--trust` when there is no terminal. Only then does `prepare`
 run. Nesti enables only the trusted revision.
 
-Enable checks `config.required` and every event's `secret_key`, runs
-`configure`, starts Compose, waits for readiness and then publishes the
-skills and subscriptions. A failed enable stops the project's containers.
+After a successful install on a terminal (with Textual in `./.venv`), the
+host menu opens on the plugin's screen; otherwise install prints the settings
+file, required keys and every setting.
+
+Enable generates any empty event `secret_key`, checks `config.required`,
+resolves `NESTI_FORGE_LOGIN`, runs `configure`, starts Compose, waits for
+readiness and then publishes the skills and subscriptions. A failed enable
+stops the project's containers.
 
 ---
 
@@ -419,7 +446,8 @@ NESTI_CHECKOUT=~/nesti python3 -m unittest test_reviewer
 - [ ] The image is tagged `${NESTI_PLUGIN_SHA}`; Compose publishes no
       `ports:` and writes only to `NESTI_PLUGIN_WORK_DIR`.
 - [ ] Every required key is listed in `config.required` and
-      documented in `.env.example`.
+      documented in `.env.example`; values Nesti supplies (`NESTI_*`,
+      event `secret_key`) are not asked from the operator.
 - [ ] The event receiver verifies `X-Hub-Signature-256`, answers
       `readiness_path` with 2xx, and replies with a JSON object within 10 s.
 - [ ] Each skill's phases fit Nesti's 8,000-character limit per phase,

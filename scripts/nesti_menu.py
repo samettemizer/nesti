@@ -9,9 +9,12 @@ use stdin, never argv. A background worker checks the plugins for newer versions
 never waits for the network) and flags them; an update runs only after confirmation.
 Projects come from scripts/nesti_projects.py; switching, or editing the current project,
 rewrites .env and recreates its containers only after confirmation.
+``--plugin <name>`` (run by ``nesti /plugin install`` on a terminal) opens on that plugin's
+screen; leaving it shows the main menu.
 """
 from __future__ import annotations
 
+import argparse
 import asyncio
 import json
 import logging
@@ -553,6 +556,11 @@ class NestiMenu(App):
 
     updates: dict[str, dict] | None = None  # plugin name -> update status; None while the check runs
 
+    def __init__(self, start: dict | None = None) -> None:
+        """*start*: a plugin overview entry whose screen opens first."""
+        super().__init__()
+        self.start = start
+
     def compose(self) -> ComposeResult:
         yield Header()
         yield Static(Text("Checking nesti-orchestrator…"), id="status")
@@ -563,6 +571,8 @@ class NestiMenu(App):
         self.begin_capture_print(self)
         self.reload()
         self.check_updates()
+        if self.start is not None:
+            self.open_action(self.start)
 
     def action_leave(self) -> None:
         """Escape quits from the main menu only; on a screen whose Back is disabled (busy) it does nothing."""
@@ -864,13 +874,27 @@ def _menu_items(running: bool, entries: list[dict] | None, problem: str | None,
     return items
 
 
-def main() -> int:
-    """Run the optional host menu; cancellation exits without changing anything."""
+def main(argv: list[str] | None = None) -> int:
+    """Run the optional host menu, on one plugin's screen with ``--plugin``; cancellation changes nothing."""
+    parser = argparse.ArgumentParser(prog="nesti", description="Nesti host menu.")
+    parser.add_argument("--plugin", metavar="NAME", help="open on this installed plugin's screen")
+    args = parser.parse_args(argv)
     if sys.platform == "win32" and not _windows_console():
         print("nesti: the menu needs a Windows console (Windows Terminal) or 'winpty nesti'; "
               "every 'nesti <command>' still works.", file=sys.stderr)
         return 1
-    app = NestiMenu()
+    start = None
+    if args.plugin:
+        try:
+            entries = nesti_plugins.plugin_overview(nesti_plugins.Paths(ROOT))
+        except nesti_plugins.PluginError as exc:
+            print("nesti: %s" % exc, file=sys.stderr)
+            return 1
+        start = next((entry for entry in entries if entry["name"] == args.plugin), None)
+        if start is None:
+            print("nesti: %s is not an installed plugin" % args.plugin, file=sys.stderr)
+            return 1
+    app = NestiMenu(start)
     app.run()
     return app.return_code or 0
 
