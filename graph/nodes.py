@@ -87,6 +87,7 @@ from graph.tools import (
     _STACK_SCAN_PRUNE, _composer_requires,
 )
 import auth_profile as auth_profiles
+import backend_preset
 import forge
 import frontend_preset
 from forge import failed_run_marker
@@ -1219,12 +1220,17 @@ def _scaffold_choice(state: IssueState) -> dict:
     """
     The greenfield API skeleton the issue's trusted human chose, or the scaffold
     question posted and the issue paused (``failure_reason`` → cleanup, before
-    bootstrap and any LLM call).  Logs exactly one ``SCAFFOLD:`` line.
+    bootstrap and any LLM call).  Laravel for Rust has a single skeleton: nothing
+    is asked.  Logs exactly one ``SCAFFOLD:`` line.
     """
     issue_id = state["issue_id"]
 
     def log(value: str, basis: str) -> None:
         logger.info(f"SCAFFOLD: %s · {forge.term('forge')} issue #%s · %s", value, issue_id, basis)
+
+    if backend_preset.current().key == "rust":
+        log("default", "Laravel for Rust has one blank project")
+        return {"scaffold": "default"}
 
     answered = tool_issue_scaffold_answer(issue_id)
     if not answered["success"]:

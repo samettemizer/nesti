@@ -1,4 +1,4 @@
-"""Backend presets: parsing, application detection, layout, startup and the Rust sandbox per NESTI_BACKEND."""
+"""Backend presets: parsing, detection, layout, startup, the Rust sandbox, tools and starter kit per NESTI_BACKEND."""
 
 import json
 import os
@@ -22,13 +22,19 @@ with patch("dotenv.load_dotenv"):
     from scripts import preflight  # noqa: E402
 
 import architecture_view  # noqa: E402
+import auth_profile  # noqa: E402
 import backend_preset  # noqa: E402
 import docker_runner  # noqa: E402
+import frontend_preset  # noqa: E402
 import issue_domain  # noqa: E402
 import layer_output  # noqa: E402
 import project_boost  # noqa: E402
 import project_layout  # noqa: E402
 import rust_runner  # noqa: E402
+import starter_kit  # noqa: E402
+from docker_runner import DockerRunner  # noqa: E402
+from graph import nodes, tools  # noqa: E402
+from rust_runner import RustRunner  # noqa: E402
 
 CARGO = """[package]
 name = "webservice"
@@ -420,6 +426,205 @@ class RustRunnerTests(TempDirTestCase):
                     self.assertRaises(SystemExit):
                 preflight.check_docker()
             self.assertIn(hint, str(printed.call_args_list))
+
+
+class StackDetectionTests(TempDirTestCase):
+    def _detect(self, written: list[str] | None, **env: str) -> dict:
+        put(self.tmp, "webservice/Cargo.toml", CARGO)
+        put(self.tmp, "webservice/src/routes/api.rs")
+        put(self.tmp, "frontend/package.json", VUE_PACKAGE)
+        put(self.tmp, "frontend/src/App.vue", "<template><div /></template>")
+        with backend("rust"), patch.dict(os.environ, {"NESTI_FRONTEND": "primevue", "NESTI_STACK": "auto", **env}):
+            return tools.tool_detect_stack(str(self.tmp), written, "webservice", "frontend")
+
+    def test_the_change_selects_the_layers(self) -> None:
+        for written, cargo, spa in (
+            (["webservice/src/http/handlers/posts.rs"], True, False),
+            (["webservice/src/routes/api.rs"], True, False),
+            (["frontend/src/App.vue"], False, True),
+            (["webservice/Cargo.toml", "frontend/src/App.vue"], True, True),
+            (["README.md"], False, False),
+            ([], True, False),
+            (None, True, True),
+        ):
+            with self.subTest(written=written):
+                detected = self._detect(written)["result"]
+                self.assertEqual((detected["run_phpunit"], detected["run_frontend"]), (cargo, spa))
+                self.assertEqual(detected["stack"], "fullstack")
+                self.assertIs(detected["has_php"], False)
+                self.assertIs(detected["is_laravel"], True)
+                self.assertIs(detected["has_api_routes"], True)
+                self.assertIs(detected["run_openapi"], False)
+
+    def test_a_backend_only_repository_is_the_rust_stack(self) -> None:
+        put(self.tmp, "Cargo.toml", CARGO)
+        with backend("rust"), patch.dict(os.environ, {"NESTI_STACK": "auto"}):
+            detected = tools.tool_detect_stack(str(self.tmp), ["src/http/handlers/posts.rs"])["result"]
+        self.assertEqual((detected["stack"], detected["run_phpunit"]), ("rust", True))
+
+    def test_the_stack_can_be_pinned_to_the_active_backend_only(self) -> None:
+        self.assertEqual(self._detect(None, NESTI_STACK="rust")["result"]["stack"], "rust")
+        self.assertFalse(self._detect(None, NESTI_STACK="php")["success"])
+
+
+class RustToolTests(TempDirTestCase):
+    """The tools that branch on the application kind; no container ever starts."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        for runner, method in ((DockerRunner, "run_bootstrap"), (DockerRunner, "run_scramble_install"),
+                               (DockerRunner, "run_openapi_export"), (DockerRunner, "run_app_facts")):
+            patcher = patch.object(runner, method, side_effect=AssertionError(f"{method} must not run"))
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        patcher = patch.object(docker, "from_env")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_a_rust_app_is_never_scaffolded_over(self) -> None:
+        put(self.tmp, "Cargo.toml", CARGO)
+        for key in backend_preset.PRESETS:
+            with self.subTest(backend=key), backend(key), \
+                    patch.object(RustRunner, "run_bootstrap", side_effect=AssertionError("no scaffold")):
+                result = tools.tool_laravel_bootstrap(str(self.tmp))
+            self.assertEqual(result["result"], {"created": False, "mode": "top-up",
+                                                "reason": "already fully wired", "output": ""})
+        self.assertEqual([path.name for path in self.tmp.iterdir()], ["Cargo.toml"])
+
+    def test_an_existing_app_gets_only_its_spa_topped_up(self) -> None:
+        put(self.tmp, "webservice/Cargo.toml", CARGO)
+        put(self.tmp, "frontend/package.json", VUE_PACKAGE)
+        with backend("rust"), patch.dict(os.environ, {"NESTI_FRONTEND": "primevue"}):
+            result = tools.tool_laravel_bootstrap(str(self.tmp / "webservice"), str(self.tmp / "frontend"))["result"]
+        self.assertIn("frontend/vitest.config.js", result["reason"])
+        self.assertTrue((self.tmp / "frontend/playwright.config.js").is_file())
+        self.assertEqual([path.name for path in (self.tmp / "webservice").iterdir()], ["Cargo.toml"])
+
+    def test_an_empty_folder_gets_the_rust_scaffold(self) -> None:
+        def scaffold(_runner, path: str) -> tuple[bool, str]:
+            put(Path(path), "Cargo.toml", CARGO)
+            return True, "copied"
+
+        with backend("rust"), patch.object(RustRunner, "run_bootstrap", scaffold):
+            result = tools.tool_laravel_bootstrap(str(self.tmp / "webservice"))
+        self.assertEqual(result["result"], {
+            "created": True, "mode": "scaffold", "output": "copied",
+            "reason": "API-only Laravel for Rust 0.7.0 skeleton scaffolded"})
+        with backend("rust"), patch.object(RustRunner, "run_bootstrap", return_value=(True, "nothing")):
+            self.assertFalse(tools.tool_laravel_bootstrap(str(self.tmp / "other"))["success"])
+
+    def test_a_foreign_folder_is_refused_untouched(self) -> None:
+        mysql = CARGO.replace("database-postgres", "database-mysql")
+        for name, files, domain, error in (
+            ("composer", {"composer.json": {}}, False, "not a Laravel for Rust app and not greenfield"),
+            ("artisan", {"artisan": ""}, False, "not a Laravel for Rust app and not greenfield"),
+            ("cargo", {"Cargo.toml": '[dependencies]\naxum = "1"\n'}, False,
+             "not a Laravel for Rust app and not greenfield"),
+            ("mysql", {"Cargo.toml": mysql}, False, rust_runner.MYSQL_UNSUPPORTED),
+            ("domain", {}, True, "the domain focused blank project is PHP only"),
+        ):
+            for rel, body in files.items():
+                put(self.tmp / name, rel, body)
+            with self.subTest(name=name), backend("rust"), \
+                    patch.object(RustRunner, "run_bootstrap", side_effect=AssertionError("no scaffold")):
+                result = tools.tool_laravel_bootstrap(str(self.tmp / name), domain_focused=domain)
+            self.assertEqual((result["success"], result.get("error")), (False, error))
+
+    def test_the_application_kind_picks_the_test_runner(self) -> None:
+        put(self.tmp / "rust", "Cargo.toml", CARGO)
+        put(self.tmp / "php", "artisan")
+        put(self.tmp / "broken", "Cargo.toml", "[package\n")
+        with patch.object(DockerRunner, "run_tests", return_value=(True, "phpunit")), \
+                patch.object(RustRunner, "run_tests", return_value=(True, "cargo")):
+            for active, folder, expected in (("php", "rust", "cargo"), ("rust", "php", "phpunit"),
+                                             ("rust", "broken", "cargo"), ("php", "broken", "phpunit")):
+                with self.subTest(active=active, folder=folder), backend(active):
+                    result = tools.tool_docker_run_tests(str(self.tmp / folder))["result"]
+                    self.assertEqual(result["output"], expected)
+
+    def test_the_php_only_tools_answer_without_a_container(self) -> None:
+        put(self.tmp, "Cargo.toml", CARGO)
+        self.assertEqual(tools.tool_app_facts(str(self.tmp))["result"],
+                         {"facts": "", "tables": 0, "reason": "Laravel Boost is PHP only"})
+        exported = tools.tool_openapi_export(str(self.tmp))
+        self.assertFalse(exported["success"])
+        self.assertIn("no OpenAPI export", exported["error"])
+
+    def test_a_greenfield_run_posts_no_scaffold_question(self) -> None:
+        with backend("rust"), patch.object(nodes, "tool_issue_scaffold_answer") as answer, \
+                patch.object(nodes, "tool_issue_ask_scaffold") as ask, \
+                self.assertLogs(nodes.logger, "INFO") as logs:
+            self.assertEqual(nodes._scaffold_choice({"issue_id": 7}), {"scaffold": "default"})
+        answer.assert_not_called()
+        ask.assert_not_called()
+        self.assertEqual(len(logs.output), 1)
+        self.assertRegex(logs.output[0], r"SCAFFOLD: default · .* · Laravel for Rust has one blank project$")
+
+
+class RustStarterKitTests(TempDirTestCase):
+    def _scaffold(self) -> Path:
+        shutil.copytree(starter_kit.RUST_TEMPLATES / "scaffold", self.tmp / "webservice")
+        put(self.tmp, "webservice/src/models/user.rs")
+        return self.tmp / "webservice"
+
+    def _add(self, frontend: str) -> dict:
+        with backend("rust"), patch.dict(os.environ, {"NESTI_FRONTEND": frontend}), \
+                patch.object(docker, "from_env", side_effect=AssertionError("no sandbox expected")):
+            return tools.tool_starter_kit(str(self.tmp), "webservice", "frontend")
+
+    def test_the_untouched_scaffold_gets_the_whole_kit(self) -> None:
+        for frontend in frontend_preset.PRESETS:
+            app = self._scaffold()
+            with self.subTest(frontend=frontend):
+                self.assertIs(auth_profile.scan(app)["standard"], True)
+                result = self._add(frontend)["result"]
+                self.assertEqual((result["variant"], result["backend"]), ("none", True))
+                self.assertIn("webservice/src/http/handlers/auth.rs", result["files"])
+                self.assertEqual([rel for rel in result["files"] if not (self.tmp / rel).is_file()], [])
+                self.assertIn("auth.tokens();", (app / "src/app.rs").read_text(encoding="utf-8"))
+                readme = (self.tmp / "frontend/README.md").read_text(encoding="utf-8")
+                self.assertIn("`cargo run -- migrate` and `cargo run -- db:seed`", readme)
+                self.assertNotRegex(readme, "artisan|Sanctum")
+                # The kit is now the application's own code: a second run would find nothing to add.
+                self.assertIs(auth_profile.scan(app)["standard"], False)
+            shutil.rmtree(self.tmp / "webservice")
+            shutil.rmtree(self.tmp / "frontend")
+
+    def test_an_app_with_its_own_code_gets_the_spa_only(self) -> None:
+        for rel in starter_kit.replaced_scaffold_files():
+            app = self._scaffold()
+            with (app / rel).open("a", encoding="utf-8") as handle:
+                handle.write("// changed\n")
+            before = {path: path.read_bytes() for path in app.rglob("*") if path.is_file()}
+            with self.subTest(changed=rel):
+                result = self._add("primevue")["result"]
+                self.assertIs(result["backend"], False)
+                self.assertIn("Nesti's default sign-in", result["reason"])
+                self.assertEqual({path: path.read_bytes() for path in app.rglob("*") if path.is_file()}, before)
+                self.assertNotIn("artisan", (self.tmp / "frontend/README.md").read_text(encoding="utf-8"))
+            shutil.rmtree(app)
+            shutil.rmtree(self.tmp / "frontend")
+
+    def test_an_existing_contract_file_is_never_overwritten(self) -> None:
+        put(self._scaffold(), "tests/users_api.rs", "// mine")
+        result = self._add("primevue")
+        self.assertEqual(result["error"], "starter kit files already exist: tests/users_api.rs")
+        self.assertFalse((self.tmp / "frontend").exists())
+
+    def test_a_custom_app_is_unresolved_without_an_llm(self) -> None:
+        app = self._scaffold()
+        put(app, "src/app.rs", "// mine")
+        llm = Mock()
+        with backend("rust"):
+            profile = auth_profile.resolve(app, "webservice", llm)
+            self.assertEqual(auth_profile.prompt_block(profile), "")
+        llm.generate_plan.assert_not_called()
+        self.assertEqual((profile["status"], profile["unresolved"]),
+                         ("unresolved", "the application has its own code"))
+        self.assertEqual(profile["model"]["class"], "app::models::User")
+        put(self.tmp, "php/artisan")
+        with backend("php"):
+            self.assertEqual(set(profile), set(auth_profile.scan(self.tmp / "php")))
 
 
 if __name__ == "__main__":

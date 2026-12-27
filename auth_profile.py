@@ -28,8 +28,10 @@ import os
 import re
 from pathlib import Path
 
+import backend_preset
 import forge
 import project_layout
+import starter_kit
 from issue_domain import route_entries
 
 logger = logging.getLogger(__name__)
@@ -379,6 +381,29 @@ def _non_standard_reasons(profile: dict) -> list[str]:
     return reasons
 
 
+def _scan_rust(backend: Path) -> dict:
+    """
+    ``scan`` for a Laravel for Rust app: standard only while every file the starter kit replaces is
+    still Nesti's own scaffold, so no Rust source is ever text-edited.
+    """
+    standard = all((backend / rel).is_file() and (backend / rel).read_bytes() == source.read_bytes()
+                   for rel, source in starter_kit.replaced_scaffold_files().items())
+    path = "src/models/user.rs"
+    model = {
+        "class": "app::models::User", "path": path, "table": "users", "primary_key": "id", "key_type": "int",
+        "incrementing": True, "timestamps": True, "password_column": "password", "identifier": "id",
+        "token_trait": "",
+    } if (backend / path).is_file() else None
+    reason = "" if standard else "the application has its own code"
+    profile = {
+        "standard": standard, "status": "deterministic" if standard else "unresolved", "reason": reason,
+        "unresolved": reason, "model": model, "driver": "tokens", "api_prefix": "api", "resource_wrapping": True,
+        "routes": dict.fromkeys(_ROUTE_KINDS), "login_fields": None, "sources": [], "spa": None,
+    }
+    profile["fingerprint"] = _fingerprint(backend, profile)
+    return profile
+
+
 def scan(backend: Path) -> dict:
     """
     The deterministic authentication profile of the Laravel app in *backend*.
@@ -388,10 +413,13 @@ def scan(backend: Path) -> dict:
     key_type, incrementing, timestamps, password_column, identifier, token_trait} | None, "driver",
     "api_prefix", "resource_wrapping", "routes": {login, current_user, logout, refresh: {method, uri,
     path, controller, action, file} | None}, "login_fields": {identifier_field, password_field} | None,
-    "sources", "spa": None, "fingerprint"}.  A scan that fails is non-standard (the backend is never
+    "sources", "spa": None, "fingerprint"}.  A Laravel for Rust app is decided by ``_scan_rust``, never by
+    an LLM.  A scan that fails is non-standard (the backend is never
     touched) and unresolved.
     """
     try:
+        if backend_preset.detect(backend) == "rust":
+            return _scan_rust(backend)
         fq = _model_class(backend)
         model = _model_facts(backend, fq) if fq else None
         prefix = _api_prefix(backend)
@@ -642,8 +670,8 @@ def _value(path: str | None) -> str:
 
 
 def prompt_block(profile: dict | None) -> str:
-    """The prompts' authentication facts; "" for a standard (or absent) profile."""
-    if not profile or profile.get("standard"):
+    """The prompts' authentication facts; "" for a standard (or absent) profile and for a Rust backend."""
+    if not profile or profile.get("standard") or backend_preset.current().key == "rust":
         return ""
     model = profile.get("model")
     lines = [f"- Authenticatable model: {model['class']} ({model['path'] or 'file not found'}): {_model_text(model)}."
