@@ -668,6 +668,13 @@ class InventoryTests(TempDirTestCase):
         self.assertNotIn("Current webservice/src/http/handlers/drafts.rs", inventory)
         self.assertEqual(inventory.count("Current webservice/src/routes/api.rs"), 1)
 
+    def test_a_handler_outside_the_clone_is_never_quoted(self) -> None:
+        put(self.tmp, "outside/secret.rs", "// outside the clone\n")
+        shutil.rmtree(self.app / "src/http/handlers")
+        (self.app / "src/http/handlers").symlink_to(self.tmp / "outside")
+        put(self.app, "src/routes/web.rs", "secret::show")
+        self.assertNotIn("outside the clone", self._inventory())
+
     def test_module_files_stay_quoted_when_the_handlers_fill_the_budget(self) -> None:
         names = [f"area{number}" for number in range(6)]
         for name in names:

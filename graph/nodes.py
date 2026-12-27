@@ -688,9 +688,10 @@ def _api_contract_files(root: Path, routes: str) -> list[tuple[str, str]]:
 
 def _rust_contract_files(root: Path, routes: str) -> list[tuple[str, str]]:
     """The handler files whose module *routes* names, plus the response structs."""
-    handlers = sorted((root / "src/http/handlers").glob("*.rs"))
-    return [(path.relative_to(root).as_posix(), "rs") for path in handlers
-            if re.search(rf"\b{re.escape(path.stem)}\b", routes)] + [("src/http/resources.rs", "rs")]
+    routed = [path for path in sorted((root / "src/http/handlers").glob("*.rs"))
+              if re.search(rf"\b{re.escape(path.stem)}\b", routes)]
+    return [(path.relative_to(root).as_posix(), "rs") for path in (*routed, root / "src/http/resources.rs")
+            if path.resolve().is_relative_to(root.resolve())]
 
 
 def _convention_test(
