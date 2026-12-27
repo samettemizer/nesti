@@ -57,6 +57,7 @@ from graph.tools import (
     tool_issue_release_claim,
     tool_issue_swap_poll_heartbeat,
 )
+import backend_preset
 import forge
 import run_claims
 import stats
@@ -287,7 +288,7 @@ class TaskEngine:
             "files_written":  False,
             "written_files":  [],
             "has_vue_files":  False,
-            "stack":          "php",
+            "stack":          backend_preset.current().stack,
             "run_phpunit":    True,
             "run_frontend":   False,
             "is_laravel":        False,

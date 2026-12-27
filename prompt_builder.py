@@ -73,6 +73,7 @@ import math
 import os
 from typing import NamedTuple
 
+import backend_preset
 import forge
 import frontend_preset
 import skill_concepts
@@ -658,8 +659,122 @@ MANTINE SPA (React 19 + Mantine 9):
 
 
 def _fp() -> _FrontendPrompts:
-    """The prompt text of the active frontend preset."""
-    return _FRONTEND_PROMPTS[frontend_preset.current().key]
+    """The prompt text of the active frontend preset, naming the active backend."""
+    prompts = _FRONTEND_PROMPTS[frontend_preset.current().key]
+    if backend_preset.current().key == "php":
+        return prompts
+    return _FrontendPrompts(*(
+        {name: _backend_text(text) for name, text in field.items()} if isinstance(field, dict)
+        else _backend_text(field) for field in prompts
+    ))
+
+
+# ── Backend preset text ────────────────────────────────────────────────────────
+class _BackendPrompts(NamedTuple):
+    """The prompt blocks written for one backend framework; shared text goes through ``_backend_text``."""
+
+    database_policy: str
+    plan_standards: str
+    standards: str
+    seeder_removal: str
+    testing: str
+    documentation: str  # how the API gets documented; "" when nothing generates it
+
+
+_BACKEND_PROMPTS: dict[str, _BackendPrompts] = {
+    "php": _BackendPrompts(
+        database_policy=_DATABASE_POLICY,
+        plan_standards=_PLAN_BACKEND_STANDARDS,
+        standards=_BACKEND_STANDARDS,
+        seeder_removal=_SEEDER_REMOVAL_STANDARDS,
+        testing=_TEST_PHPUNIT,
+        documentation=_SCRAMBLE_DOCUMENTS_THE_API,
+    ),
+    "rust": _BackendPrompts(
+        database_policy="""\
+DATABASE POLICY — schema work is allowed, and these rules are absolute:
+1. Schema changes go into NEW files directly in database/migrations, named
+   YYYY_MM_DD_HHMMSS_<what>.rs. Never edit, rename or delete an existing migration.
+2. Each file defines one `pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()>`.
+   Migrations are forward-only: there is no down function. Undo a change with a new migration.
+3. Use the schema builder (tx.schema().create/alter). No raw DDL.
+4. Never call migrate:fresh or truncate tables from application code, seeders or tests.
+5. Test and demo data comes from model factories and #[seeder] functions, never from INSERTs.
+6. Keep the #[model] struct in sync with the schema: Option<T> for nullable columns, #[default]
+   for columns with a database default.""",
+        plan_standards="""\
+- Name the artefacts explicitly: migration, #[model] struct and factory, seeder,
+  #[laravel::input] struct, handler module, response struct, route entry, and every mod.rs or
+  src/lib.rs that must declare a new module.
+- For API work, state which `/api` routes are added or changed and their JSON shape.""",
+        standards="""\
+LARAVEL BACKEND (Laravel for Rust 0.7, a beta framework):
+- This is not the Laravel you know: never guess an API from memory, from Axum or from another Rust
+  framework. Use only what the Reference Documentation, the retrieved snippets and the quoted
+  repository files show.
+- Routes: src/routes/api.rs (served under /api) through `route.get("/posts", posts::index)`; protect
+  with `.middleware(Authenticate)`. This API renders no pages: no Inertia, no views.
+- Handlers: async functions in src/http/handlers/<resource>.rs named index, show, store, update,
+  destroy; `use laravel::prelude::*;`; return `laravel::Result<Json<T>>`. Valid<T> is the last argument.
+- Input: `#[laravel::input(fills = Model)]` with `#[validate(...)]` rules, and one of anyone,
+  authenticated or authorize(...) on the struct. Query strings: `#[laravel::query]` with Query<T>.
+- Responses: a dedicated Serialize struct; never expose password or token columns.
+- Models: #[model] in src/models/<model>.rs together with its enums, policy and factory; re-export it
+  from src/models/mod.rs. Write with create!/update!; eager-load relations with .with(...).
+- Declare every new module (mod.rs, src/lib.rs): an undeclared file is silently never compiled.
+- Read the time with laravel::now(); bind every value in raw queries.
+- Code must pass `cargo clippy --all-targets -- -D warnings`; cargo fmt runs automatically.
+- Do not create or modify build.rs, src/testing.rs, .cargo/, or Cargo.toml beyond adding a crate you
+  need. Never edit Cargo.lock.""",
+        seeder_removal="""\
+SEEDER REMOVAL — only when the issue explicitly asks to remove an existing seeder:
+- DELETE its file, its mod/pub use lines in database/seeders/mod.rs and its call in the database
+  seeder, preserving unrelated seeding.
+- Replace its tests with one that runs app.seed(seeders::database) and asserts the affected table
+  stays empty while other seed data remains.""",
+        testing="""\
+- `cargo fmt`, `cargo clippy --all-targets -- -D warnings` and `cargo test` run whenever the change
+  creates, modifies or deletes backend files, so every Rust change ships a test in tests/<feature>.rs:
+  `use laravel::testing::prelude::*;`, `#[laravel::test] async fn name(app: Application)`, requests
+  through app.get/post(...).json(...).acting_as(&user), then assert_* on the response and database.
+- Each test runs against its own migrated PostgreSQL copy: never hard-code IDs or clean tables.
+- No OpenAPI layer runs for this backend.""",
+        documentation="",
+    ),
+}
+
+# Applied in order to every shared string of a Rust backend's prompts; longer phrases come first.
+_RUST_WORDS = (
+    ("Laravel 13", "Laravel for Rust 0.7"),
+    ("PHPUnit for PHP", "cargo test for Rust"),
+    ("no PHP code and no PHPUnit test", "no Rust code and no cargo test"),
+    ("no PHPUnit test and no PHP class", "no Rust code and no cargo test"),
+    ("PHPUnit (Feature/Unit) → OpenAPI", "cargo test"),
+    ("(PHPUnit; OpenAPI for changed /api routes)", "(cargo test)"),
+    ("PHPUnit / OpenAPI", "cargo test"),
+    ("a PHPUnit Feature or Unit test", "a cargo test in tests/<feature>.rs"),
+    ("PHPUnit test cases (Feature/Unit)", "cargo test cases"),
+    (", and the /api\n  routes the OpenAPI gate must find documented", ""),
+    ("controller, FormRequest, API\n  Resource, service, routes/api.php entry or PHPUnit test",
+     "handler, input struct, response\n  struct, service, src/routes/api.rs entry or cargo test"),
+    ("API Resources", "response structs"),
+    ("controllers, resources", "handlers, resources"),
+    ("Feature test", "feature test"),
+    ("PHPUnit", "cargo test"),
+)
+
+
+def _bp() -> _BackendPrompts:
+    """The prompt blocks of the active backend preset."""
+    return _BACKEND_PROMPTS[backend_preset.current().key]
+
+
+def _backend_text(text: str) -> str:
+    """Nesti's own shared prompt *text* in the active backend's words; never issue, plugin or repository text."""
+    if backend_preset.current().key == "rust":
+        for php, rust in _RUST_WORDS:
+            text = text.replace(php, rust)
+    return text
 
 
 # ── System prompt composition ──────────────────────────────────────────────────
@@ -674,7 +789,7 @@ def _task_scope_block(scope: str, documentation: str) -> str:
     lines = [
         f"TASK SCOPE: {_SCOPE_SUMMARY.get(scope) or _fp().scope_summary_fullstack}",
     ]
-    boundary = _fp().scope_boundary_backend if scope == "backend" else _SCOPE_BOUNDARY[scope]
+    boundary = _fp().scope_boundary_backend if scope == "backend" else _backend_text(_SCOPE_BOUNDARY[scope])
     if boundary:
         lines.append(boundary)
     if documentation:
@@ -684,15 +799,24 @@ def _task_scope_block(scope: str, documentation: str) -> str:
         )
     else:
         lines.append(_DOCUMENTATION_OUT_OF_SCOPE)
-    if scope != "frontend":
-        lines.append(_SCRAMBLE_DOCUMENTS_THE_API)
+    if scope != "frontend" and _bp().documentation:
+        lines.append(_bp().documentation)
     return "\n".join(lines)
 
 
 def _layout_block(layout: dict, spa_versions: dict) -> str:
     """The REPOSITORY LAYOUT block."""
     backend, frontend = layout["backend"], layout.get("frontend")
-    if backend == ".":
+    if backend_preset.current().key == "rust":
+        text = (
+            "REPOSITORY LAYOUT (strict): The Laravel API lives in the repository root: Rust paths keep "
+            "their plain form (src/…, database/…, tests/…). "
+        ) if backend == "." else (
+            f"REPOSITORY LAYOUT (strict): The Laravel API lives in {backend}/; every backend path in "
+            "these instructions (src/…, database/…, tests/…) is relative to it — write "
+            f"FILE paths as {backend}/src/…. "
+        )
+    elif backend == ".":
         text = (
             "REPOSITORY LAYOUT (strict): The Laravel API lives in the repository root: PHP paths keep "
             "their plain Laravel form (app/…, routes/…, tests/…). "
@@ -781,16 +905,16 @@ def _planning_system_prompt(
     """The planning system prompt for *scope* (already normalised)."""
     standards = [_PLAN_COMMON_STANDARDS]
     if scope != "frontend":
-        standards += [_PLAN_BACKEND_STANDARDS, _SEEDER_REMOVAL_STANDARDS]
+        standards += [_bp().plan_standards, _bp().seeder_removal]
     if scope != "backend" and layout.get("frontend"):
         standards.append(_fp().plan_spa_standards)
-    standards.append(_PLAN_TEST_STANDARDS[scope])
+    standards.append(_backend_text(_PLAN_TEST_STANDARDS[scope]))
 
     sections = []
     if scope != "frontend":
-        sections.append(_DATABASE_POLICY)
+        sections.append(_bp().database_policy)
     sections += [
-        {**_PLANNING_ROLE, **_fp().planning_role}[scope],
+        _backend_text({**_PLANNING_ROLE, **_fp().planning_role}[scope]),
         "Your task in this phase is a concise IMPLEMENTATION PLAN — no code yet.",
     ]
     sections.append(_layout_block(layout, layout.get("spa_versions") or {}))
@@ -816,19 +940,19 @@ def _coding_system_prompt(
     spa = bool(layout.get("frontend"))
     testing = ["TESTING (layers follow the files you create, modify or delete):"]
     if scope != "frontend":
-        testing.append(_TEST_PHPUNIT)
+        testing.append(_bp().testing)
     if scope != "backend" and spa:
-        testing += [_TEST_SPA_LAYERS, _TEST_LOCATORS]
-    testing.append({**_TEST_SCOPE_NOTE, **_fp().test_scope_note}[scope])
+        testing += [_backend_text(_TEST_SPA_LAYERS), _TEST_LOCATORS]
+    testing.append(_backend_text({**_TEST_SCOPE_NOTE, **_fp().test_scope_note}[scope]))
 
     sections = []
     if scope != "frontend":
-        sections.append(_DATABASE_POLICY)
-    sections.append({**_CODING_ROLE, **_fp().coding_role}[scope])
+        sections.append(_bp().database_policy)
+    sections.append(_backend_text({**_CODING_ROLE, **_fp().coding_role}[scope]))
     sections.append(_layout_block(layout, layout.get("spa_versions") or {}))
     sections.append(_CODING_STANDARDS)
     if scope != "frontend":
-        sections += [_BACKEND_STANDARDS, _SEEDER_REMOVAL_STANDARDS]
+        sections += [_bp().standards, _bp().seeder_removal]
         if layout.get("domain_repositories"):
             sections.append(_DOMAIN_REPOSITORIES_STANDARDS)
     if scope != "backend" and spa:
@@ -868,7 +992,8 @@ def format_catalog_for_prompt(
     Use the same phase budget for retrieval deduplication and prompt rendering.
     Returns empty when no catalog skills fit. Unknown phases are caller errors.
     """
-    char_budget = {"plan": _CATALOG_PLAN_BUDGET, "code": _CATALOG_CODE_BUDGET}[phase]
+    backend = backend_preset.current()
+    char_budget = {"plan": _CATALOG_PLAN_BUDGET, "code": _CATALOG_CODE_BUDGET}[phase] + backend.extra_catalog_chars
     if not skills:
         return ""
     formatted = format_skills_for_prompt(skills, char_budget=char_budget)
@@ -876,9 +1001,9 @@ def format_catalog_for_prompt(
         return ""
     display = frontend_preset.current().display
     frameworks = {
-        "backend": f"Laravel {_LARAVEL_MAJOR}",
+        "backend": backend.display,
         "frontend": display,
-    }.get(scope, f"Laravel {_LARAVEL_MAJOR} / {display}")
+    }.get(scope, f"{backend.display} / {display}")
     return f"\n## Reference Documentation ({frameworks})\n{formatted}\n"
 
 
@@ -1161,7 +1286,7 @@ def build_plan_prompt(
             skills_section = f"\n## Skill Documentation\n{formatted}\n"
 
     structure = "\n".join(
-        f"{number}. {item or _fp().plan_files_item}"
+        f"{number}. {_backend_text(item) or _fp().plan_files_item}"
         for number, item in enumerate(_PLAN_STRUCTURE[scope], start=1)
     )
     scope_note = f"Task scope: {scope}" + (f" ({scope_evidence})" if scope_evidence else "") + "."
@@ -1316,8 +1441,8 @@ Implement the approved plan above:
 - Produce every code and test file the plan lists using FILE or EDIT blocks, and every physical
   removal using DELETE directives. A file outside TASK SCOPE stays out even when the plan lists it.
 - Files must be complete and immediately deployable.
-{_fp().code_test_fullstack if scope == "fullstack" else _CODE_TEST_INSTRUCTIONS[scope]}
-{_CODE_REPOSITORY_RULE[scope]}\
+{_fp().code_test_fullstack if scope == "fullstack" else _backend_text(_CODE_TEST_INSTRUCTIONS[scope])}
+{_backend_text(_CODE_REPOSITORY_RULE[scope])}\
 """,
     }
     user_prompt = "".join(sections.values())

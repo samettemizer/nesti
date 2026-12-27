@@ -162,10 +162,19 @@ _NO_FILE_BLOCKS_OUTPUT = (
 _PLAN_CATALOG_LIMITS = {"backend": (0, 2), "frontend": (3, 0), "fullstack": (3, 2)}
 _CODE_CATALOG_LIMITS = {"backend": (0, 1), "frontend": (3, 0), "fullstack": (3, 1)}
 
+
+def _catalog_limits(phase: str, scope: str) -> tuple[int, int]:
+    """(component, topic) document counts of *phase*; a scope with backend topics gets the backend preset's count."""
+    limits = _PLAN_CATALOG_LIMITS if phase == "plan" else _CODE_CATALOG_LIMITS
+    components, topics = limits.get(scope, limits["fullstack"])
+    preset = backend_preset.current()
+    return components, topics and (preset.plan_topics if phase == "plan" else preset.code_topics)
+
+
 # Qdrant payload filter per scope.  A fullstack scope searches both stacks.
 def _scope_doc_stack(scope: str) -> str:
     """The doc-search stack for a narrow *scope*; "" for fullstack."""
-    return {"backend": "php", "frontend": frontend_preset.current().stack}.get(scope, "")
+    return {"backend": backend_preset.current().stack, "frontend": frontend_preset.current().stack}.get(scope, "")
 
 
 # Why the frontend cannot be changed (node_bootstrap's "api" mode / non-preset "folder"): the sentence the
@@ -469,6 +478,26 @@ _MAX_QUOTED_TOTAL_CHARS = 48000
 # A Feature test qualifies as the convention example when it sends a request.
 _HTTP_TEST_CALL = re.compile(r"\$this->(?:get|post|put|patch|delete|json)(?:Json)?\(")
 
+# The same three sets for a Laravel for Rust backend. A new module compiles only once its parent
+# file declares it, so every mod.rs/lib.rs the coder must EDIT is quoted.
+_RUST_INVENTORY_DIRS = (
+    ("database/migrations", 60),
+    ("database/seeders", 40),
+    ("src/models", 40),
+    ("src/http/handlers", 60),
+    ("src/http/middleware", 40),
+    ("src/routes", 20),
+    ("src/config", 20),
+    ("tests", 60),
+)
+_RUST_ROUTE_FILES = ("src/routes/api.rs", "src/routes/web.rs")
+_RUST_QUOTED_FILES = (
+    ("Cargo.toml", "toml"), ("src/lib.rs", "rs"), ("src/app.rs", "rs"), ("src/http/mod.rs", "rs"),
+    ("src/http/handlers/mod.rs", "rs"), ("src/models/mod.rs", "rs"), ("src/models/user.rs", "rs"),
+    ("src/testing.rs", "rs"), ("database/seeders/mod.rs", "rs"), ("AGENTS.md", "md"),
+)
+_RUST_HTTP_TEST_CALL = re.compile(r"\bapp\s*\.(?:get|post|put|patch|delete)\(")
+
 
 # Code search: the inline code spans an issue (and, for the coder, its plan) quotes are
 # looked up in every file the inventory enumerates, so a literal that lives in a file
@@ -481,7 +510,7 @@ _SEARCH_LINE_CHARS = 160
 _CODE_SPAN = re.compile(r"`([^`\n]+)`")
 _FENCED_CODE = re.compile(r"```.*?(?:```|\Z)", re.S)
 # A bare path or file name: the name match already quotes it.
-_PATH_SPAN = re.compile(r"[\w./-]+\.(?:php|vue|[cm]?[jt]sx?|json|s?css|md|ya?ml|xml|html)", re.I)
+_PATH_SPAN = re.compile(r"[\w./-]+\.(?:php|rs|toml|vue|[cm]?[jt]sx?|json|s?css|md|ya?ml|xml|html)", re.I)
 _GENERIC_SPANS = frozenset({
     "true", "false", "null", "return", "const", "let", "var", "function", "class", "public",
     "private", "this", "self", "name", "value", "type", "string", "int", "div", "span",
@@ -657,7 +686,17 @@ def _api_contract_files(root: Path, routes: str) -> list[tuple[str, str]]:
     return list(files.items())
 
 
-def _convention_test(root: Path, task_text: str) -> tuple[tuple[str, str], ...]:
+def _rust_contract_files(root: Path, routes: str) -> list[tuple[str, str]]:
+    """The handler files whose module *routes* names, plus the response structs."""
+    handlers = sorted((root / "src/http/handlers").glob("*.rs"))
+    return [(path.relative_to(root).as_posix(), "rs") for path in handlers
+            if re.search(rf"\b{re.escape(path.stem)}\b", routes)] + [("src/http/resources.rs", "rs")]
+
+
+def _convention_test(
+    root: Path, task_text: str, pattern: str = "tests/Feature/**/*Test.php",
+    http_call: re.Pattern[str] = _HTTP_TEST_CALL,
+) -> tuple[tuple[str, str], ...]:
     """
     The existing Feature test that best shows how this project's HTTP tests
     build, authorise and authenticate users, as a quote entry (or nothing).
@@ -667,7 +706,7 @@ def _convention_test(root: Path, task_text: str) -> tuple[tuple[str, str], ...]:
     the smallest file.
     """
     tests: dict[Path, tuple[str, set[str]]] = {}
-    for path in sorted((root / "tests/Feature").glob("**/*Test.php")):
+    for path in sorted(root.glob(pattern)):
         try:
             if path.resolve().is_relative_to(root.resolve()):
                 body = path.read_text(encoding="utf-8")
@@ -682,8 +721,11 @@ def _convention_test(root: Path, task_text: str) -> tuple[tuple[str, str], ...]:
                      for word in words & vocabulary)
         return weight, -len(body)
 
-    candidates = [path for path, (body, _) in tests.items() if _HTTP_TEST_CALL.search(body)]
-    return ((max(candidates, key=rank).relative_to(root).as_posix(), "php"),) if candidates else ()
+    candidates = [path for path, (body, _) in tests.items() if http_call.search(body)]
+    if not candidates:
+        return ()
+    best = max(candidates, key=rank)
+    return ((best.relative_to(root).as_posix(), best.suffix.lstrip(".")),)
 
 
 def _scramble_filter_provider(root: Path) -> tuple[tuple[str, str], ...]:
@@ -772,6 +814,8 @@ def _repo_inventory(
     shared sign-in helper. API
     class references also supply validation, serialization and pagination
     contracts; a response field alone does not establish a writable field.
+    A Laravel for Rust backend uses the ``_RUST_*`` sets: its routed handlers are the
+    API contract, and there is no TestCase or Scramble provider.
     With *skeletons* (a list; coding prompt only) the example Feature test,
     when nobody named it, becomes a tree-sitter PHP skeleton, and its prefixed
     path is appended to it.
@@ -798,16 +842,20 @@ def _repo_inventory(
             return ""
 
         backend = root / layout["backend"]
-        app = backend / "app"
+        source = backend_preset.current().src_dir
+        dirs, quoted, route_files, http = (
+            (_RUST_INVENTORY_DIRS, _RUST_QUOTED_FILES, _RUST_ROUTE_FILES, "http")
+            if backend_preset.current().key == "rust"
+            else (_INVENTORY_DIRS, _BACKEND_QUOTED_FILES, _INVENTORY_ROUTE_FILES, "Http"))
+        app = backend / source
         custom = tuple(
-            (f"app/{d.name}", 40) for d in sorted(app.iterdir()) if d.is_dir()
-            and d.name != "Http" and f"app/{d.name}" not in dict(_INVENTORY_DIRS)
+            (f"{source}/{d.name}", 40) for d in sorted(app.iterdir()) if d.is_dir()
+            and d.name != http and f"{source}/{d.name}" not in dict(dirs)
         ) if app.is_dir() else ()
         lines = _inventory_lines(
             backend, "" if layout["backend"] == "." else layout["backend"] + "/",
             scope, task_text, previous_files,
-            _INVENTORY_DIRS + custom,
-            _BACKEND_QUOTED_FILES, _INVENTORY_ROUTE_FILES,
+            dirs + custom, quoted, route_files,
             extra_quoted=_domain_quotes(backend, domain) if scope != "frontend" else (),
             foreign=_foreign_paths(domain) if scope != "frontend" else (),
             skeletons=skeletons, terms=terms, found=found,
@@ -868,6 +916,7 @@ def _inventory_lines(
     """
     if not root.is_dir():
         return []
+    rust = bool(route_files) and backend_preset.current().key == "rust"
     lines: list[str] = []
     referenced_files: list[tuple[str, str]] = [("package.json", "json")] if scope != "backend" else []
     referenced_files = [
@@ -942,6 +991,7 @@ def _inventory_lines(
             except (OSError, UnicodeDecodeError):
                 continue
 
+    rust_routes = ""
     for relative in route_files:
         route_file = root / relative
         if not route_file.is_file():
@@ -951,6 +1001,7 @@ def _inventory_lines(
         except OSError as exc:
             lines.append(f"\n{prefix}{relative}: exists, body omitted (unreadable: {type(exc).__name__}).")
             continue
+        rust_routes += body + "\n"
         if relative == "routes/api.php":
             contract_routes = body
             if (
@@ -975,11 +1026,14 @@ def _inventory_lines(
             api_files = [f for f in _api_contract_files(root, contract_routes) if not f[0].startswith(foreign)]
         if len(body) > _MAX_ROUTE_FILE_CHARS:
             body = body[:_MAX_ROUTE_FILE_CHARS] + "\n… (truncated)"
-        lines.append(f"\nCurrent {prefix}{relative}:\n```php\n{body}\n```")
+        lines.append(f"\nCurrent {prefix}{relative}:\n```{Path(relative).suffix.lstrip('.')}\n{body}\n```")
 
     remaining = _MAX_ROUTE_SUBDIR_CHARS
-    for path in sorted((root / "routes").glob("*/**/*.php")) if route_files else []:
+    folder, pattern = ("src/routes", "**/*.rs") if rust else ("routes", "*/**/*.php")
+    for path in sorted((root / folder).glob(pattern)) if route_files else []:
         if not path.is_file() or not path.resolve().is_relative_to(root.resolve()):
+            continue
+        if path.relative_to(root).as_posix() in route_files:
             continue
         if path.relative_to(root).as_posix().startswith(foreign):
             continue
@@ -989,9 +1043,10 @@ def _inventory_lines(
         except OSError as exc:
             lines.append(f"\n{relative}: exists, body omitted (unreadable: {type(exc).__name__}).")
             continue
+        rust_routes += body + "\n"
         if len(body) > _MAX_ROUTE_FILE_CHARS:
             body = body[:_MAX_ROUTE_FILE_CHARS] + "\n… (truncated)"
-        quote = f"\nCurrent {relative}:\n```php\n{body}\n```"
+        quote = f"\nCurrent {relative}:\n```{path.suffix.lstrip('.')}\n{body}\n```"
         if len(quote) > remaining:
             lines.append(f"\n{relative}: exists, body omitted (route quote budget spent).")
             continue
@@ -999,7 +1054,13 @@ def _inventory_lines(
         remaining -= len(quote)
 
     convention: tuple[tuple[str, str], ...] = ()
-    if scope != "frontend" and route_files:
+    if rust:
+        if scope != "frontend":
+            convention = _convention_test(root, task_text, "tests/**/*.rs", _RUST_HTTP_TEST_CALL)
+        # Before the handlers: the coder cannot EDIT a mod.rs whose body the quote budget left out.
+        extra_quoted = (*extra_quoted, *quoted, *convention)
+        api_files = _rust_contract_files(root, rust_routes)
+    elif scope != "frontend" and route_files:
         convention = _convention_test(root, task_text)
         quoted += (("tests/TestCase.php", "php"),) + convention + _scramble_filter_provider(root)
     named = {path for path, _ in referenced_files}
@@ -1032,12 +1093,12 @@ def _last_failure_output(state: IssueState) -> tuple[str, str]:
          state.get("vitest_output", "")),
         ("OpenAPI documentation", state.get("openapi_passed", False),
          state.get("openapi_output", "")),
-        ("PHPUnit", state.get("test_passed", False), state.get("test_output", "")),
+        (backend_preset.current().layer, state.get("test_passed", False), state.get("test_output", "")),
     )
     for label, passed, output in candidates:
         if not passed and output:
             return label, output
-    return "PHPUnit", state.get("test_output", "")
+    return backend_preset.current().layer, state.get("test_output", "")
 
 
 def _openapi_section(state: IssueState) -> str:
@@ -1055,7 +1116,7 @@ def _test_report(state: IssueState) -> str:
     """Render the output of every layer that ran, for the Merge Request body."""
     sections: list[tuple[str, str]] = []
     if state.get("test_output"):
-        sections.append(("PHPUnit", state["test_output"]))
+        sections.append((backend_preset.current().layer, state["test_output"]))
     if state.get("openapi_paths") or state.get("openapi_output"):
         sections.append(("OpenAPI", _openapi_section(state)))
     if state.get("vitest_output"):
@@ -1065,7 +1126,7 @@ def _test_report(state: IssueState) -> str:
     if not sections:
         if not state.get("run_phpunit", True) and not state.get("run_frontend", False):
             return "_No test layer ran: the change touches documentation files only._"
-        sections.append(("PHPUnit", ""))
+        sections.append((backend_preset.current().layer, ""))
 
     return "\n\n".join(
         f"### {label}\n```\n{condense(output, _MAX_MR_TEST_OUTPUT_CHARS)}\n```"
@@ -1545,20 +1606,24 @@ def node_load_skills(state: IssueState) -> dict:
         catalog = status["result"]
         preset = frontend_preset.current()
         library = preset.display.split()[0]
+        framework = backend_preset.current().display.rpartition(" ")[0]
         logger.info(
-            "Skill catalog ready: %d %s component doc(s), %d Laravel topic(s) "
-            "(%s %s / Laravel %s).",
+            "Skill catalog ready: %d %s component doc(s), %d %s topic(s) "
+            "(%s %s / %s %s).",
             catalog["components"],
             library,
             catalog["topics"],
+            framework,
             library,
             catalog[f"{preset.registry_key}_version"],
+            framework,
             catalog["laravel_branch"],
         )
     else:
         logger.warning(
             "Vendored skill catalog unavailable – run scripts/fetch_skills.py. "
-            "Prompts will carry no Laravel/%s reference documentation.",
+            "Prompts will carry no %s/%s reference documentation.",
+            backend_preset.current().display.rpartition(" ")[0],
             frontend_preset.current().display.split()[0],
         )
 
@@ -1692,7 +1757,7 @@ def node_plan(state: IssueState) -> dict:
         ", ".join(f"{s['package']}/{s['skill']}@{s['revision'][:12]} ({', '.join(s['phases'])})"
                   for s in plugin_skills) or "none",
     )
-    components, topics = _PLAN_CATALOG_LIMITS[decision.scope]
+    components, topics = _catalog_limits("plan", decision.scope)
     catalog_skills = _select_catalog_skills(
         issue_text,
         max_component_docs=components,
@@ -1815,7 +1880,7 @@ def node_code(state: IssueState) -> dict:
         + "".join(f"{comment}\n" for comment in state.get("followups") or [])
         + f"{state.get('plan', '')}"
     )
-    components, topics = _CODE_CATALOG_LIMITS.get(scope, _CODE_CATALOG_LIMITS["fullstack"])
+    components, topics = _catalog_limits("code", scope)
     catalog_skills = _select_catalog_skills(
         haystack,
         max_component_docs=components,
@@ -1844,11 +1909,11 @@ def node_code(state: IssueState) -> dict:
     # memory.  A narrow scope filters the doc search from the first
     # attempt.  A fullstack scope falls back to the detected stack, and only
     # from attempt 2: before node_detect_stack has run, ``stack`` is merely the
-    # seeded default ("php"), and filtering on it would hide every PrimeVue doc
+    # seeded default (the backend's), and filtering on it would hide every PrimeVue doc
     # from a Vue issue's first attempt.
     detected = state.get("stack", "") if attempt > 1 else ""
     stack_filter = _scope_doc_stack(scope) or (
-        detected if detected in ("php", frontend_preset.current().stack) else "")
+        detected if detected in (backend_preset.current().stack, frontend_preset.current().stack) else "")
     retrieved = _retrieve_chunks(
         haystack, catalog_skills, stack=stack_filter, phase="code", scope=scope,
     )
@@ -2016,12 +2081,12 @@ def node_detect_stack(state: IssueState) -> dict:
     )
     if not result["success"]:
         # Detection is advisory: a scan error must never strand an issue.
-        # Fall back to previous behaviour and run the PHP layer.
-        logger.warning("Stack detection failed: %s – assuming 'php'.", result["error"])
+        # Fall back to previous behaviour and run the backend layer.
+        logger.warning("Stack detection failed: %s – assuming '%s'.", result["error"], backend_preset.current().stack)
         logger.debug("← node_detect_stack (scan error)")
         return {
             "has_vue_files": False,
-            "stack": "php",
+            "stack": backend_preset.current().stack,
             "run_phpunit": True,
             "run_frontend": False,
             "run_openapi": False,
@@ -2035,9 +2100,10 @@ def node_detect_stack(state: IssueState) -> dict:
     run_openapi = detected["run_openapi"]
 
     logger.info(
-        "Repository stack: %s (%s) – PHPUnit: %s, OpenAPI: %s, frontend layers: %s%s",
+        "Repository stack: %s (%s) – %s: %s, OpenAPI: %s, frontend layers: %s%s",
         stack,
         detected["source"],
+        backend_preset.current().layer,
         "yes" if run_phpunit else "skipped",
         "yes" if run_openapi else "skipped",
         "yes" if run_frontend else "skipped",
@@ -2089,7 +2155,7 @@ def _log_layer_verdict(layer: str, passed: bool, state: IssueState, reason: str 
 
 
 def node_test(state: IssueState) -> dict:
-    """Run PHPUnit tests in the Docker sandbox."""
+    """Run the backend tests (PHPUnit, or cargo test for a Rust backend) in the Docker sandbox."""
     logger.debug("→ node_test")
 
 
@@ -2102,7 +2168,7 @@ def node_test(state: IssueState) -> dict:
         else result.get("error", "")
     )
 
-    _log_layer_verdict("PHPUnit", passed, state)
+    _log_layer_verdict(backend_preset.current().layer, passed, state)
 
     logger.debug("← node_test (passed=%s)", passed)
     return {"test_passed": passed, "test_output": output}

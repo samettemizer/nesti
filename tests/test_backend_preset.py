@@ -1,4 +1,4 @@
-"""Backend presets: parsing, detection, layout, startup, the Rust sandbox, tools and starter kit per NESTI_BACKEND."""
+"""Backend presets: detection, layout, startup, the Rust sandbox, tools, starter kit, prompts per NESTI_BACKEND."""
 
 import json
 import os
@@ -27,14 +27,17 @@ import backend_preset  # noqa: E402
 import docker_runner  # noqa: E402
 import frontend_preset  # noqa: E402
 import issue_domain  # noqa: E402
+import issue_scope  # noqa: E402
 import layer_output  # noqa: E402
 import project_boost  # noqa: E402
 import project_layout  # noqa: E402
+import prompt_builder  # noqa: E402
 import rust_runner  # noqa: E402
 import starter_kit  # noqa: E402
 from docker_runner import DockerRunner  # noqa: E402
 from graph import nodes, tools  # noqa: E402
 from rust_runner import RustRunner  # noqa: E402
+from skill_loader import Skill  # noqa: E402
 
 CARGO = """[package]
 name = "webservice"
@@ -625,6 +628,159 @@ class RustStarterKitTests(TempDirTestCase):
         put(self.tmp, "php/artisan")
         with backend("php"):
             self.assertEqual(set(profile), set(auth_profile.scan(self.tmp / "php")))
+
+
+class InventoryTests(TempDirTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.app = self.tmp / "webservice"
+        for overlay in ("scaffold", "starter"):
+            shutil.copytree(starter_kit.RUST_TEMPLATES / overlay, self.app, dirs_exist_ok=True)
+        put(self.app, "src/lib.rs", "pub mod http;\n")
+        put(self.app, "src/models/mod.rs", "mod user;\n")
+
+    def _inventory(self, text: str = "Change the page size", scope: str = "backend") -> str:
+        with backend("rust"):
+            return nodes._repo_inventory(str(self.tmp), {"backend": "webservice", "frontend": None}, scope, text)
+
+    def test_rust_folders_are_listed(self) -> None:
+        put(self.app, "src/billing/invoices.rs")
+        inventory = self._inventory()
+        for line in ("- webservice/src/http/handlers/: auth.rs, mod.rs, users.rs",
+                     "- webservice/database/seeders/: mod.rs, users.rs",
+                     "- webservice/src/billing/: invoices.rs"):
+            self.assertIn(line, inventory.splitlines())
+        self.assertNotIn("- webservice/src/http/: ", inventory)
+
+    def test_routed_handlers_and_module_files_are_quoted(self) -> None:
+        put(self.app, "src/http/handlers/drafts.rs", "// not routed\n")
+        put(self.app, "src/http/handlers/reports.rs", "// routed\n")
+        put(self.app, "src/routes/admin/reports.rs", 'route.get("/reports", reports::index);\n')
+        inventory = self._inventory()
+        for rel, language in (("src/routes/api.rs", "rs"), ("src/routes/admin/reports.rs", "rs")):
+            self.assertIn(f"\nCurrent webservice/{rel}:\n```{language}\n", inventory)
+        for rel, language in (("Cargo.toml", "toml"), ("src/lib.rs", "rs"), ("src/http/handlers/mod.rs", "rs"),
+                              ("database/seeders/mod.rs", "rs"), ("AGENTS.md", "md"),
+                              ("src/http/handlers/users.rs", "rs"), ("src/http/handlers/reports.rs", "rs"),
+                              ("src/http/resources.rs", "rs")):
+            with self.subTest(rel=rel):
+                self.assertIn(f"\nCurrent webservice/{rel} (complete):\n```{language}\n", inventory)
+        self.assertNotIn("Current webservice/src/http/handlers/drafts.rs", inventory)
+        self.assertEqual(inventory.count("Current webservice/src/routes/api.rs"), 1)
+
+    def test_module_files_stay_quoted_when_the_handlers_fill_the_budget(self) -> None:
+        names = [f"area{number}" for number in range(6)]
+        for name in names:
+            put(self.app, f"src/http/handlers/{name}.rs", "// line\n" * 2500)
+        put(self.app, "src/routes/web.rs", " ".join(names))
+        inventory = self._inventory()
+        self.assertIn("quote budget is spent", inventory)
+        for rel in ("src/lib.rs", "src/http/handlers/mod.rs", "src/models/mod.rs", "database/seeders/mod.rs"):
+            self.assertIn(f"Current webservice/{rel} (complete):", inventory)
+
+    def test_the_convention_test_sends_a_request(self) -> None:
+        with backend("rust"):
+            best = nodes._convention_test(self.app, "Reject a wrong password without a token", "tests/**/*.rs",
+                                          nodes._RUST_HTTP_TEST_CALL)
+        self.assertEqual(best, (("tests/auth_api.rs", "rs"),))
+        self.assertIn("Current webservice/tests/", self._inventory())
+        self.assertNotIn("Current webservice/tests/", self._inventory(scope="frontend"))
+
+    def test_rust_paths_are_no_code_search_terms(self) -> None:
+        self.assertEqual(nodes._search_terms("In `src/app.rs` and `Cargo.toml` change `per_page`"), ["per_page"])
+
+
+class PipelineLabelTests(unittest.TestCase):
+    def test_the_backend_layer_is_named_after_the_preset(self) -> None:
+        red = {"files_written": True, "test_passed": False, "test_output": "boom"}
+        for key, layer in (("php", "PHPUnit"), ("rust", "cargo test")):
+            with self.subTest(backend=key), backend(key), \
+                    patch.object(nodes, "tool_docker_run_tests",
+                                 return_value={"success": True, "result": {"passed": True, "output": ""}}), \
+                    self.assertLogs(nodes.logger, "INFO") as logs:
+                self.assertEqual(nodes._last_failure_output(red), (layer, "boom"))
+                self.assertEqual(nodes._last_failure_output({"files_written": True}), (layer, ""))
+                self.assertTrue(nodes._test_report(red).startswith(f"### {layer}\n"))
+                self.assertTrue(nodes._test_report({}).startswith(f"### {layer}\n"))
+                nodes.node_test({"issue_id": 7, "repo_path": "/tmp/x", "layout": {"backend": "."}})
+            self.assertEqual(len([line for line in logs.output if f"{layer} PASSED · " in line]), 1)
+
+    def test_a_failed_stack_scan_falls_back_to_the_backend(self) -> None:
+        for key in backend_preset.PRESETS:
+            with self.subTest(backend=key), backend(key), \
+                    patch.object(nodes, "tool_detect_stack", return_value={"success": False, "error": "scan"}), \
+                    self.assertLogs(nodes.logger, "WARNING"):
+                state = nodes.node_detect_stack({"repo_path": "/tmp/x", "layout": {"backend": ".", "frontend": None}})
+            self.assertEqual((state["stack"], state["run_phpunit"], state["run_openapi"]), (key, True, False))
+
+    def test_topic_counts_follow_the_backend_but_never_reach_a_frontend_issue(self) -> None:
+        for key, plan, code in (("php", 2, 1), ("rust", 3, 3)):
+            with self.subTest(backend=key), backend(key):
+                self.assertEqual([nodes._catalog_limits(phase, "backend") for phase in ("plan", "code")],
+                                 [(0, plan), (0, code)])
+                self.assertEqual([nodes._catalog_limits(phase, "fullstack") for phase in ("plan", "code")],
+                                 [(3, plan), (3, code)])
+                self.assertEqual(nodes._catalog_limits("code", "frontend"), (3, 0))
+
+    def test_rust_words_mean_backend_work_only_for_a_rust_backend(self) -> None:
+        for text in ("Split the posts handler", "Fix the warning in slug.rs", "Update the cargo dependency"):
+            with self.subTest(text=text):
+                with backend("rust"):
+                    self.assertEqual(issue_scope.classify_issue(text, "").scope, "backend")
+                with backend("php"):
+                    self.assertEqual(issue_scope.classify_issue(text, "").basis, "no signals")
+
+
+class RustPromptTests(unittest.TestCase):
+    ISSUE = {"id": 7, "subject": "Keep PHPUnit and Laravel 13 as written", "description": "Quote: Feature test."}
+    LAYOUTS = ({"backend": ".", "frontend": None}, {"backend": ".", "frontend": ".frontend"},
+               {"backend": "webservice", "frontend": "frontend"})
+
+    def _prompts(self, issue: dict, scope: str, layout: dict) -> dict[str, tuple[str, str]]:
+        docs = [Skill(url="u", title="Routing", content="Routes.")]
+        return {"plan": prompt_builder.build_plan_prompt(issue, catalog_skills=docs, scope=scope, layout=layout),
+                "code": prompt_builder.build_code_prompt(issue, "1. Do it", catalog_skills=docs, scope=scope,
+                                                         layout=layout)}
+
+    def test_no_prompt_names_a_php_tool(self) -> None:
+        issue = {"id": 7, "subject": "Add posts", "description": "List the posts"}
+        for frontend in frontend_preset.PRESETS:
+            for scope in issue_scope.SCOPES:
+                for layout in self.LAYOUTS:
+                    with backend("rust"), patch.dict(os.environ, {"NESTI_FRONTEND": frontend}):
+                        prompts = self._prompts(issue, scope, layout)
+                    for phase, prompt in prompts.items():
+                        text = "\n".join(prompt)
+                        for word in ("PHP", "artisan", "composer", "Scramble", "Eloquent", "FormRequest",
+                                     "OpenAPI document", "down()", "API Resource", "routes/api.php", "app/Http"):
+                            with self.subTest(frontend=frontend, scope=scope, layout=layout, phase=phase, word=word):
+                                self.assertNotIn(word, text)
+
+    def test_the_issue_text_is_never_reworded(self) -> None:
+        with backend("rust"):
+            for phase, (_, user) in self._prompts(self.ISSUE, "backend", self.LAYOUTS[0]).items():
+                with self.subTest(phase=phase):
+                    self.assertIn("Keep PHPUnit and Laravel 13 as written", user)
+                    self.assertIn("Quote: Feature test.", user)
+                    self.assertIn("## Reference Documentation (Laravel for Rust 0.7)", user)
+
+    def test_backend_rules_reach_backend_scopes_only(self) -> None:
+        with backend("rust"):
+            for scope in issue_scope.SCOPES:
+                system = self._prompts(self.ISSUE, scope, self.LAYOUTS[2])["code"][0]
+                for rule in ("Migrations are forward-only", "an undeclared file is silently never compiled",
+                             "cargo clippy --all-targets -- -D warnings"):
+                    with self.subTest(scope=scope, rule=rule):
+                        self.assertEqual(rule in system, scope != "frontend")
+                self.assertIn("FILE paths as webservice/src/…", system)
+
+    def test_rust_gets_more_reference_documentation(self) -> None:
+        docs = [Skill(url="u", title="Long", content="word " * 8_000)]
+        sizes = {}
+        for key in backend_preset.PRESETS:
+            with backend(key):
+                sizes[key] = len(prompt_builder.format_catalog_for_prompt(docs, "code", "backend"))
+        self.assertGreater(sizes["rust"], sizes["php"] + 7_000)
 
 
 if __name__ == "__main__":
