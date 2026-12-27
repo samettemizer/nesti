@@ -844,7 +844,8 @@ class RustPromptTests(unittest.TestCase):
         calls |= set(re.findall(r"\bassert_\w+", code))
         self.assertGreater(len(calls), 30)
         self.assertEqual(sorted(name for name in calls if f"{name}(" not in docs), [])
-        for name in ("Created", "NoContent", "Timestamp", "ZonedDateTime", "fills = "):
+        for name in ("Created", "NoContent", "Timestamp", "ZonedDateTime", "fills = ", "Authenticated(user): Authenticated<User>",
+                     "Valid(input): Valid<", "auth.tokens()", "laravel::auth::tokens_table!();", "#[belongs_to]", "pub user: BelongsTo<User>", "user: User::factory()"):
             self.assertIn(name, block)
             self.assertIn(name, docs)
 

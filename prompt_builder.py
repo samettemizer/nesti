@@ -747,19 +747,24 @@ SEEDER REMOVAL — only when the issue explicitly asks to remove an existing see
         # Every backticked form was compiled and run in the sandbox image: redo that when RUST_RELEASE changes.
         core_apis="""\
 CORE APIS (compiled against this framework version; Post stands for your model):
-- Imports the preludes lack: `use laravel::model::{create, update};`, `use laravel::time::Timestamp;`,
+- Imports the preludes lack: `use laravel::model::{create, update};` (models: `BelongsTo` too), `use laravel::time::Timestamp;`,
   `use laravel::http::{Created, NoContent};`.
 - Read: `Post::all().await?`, `Post::query().filter(Post::title.eq("a")).order_by(Post::created_at.desc()).order_by(Post::id).get().await?`
   (ascending is the default; get() returns every row), `Post::query().order_by(Post::id).first().await?` (Option),
   `Post::query().order_by(Post::id).paginate(15).await?`, `Post::find(id).await?` (Option),
   `Post::find_or_fail(id).await?` (404). A handler argument `post: Post` binds /posts/{post}.
-- Write: `create!(Post { ..input }).await?` and `update!(post { ..input }).await?` (`mut post`) from a `fills = Post` input,
-  `create!(Post { title: "a", body: "b" }).await?`, `update!(post { title: "c" }).await?`, `post.delete().await?`.
+- Handler: `pub async fn store(Authenticated(user): Authenticated<User>, Valid(input): Valid<StorePost>) -> laravel::Result<Created<PostResource>>`
+  gives the signed-in user and the input. Unwrap it as shown: a `Valid<StorePost>` itself fills nothing.
+- Guests get 401 only with `auth.tokens();` after auth.session in src/app.rs and a migration file holding just
+  `laravel::auth::tokens_table!();`. Add both when missing, else guests get 500.
+- Write: `create!(Post { user_id: user.id, ..input }).await?`, `update!(post { ..input }).await?` (`mut post: Post`) with a `fills = Post`
+  input; by field `create!(Post { user_id: user.id, title: "a", body: "b" }).await?`, `update!(post { title: "c" }).await?`; `post.delete().await?`.
 - Time: laravel::now() is a ZonedDateTime (not Copy); `let at: Timestamp = laravel::now().timestamp();` is Copy.
   create!/update! take laravel::now() directly. A stored value loses nanoseconds: never compare it with `at` for equality.
-- Status: `laravel::Result<Created<PostResource>>` with `Ok(Created(post.into()))` is 201 JSON, `Ok(NoContent)` 204;
-  refuse with `Err(laravel::abort(403))`.
-- Factories return a Result; tests unwrap it: `let post = create!(Post::factory() { title: "a" }).await.unwrap();`,
+- Status: `Ok(Created(post.into()))` is 201 JSON, `Ok(NoContent)` 204; refuse with `Err(laravel::abort(403))`.
+- Foreign key: the model also declares `#[belongs_to] pub user: BelongsTo<User>`; its factory definition then creates the parent through that
+  field, never through user_id: `create!(Post { user: User::factory(), title: fake.sentence(), body: "b" })`.
+- Factories return a Result; tests unwrap it: `let post = create!(Post::factory() { title: "a", user: &user }).await.unwrap();`,
   `let posts = Post::factory().count(3).create().await.unwrap();` (Vec).
 - Tests: `app.get(format!("/api/posts/{}", post.id)).await` (no & before format!: clippy), then `.assert_ok()`, `.assert_created()`,
   `.assert_no_content()`, `.assert_unauthorized()`, `.assert_forbidden()`, `.assert_not_found()`,
