@@ -72,9 +72,11 @@ VAR = re.compile(r"\$(?:\{(\w+)(?:(:?-)([^}]*))?\}|(\w+))")
 
 
 def config(cwd, compose_file):
-    """The Compose model without interpolation (Compose v2), like nesti_plugins.Docker.config."""
+    """The Compose model without interpolation (Compose v2), like nesti_plugins.Docker.config, with the
+    services of the rust profile."""
     proc = subprocess.run(compose + ["-f", compose_file, "config", "--no-interpolate", "--format", "json"], cwd=cwd,
-                          stdout=subprocess.PIPE, universal_newlines=True)
+                          env=dict(os.environ, COMPOSE_PROFILES="rust"), stdout=subprocess.PIPE,
+                          universal_newlines=True)
     if proc.returncode:
         sys.exit("docker compose config failed for %s" % os.path.join(cwd, compose_file))
     try:

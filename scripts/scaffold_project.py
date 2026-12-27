@@ -2,13 +2,13 @@
 scaffold_project.py – install.sh's one-shot scaffold of an empty project checkout.
 
 Runs inside the orchestrator image (``compose run --rm --no-deps``) before the
-orchestrator polls: the greenfield Laravel API in ``webservice/`` through
-``tool_laravel_bootstrap`` and, under ``NESTI_APP_MODE=spa``, the active
+orchestrator polls: the greenfield Laravel API (``NESTI_BACKEND``) in ``webservice/``
+through ``tool_laravel_bootstrap`` and, under ``NESTI_APP_MODE=spa``, the active
 preset's starter kit in ``frontend/`` through ``tool_starter_kit``, exactly as
 ``node_bootstrap`` scaffolds an empty clone, without any LLM call. install.sh
 commits and pushes the result on the host.
 
-    python -m scripts.scaffold_project [--domain-focused]
+    python -m scripts.scaffold_project [--domain-focused]    (--domain-focused: PHP only)
 """
 
 from __future__ import annotations
@@ -24,6 +24,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import auth_profile  # noqa: E402
+import backend_preset  # noqa: E402
 import project_layout  # noqa: E402
 from graph.tools import tool_laravel_bootstrap, tool_starter_kit  # noqa: E402
 from project_layout import SCAFFOLD_BACKEND_DIR, LayoutError, spa_dir_for  # noqa: E402
@@ -56,8 +57,12 @@ def main(argv: list[str] | None = None) -> int:
     try:
         root = project_layout.project_root()
         spa = project_layout.app_mode() == "spa"
+        backend_key = backend_preset.current().key
     except (LayoutError, ValueError) as exc:
         logger.error("Scaffold refused: %s", exc)
+        return 1
+    if args.domain_focused and backend_key == "rust":
+        logger.error("Scaffold refused: --domain-focused is PHP only")
         return 1
     spa_dir = spa_dir_for(SCAFFOLD_BACKEND_DIR)
     backend = root / SCAFFOLD_BACKEND_DIR

@@ -24,6 +24,7 @@ install.sh also adds ~/.local/bin to the Windows user Path for the launcher.
 Examples (non-interactive):
   NESTI_FORGE=gitlab NESTI_GITLAB_TOKEN=... NESTI_GITLAB_REPOSITORY=group/project ./install.sh --yes
   NESTI_FORGE=github NESTI_GITHUB_TOKEN=... NESTI_GITHUB_REPOSITORY=owner/repo ./install.sh --yes
+  NESTI_BACKEND=rust NESTI_FORGE=github NESTI_GITHUB_TOKEN=... NESTI_GITHUB_REPOSITORY=owner/repo ./install.sh --yes
 EOF
 }
 
@@ -224,6 +225,9 @@ valid_app_mode() { [ -n "$(app_mode_value "$1")" ] || { echo "  choose 1 or 2" >
 # 1/primevue → primevue, 2/react-mantine → react-mantine (NESTI_FRONTEND); prints nothing otherwise.
 frontend_value() { case $1 in 1|primevue) printf primevue ;; 2|react-mantine) printf react-mantine ;; esac; }
 valid_frontend() { [ -n "$(frontend_value "$1")" ] || { echo "  choose 1 or 2" >&2; return 1; }; }
+# 1/php → php, 2/rust → rust (NESTI_BACKEND); prints nothing otherwise.
+backend_value() { case $1 in 1|php) printf php ;; 2|rust) printf rust ;; esac; }
+valid_backend() { [ -n "$(backend_value "$1")" ] || { echo "  choose 1 or 2" >&2; return 1; }; }
 # Convert saved Docker Desktop paths back to local paths when re-running setup.
 local_project_path() {
     if [ "$WINDOWS" -eq 1 ]; then
@@ -552,6 +556,16 @@ checkout_empty() (
         esac
     done
 )
+# detect_backend DIR: sets NESTI_BACKEND and BACKEND_DIR from the first Laravel app in DIR or a folder of it;
+# status 1, NESTI_BACKEND untouched, when there is none.
+detect_backend() {
+    for BACKEND_DIR in "$1" "$1"/*/; do
+        BACKEND_DIR=${BACKEND_DIR%/}
+        if [ -f "$BACKEND_DIR/artisan" ]; then NESTI_BACKEND=php; return 0; fi
+        if grep -qs '^laravel-rust[[:space:]]*=' "$BACKEND_DIR/Cargo.toml"; then NESTI_BACKEND=rust; return 0; fi
+    done
+    return 1
+}
 SCAFFOLD_MESSAGE="feat: initial Nesti orchestrator setup"
 # scaffold_commit BRANCH LOGIN HOST: commits the scaffold (an unborn HEAD becomes BRANCH). A missing user.name,
 # or a missing user.email and EMAIL, is filled with the token owner LOGIN, per command and never saved: git
@@ -600,9 +614,29 @@ if checkout_empty "$PROJECT_CHECKOUT"; then
     SCAFFOLD=1
 fi
 
-# App mode: asked after the checkout, so an empty repository's scaffold follows the same answers.
-STEP="app mode"
+# Backend and app mode: asked after the checkout, so an existing app decides its backend and an
+# empty repository's scaffold follows the same answers.
+STEP="backend"
 if [ "$SCAFFOLD" -eq 1 ]; then echo "The repository looks empty; Nesti will scaffold it."; fi
+BACKEND_FOUND=""
+if detect_backend "$PROJECT_CHECKOUT"; then
+    BACKEND_FOUND=" (found in $BACKEND_DIR)"
+else
+    if [ "$INTERACTIVE" -eq 1 ]; then
+        cat <<'EOF'
+Which Laravel backend should Nesti develop?
+  1) Laravel 13 (PHP)
+  2) Laravel for Rust 0.7 (beta: releases before 1.0 may break APIs; no OpenAPI checks)
+EOF
+    fi
+    ask NESTI_BACKEND "Choose 1 or 2" valid_backend
+    NESTI_BACKEND=$(backend_value "$REPLY_VALUE")
+fi
+BACKEND_NAME="Laravel PHP" POSTGRES_IMAGE=postgres:15
+if [ "$NESTI_BACKEND" = rust ]; then BACKEND_NAME="Laravel for Rust" POSTGRES_IMAGE=postgres:18-alpine; fi
+[ -z "$BACKEND_FOUND" ] || echo "Backend: $BACKEND_NAME$BACKEND_FOUND"
+env_set NESTI_BACKEND "$NESTI_BACKEND"
+STEP="app mode"
 if [ "$INTERACTIVE" -eq 1 ]; then
     cat <<'EOF'
 What will you use Nesti for?
@@ -629,9 +663,9 @@ EOF
 fi
 env_set NESTI_APP_MODE "$NESTI_APP_MODE"
 if [ "$NESTI_APP_MODE" = spa ]; then env_set NESTI_FRONTEND "$NESTI_FRONTEND"; fi
-# Laravel variant of the scaffold: --yes and non-TTY runs take the default blank project.
+# Laravel variant of the scaffold (PHP only): --yes and non-TTY runs take the default blank project.
 SCAFFOLD_ARGS=()
-if [ "$SCAFFOLD" -eq 1 ] && [ "$INTERACTIVE" -eq 1 ]; then
+if [ "$SCAFFOLD" -eq 1 ] && [ "$INTERACTIVE" -eq 1 ] && [ "$NESTI_BACKEND" = php ]; then
     cat <<'EOF'
 Which Laravel project should Nesti scaffold?
   1) Laravel - default blank project
@@ -655,9 +689,11 @@ mkdir -p .private/plugins/packages .private/plugins/work .private/plugins/config
     .private/plugins/tmp state/plugins/runtime
 chmod 700 .private/plugins/config .private/plugins/secrets
 docker network inspect nesti-plugins >/dev/null 2>&1 || docker network create --internal nesti-plugins >/dev/null
-docker image inspect postgres:15 >/dev/null 2>&1 || docker pull postgres:15
+docker image inspect "$POSTGRES_IMAGE" >/dev/null 2>&1 || docker pull "$POSTGRES_IMAGE"
 # Stats and orchestrator share an image tag; concurrent exports race on a clean install.
 COMPOSE_PARALLEL_LIMIT=1 "${COMPOSE[@]}" build
+# Behind a Compose profile: a PHP installation never builds this multi-GB image.
+if [ "$NESTI_BACKEND" = rust ]; then "${COMPOSE[@]}" --profile rust build nesti-sandbox-rust; fi
 if [ "$WINDOWS" -eq 1 ]; then
     docker run --rm --name "nesti-install-check-$$" --network none \
         --mount "type=bind,source=$NESTI_PROJECT_PATH,target=$NESTI_PROJECT_PATH,readonly" \
@@ -832,6 +868,7 @@ Nesti is installed.
   Project:   $PROJECT_URL
   Checkout:  $PROJECT_CHECKOUT
   Mount:     $NESTI_PROJECT_PATH
+  Backend:   $BACKEND_NAME
   Label:     $NESTI_ISSUE_LABEL
   Providers: ${AUTHED:-none authenticated}
 
