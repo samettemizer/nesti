@@ -2204,7 +2204,7 @@ _RUN_ID_ERROR = "run_id must be 1-64 characters from A-Z a-z 0-9 _ -"
 def tool_memory_search_docs(text: str, stack: str = "", limit: int = 6) -> dict:
     """
     Semantic search over the vendored skills/ corpus indexed in Qdrant.
-    stack "php" / the preset's stack ("vue" or "react") narrows the search to Laravel /
+    The backend's stack ("php" or "rust") / the preset's stack ("vue" or "react") narrows the search to Laravel /
     frontend docs; any other value searches both stacks and interleaves them
     rank by rank, so the frontend-heavy corpus cannot crowd out the Laravel docs.
     result: [{"doc_title", "doc_url", "doc_path", "source", "stack",

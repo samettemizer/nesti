@@ -85,17 +85,17 @@ class IssueState(TypedDict, total=False):
 
     # ── Stack detection ──────────────────────────────────────────
     has_vue_files: bool                # True if the workspace contains the preset's component files
-    stack: str                         # "php" | the preset's stack ("vue" | "react") | "fullstack" | "unknown"
-    run_phpunit: bool                  # PHP layer applies to this change (never for a frontend-only stack)
+    stack: str                         # the backend's ("php" | "rust") | the preset's stack ("vue" | "react") | "fullstack" | "unknown"
+    run_phpunit: bool                  # PHPUnit / cargo test applies to this change (never for a frontend-only stack)
     run_frontend: bool                 # Vitest + Playwright apply to this change
 
     # ── Laravel detection / bootstrap ────────────────────────────
-    is_laravel: bool                   # repository contains artisan
+    is_laravel: bool                   # the backend folder holds an app of the NESTI_BACKEND kind
     scaffold: str                      # greenfield API skeleton answered on the issue: "default" | "domain"
     bootstrapped: bool                 # True when this run scaffolded the skeleton
     bootstrap_files: list[str]         # committed paths of a scaffold/starter-kit bootstrap (gate the layers); [] for a top-up
     frontend_note: str                 # node_bootstrap: "only the backend part" sentence for the MR body + closing note; "" otherwise
-    has_api_routes: bool               # routes/api.php exists
+    has_api_routes: bool               # routes/api.php (Rust: src/routes/api.rs) exists
     run_openapi: bool                  # OpenAPI layer applies to this attempt
 
     # ── Test / retry state ─────────────────────────────────────────────────

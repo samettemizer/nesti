@@ -1,6 +1,6 @@
 """mcp_server/tools/docker.py – sandbox test tools exposed over MCP.
 
-One tool per test layer (PHPUnit, Vitest, Playwright) plus the stack detector
+One tool per test layer (PHPUnit or cargo test, Vitest, Playwright) plus the stack detector
 that says which layers apply to a workspace.  ``detect_stack`` lives here
 rather than in a module of its own because it exists to answer exactly one
 question: which sandbox image should run next.
@@ -30,14 +30,16 @@ def detect_stack(
 ) -> dict:
     """
     Detect which test layers apply to the code at workspace_path.
-    Returns stack ("php" | "vue" | "react" | "fullstack" | "unknown"), has_vue, has_php,
+    Returns stack ("php" or, under NESTI_BACKEND=rust, "rust" | "vue" | "react" | "fullstack" |
+    "unknown"), has_vue, has_php (False for a Rust backend),
     the list of SPA component files found (vue_files: .vue, or .tsx/.jsx under
     NESTI_FRONTEND=react-mantine), the Laravel markers is_laravel and
     has_api_routes, and three gates for the change: run_phpunit,
     run_openapi and run_frontend (Vitest → Playwright).
     Pass written_files (the paths the coder just wrote) so the gates follow
     the change: a backend change skips the frontend layers, a frontend-only
-    change skips PHPUnit, and only an /api change runs OpenAPI. Omitting
+    change skips PHPUnit, and only an /api change runs OpenAPI. For a Rust
+    backend run_phpunit means cargo test and run_openapi is always False. Omitting
     written_files yields the conservative answer: every layer the repository
     supports runs.
     Call this first to decide which of the run tools below to use.
@@ -50,8 +52,9 @@ def detect_stack(
 @app.tool()
 def docker_run_phpunit(workspace_path: str) -> dict:
     """
-    Run PHPUnit tests in the PHP sandbox against the code at workspace_path.
-    Runs composer install first, then phpunit --testdox.
+    Run the backend tests in the sandbox against the code at workspace_path.
+    PHP: composer install, then PHPUnit. Laravel for Rust: cargo fmt (rewrites
+    files), clippy, then cargo test.
     Returns passed: bool and output: str.
     """
     return tool_docker_run_tests(workspace_path)
@@ -87,7 +90,7 @@ def openapi_export(workspace_path: str) -> dict:
     `php artisan route:list --json` in the PHP sandbox and compares the two.
     Returns passed: bool, output: str, paths: list[str], and undocumented:
     list[str]. passed is False when any route under /api is missing from the
-    exported document.
+    exported document. A Laravel for Rust app has no export: success=False.
     """
     return tool_openapi_export(workspace_path)
 
@@ -103,6 +106,8 @@ def laravel_bootstrap(repo_path: str, spa_path: str = "", domain_focused: bool =
     with only the missing configs and Scramble wiring (mode "top-up"); a
     non-Laravel PHP project (composer.json without artisan) is refused with
     success=False rather than scaffolded over.
+    NESTI_BACKEND=rust, or an existing Laravel for Rust app, works the same way
+    with the API-only Rust skeleton, without Scramble and domain_focused.
     Returns created: bool, mode: str, reason: str, and output: str.
     domain_focused (scaffold only) also adds stemizer/laravel-domain-repositories
     and moves User to app/Domains/User with an auto-bound repository pair.

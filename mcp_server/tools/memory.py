@@ -22,7 +22,8 @@ from graph.tools import (
 def memory_search_docs(text: str, stack: str = "", limit: int = 6) -> dict:
     """
     Semantic search over the vendored Laravel / frontend-preset corpus indexed in
-    Qdrant. stack "php" narrows to Laravel docs, the preset's stack ("vue" for
+    Qdrant. The backend's stack ("php", or "rust" under NESTI_BACKEND=rust)
+    narrows to its Laravel docs, the frontend preset's stack ("vue" for
     PrimeVue, "react" for Mantine) to frontend docs; any
     other value searches both stacks, interleaved rank by rank. Returns
     result: [{doc_title, doc_url, doc_path, source, stack, heading, text,

@@ -89,7 +89,8 @@ These help; none are required.
   `Laravel - default blank project` or `Laravel - domain focused blank project`.
   Nesti then scaffolds an API-only Laravel 13 + Scramble backend in
   `webservice/` (plus the chosen preset's starter SPA in `frontend/` in `spa` mode); the
-  first MR/PR contains the skeleton plus the requested feature.
+  first MR/PR contains the skeleton plus the requested feature. A Rust backend is
+  scaffolded without a question.
 - **Existing Laravel API + SPA:** only missing test files and configs are added.
 - **Domain-split backend:** name the owning domain to avoid the question.
   Otherwise Nesti may comment "Which domain is this request for?" and pause the
@@ -196,5 +197,5 @@ the selection.
 
 ---
 
-*Nesti assumes a Laravel 13 + PrimeVue 5 or React + Mantine 9 stack; its skill corpus, sandbox
+*Nesti assumes a Laravel 13 or Laravel for Rust + PrimeVue 5 or React + Mantine 9 stack; its skill corpus, sandbox
 images and test pipeline are coupled to it.*
