@@ -77,6 +77,7 @@ def _prepare_project(loop: bool, poll_interval: int) -> None:
     A project whose Laravel app renders its own frontend keeps polling: each
     claimed issue gets Nesti's refusal note and is paused (node_setup).
     """
+    from backend_preset import current as backend_preset
     from project_layout import UnsupportedProjectError, ensure_layout, project_root
 
     while True:
@@ -96,7 +97,9 @@ def _prepare_project(loop: bool, poll_interval: int) -> None:
                 sys.exit(1)
             time.sleep(poll_interval)
 
-    if (root / ".omp").exists():
+    if backend_preset().key == "rust":
+        logger.info("Laravel Boost is PHP only; startup Boost skipped for a Rust backend.")
+    elif (root / ".omp").exists():
         logger.info(".omp present at %s; startup Boost skipped (run `nesti /boost` to refresh).", root)
     elif record["mode"] == "greenfield":
         logger.info("Greenfield project: .omp is created after the first scaffold is merged and pulled.")
@@ -154,12 +157,14 @@ def main() -> None:
     )
     args = parser.parse_args()
 
+    from backend_preset import current as backend_preset
     from frontend_preset import current as frontend_preset
     from project_layout import app_mode
 
     try:
         logger.info("App mode: %s (NESTI_APP_MODE).", app_mode())
         logger.info("Frontend preset: %s (NESTI_FRONTEND).", frontend_preset().key)
+        logger.info("Backend preset: %s (NESTI_BACKEND).", backend_preset().key)
     except ValueError as exc:
         logger.error("Configuration error: %s", exc)
         sys.exit(1)

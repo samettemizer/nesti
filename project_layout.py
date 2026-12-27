@@ -17,6 +17,7 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
+import backend_preset
 import forge
 import frontend_preset
 
@@ -55,7 +56,7 @@ def _layout_system_prompt() -> str:
         "application folder. "
         "Answer with ONE JSON object and nothing else: "
         '{"backend": "<folder>", "frontend": "<folder>" or null, "reason": "<one sentence>"}. '
-        "Use folder names exactly as listed. backend contains artisan and composer.json. "
+        f"Use folder names exactly as listed. backend contains {backend_preset.current().marker_text}. "
         f"frontend is a {spa_label} with its own package.json; use null when there is none. "
         "A frontend is never a folder inside the backend."
     )
@@ -181,6 +182,29 @@ def _blade_reason(app: Path) -> str | None:
     return None
 
 
+# A Rust handler, route file or src/app.rs that renders an Inertia page or a server-side view.
+_RUST_PAGE_CALL = re.compile(r'\binertia::(?:render|middleware)\(|\.inertia\(|\.view\(|\bview\("')
+# The page types returned directly or inside Result<…>; Json<Page> is an API answering with its own Page model.
+_RUST_PAGE_RETURN = re.compile(
+    r"->\s*(?:\w+::)*(?:Result\s*<\s*(?:\w+::)*)?(?P<type>View|Page)(?=\s*(?:[{>,]|where\b))")
+
+
+def _rust_pages_reason(app: Path) -> str | None:
+    """Why the Laravel for Rust app in *app* renders its own pages, or None (mail views in src/mail are allowed)."""
+    source = app / "src"
+    paths = [source / "app.rs", *(path for folder in ("http", "routes")
+                                  for path in sorted(_walk_files(source / folder)) if path.suffix == ".rs")]
+    for path in paths:
+        try:
+            code = re.sub(r"//[^\n]*", "", path.read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            continue
+        returned = {match.group("type") for match in _RUST_PAGE_RETURN.finditer(code)}
+        if _RUST_PAGE_CALL.search(code) or "View" in returned or ("Page" in returned and "inertia" in code):
+            return f"{path.relative_to(app).as_posix()} renders its own pages"
+    return None
+
+
 def _website_reason(app: Path) -> str | None:
     """Why the Laravel app in *app* serves its own frontend, or None for an API-only app."""
     for name in ("vite.config.js", "vite.config.ts", "vite.config.mjs"):
@@ -191,6 +215,8 @@ def _website_reason(app: Path) -> str | None:
         for plugin in _WEBSITE_VITE_PLUGINS:
             if plugin in text:
                 return f"{name} uses {plugin}"
+    if backend_preset.current().key == "rust":
+        return _rust_pages_reason(app)
     require = _read_json(app / "composer.json").get("require")
     if isinstance(require, dict):
         for package in _WEBSITE_PACKAGES:
@@ -227,11 +253,17 @@ def _is_spa(path: Path) -> bool:
     return all(name in packages for name in frontend_preset.current().spa_packages)
 
 
+def _pruned() -> set[str]:
+    """Folder names no scan enters: ``_PRUNE``, plus Cargo's build folder for a Rust backend."""
+    return _PRUNE | {"target"} if backend_preset.current().key == "rust" else _PRUNE
+
+
 def _walk_files(path: Path) -> list[Path]:
-    """Every file below *path*, pruning ``_PRUNE`` dirs; symlinked dirs not followed."""
+    """Every file below *path*, pruning ``_pruned`` dirs; symlinked dirs not followed."""
+    pruned = _pruned()
     found: list[Path] = []
     for dirpath, dirnames, filenames in os.walk(path):
-        dirnames[:] = [d for d in dirnames if d not in _PRUNE]
+        dirnames[:] = [d for d in dirnames if d not in pruned]
         found.extend(Path(dirpath) / f for f in filenames)
     return found
 
@@ -239,8 +271,9 @@ def _walk_files(path: Path) -> list[Path]:
 def _subdirs(path: Path) -> list[Path]:
     if not path.is_dir():
         return []
+    pruned = _pruned()
     return sorted((p for p in path.iterdir() if p.is_dir() and not p.is_symlink()
-                   and p.name not in _PRUNE), key=lambda p: p.name)
+                   and p.name not in pruned), key=lambda p: p.name)
 
 
 def _mode(layout: dict) -> str:
@@ -271,8 +304,18 @@ def project_root() -> Path:
     return path
 
 
+def _refuse_other_backend(folder: Path, label: str) -> None:
+    """Raise LayoutError when *folder* holds a Laravel app of the kind ``NESTI_BACKEND`` does not select."""
+    preset, found = backend_preset.current(), backend_preset.detect(folder)
+    if found is not None and found != preset.key:
+        raise LayoutError(
+            f"the backend in {label} is {backend_preset.PRESETS[found].display}, but NESTI_BACKEND={preset.key}; "
+            f"run: nesti /project set {forge.identity()} backend {found}")
+
+
 def _deterministic(root: Path) -> tuple[dict, str] | None:
-    if (root / "artisan").is_file():
+    preset = backend_preset.current()
+    if preset.is_app(root):
         if _is_spa(root / ROOT_SPA_DIR):
             found = {"backend": ".", "frontend": ROOT_SPA_DIR}, "root Laravel app with a .frontend SPA"
         else:
@@ -280,12 +323,14 @@ def _deterministic(root: Path) -> tuple[dict, str] | None:
         _refuse_website(root, "root Laravel app", found[0])
         return found
     visible = _visible(root)
-    if ((root / SCAFFOLD_BACKEND_DIR / "artisan").is_file()
+    if (preset.is_app(root / SCAFFOLD_BACKEND_DIR)
             and {p.name for p in visible if p.is_dir()} <= {SCAFFOLD_BACKEND_DIR, SCAFFOLD_SPA_DIR}):
         spa = SCAFFOLD_SPA_DIR if _is_spa(root / SCAFFOLD_SPA_DIR) else None
         layout = {"backend": SCAFFOLD_BACKEND_DIR, "frontend": spa}
         _refuse_website(root / SCAFFOLD_BACKEND_DIR, f"{SCAFFOLD_BACKEND_DIR}/", layout)
         return layout, "Nesti scaffold layout"
+    _refuse_other_backend(root, "the project root")
+    _refuse_other_backend(root / SCAFFOLD_BACKEND_DIR, f"{SCAFFOLD_BACKEND_DIR}/")
     if not visible:
         return {"backend": None, "frontend": None}, "empty project"
     return None
@@ -317,18 +362,24 @@ def validate_layout(root: Path, layout: dict) -> None:
         if _visible(root):
             raise LayoutError("greenfield layout but the project is not empty")
         return
+    preset = backend_preset.current()
     if backend == ".":
-        if not (root / "artisan").is_file():
-            raise LayoutError("backend '.' but the root has no artisan")
+        if not preset.is_app(root):
+            raise LayoutError("backend '.' but the root has no "
+                              + ("artisan" if preset.key == "php" else preset.marker_text))
         _refuse_website(root, "root Laravel app", layout)
         expected = ROOT_SPA_DIR if _is_spa(root / ROOT_SPA_DIR) else None
         if frontend != expected:
             raise LayoutError(f"a root Laravel app has frontend {expected!r}, not {frontend!r}")
         return
     back = _segment(root, backend, "backend")
-    for name in ("artisan", "composer.json"):
-        if not (back / name).is_file():
-            raise LayoutError(f"backend folder {backend!r} has no {name}")
+    if preset.key == "rust":
+        if not preset.is_app(back):
+            raise LayoutError(f"backend folder {backend!r} has no {preset.marker_text}")
+    else:
+        for name in ("artisan", "composer.json"):
+            if not (back / name).is_file():
+                raise LayoutError(f"backend folder {backend!r} has no {name}")
     _refuse_website(back, f"backend folder {backend!r}", layout)
     if frontend is None:
         return
@@ -500,13 +551,33 @@ def clone_layout(clone: Path) -> dict:
 # ---------------------------------------------------------------------------
 
 _DOMAIN_LAYERS = {"Http", "Models", "Controllers"}
+_RUST_DEFAULT_DIRS = {
+    "config", "console", "events", "http", "listeners", "models", "routes", "jobs", "mail", "policies",
+    "services", "actions", "notifications", "workflows", "support",
+}
 
 
 def _names(items: list[str]) -> str:
     return ", ".join(items[:8]) + (", …" if len(items) > 8 else "")
 
 
+def _scan_rust_backend(back: Path) -> dict:
+    """``_scan_backend``'s facts for a Laravel for Rust app; it never has a domain root."""
+    app_dirs = [p.name for p in _subdirs(back / "src")]
+    custom_dirs = [d for d in app_dirs if d not in _RUST_DEFAULT_DIRS]
+    return {
+        "php": None, "laravel": (backend_preset.laravel_dependency(back) or {}).get("version"),
+        "packages": {name: table.get("version", "")
+                     for name, table in backend_preset.cargo_dependencies(back).items()},
+        "psr4": {}, "app_dirs": app_dirs, "custom_dirs": custom_dirs, "domain_root": None, "domains": [],
+        "common_layers": [], "custom_layers": [], "extra_psr4": [],
+        "style": "custom" if custom_dirs else "default",
+    }
+
+
 def _scan_backend(back: Path) -> dict:
+    if backend_preset.current().key == "rust":
+        return _scan_rust_backend(back)
     composer = _read_json(back / "composer.json")
     require = composer.get("require") if isinstance(composer.get("require"), dict) else {}
     dev = composer.get("require-dev") if isinstance(composer.get("require-dev"), dict) else {}
@@ -596,7 +667,8 @@ def _summary(backend_dir: str | None, frontend_dir: str | None,
         sentences.append(second)
     elif backend["style"] == "custom":
         text = "The backend keeps Laravel's default structure plus custom folders: "
-        text += _names([f"`{bp}app/{d}`" for d in backend["custom_dirs"]]) or "none"
+        source = backend_preset.current().src_dir
+        text += _names([f"`{bp}{source}/{d}`" for d in backend["custom_dirs"]]) or "none"
         if backend["extra_psr4"]:
             text += f"; extra PSR-4 roots: {_names(backend['extra_psr4'])}"
         sentences.append(text + ".")
