@@ -22,6 +22,7 @@ from scripts import index_skills, preflight  # noqa: E402
 REGISTRY = json.loads((REPO / "skills" / "registry.json").read_text(encoding="utf-8"))
 RUST = REGISTRY["laravel-rust"]
 NEUTRAL = {d["slug"]: d for d in REGISTRY["practices"]["documents"]}
+SWAP = {"tdd": "testing-laravel-rust-apps", "senior-security": "auth-and-authorization"}
 APPENDED = ["writing-laravel-rust-apps", "database-and-models", "validation-and-input", "queues-and-workflows"]
 
 
@@ -82,14 +83,28 @@ class SelectionTest(unittest.TestCase):
         self.assertEqual(practice_slugs("php", "react-mantine"), [f"{slug}-mantine" for slug in NEUTRAL])
 
     def test_rust_skills_replace_the_neutral_practices(self):
-        swap = {"tdd": "testing-laravel-rust-apps", "senior-security": "auth-and-authorization"}
-        self.assertEqual(practice_slugs("rust", "primevue"), [swap.get(slug, slug) for slug in NEUTRAL] + APPENDED)
+        self.assertEqual(practice_slugs("rust", "primevue"), [SWAP.get(slug, slug) for slug in NEUTRAL] + APPENDED)
 
-    def test_rust_skills_follow_what_the_frontend_already_replaced(self):
-        self.assertEqual(
-            practice_slugs("rust", "react-mantine"),
-            [f"{slug}-mantine" for slug in NEUTRAL]
-            + ["testing-laravel-rust-apps", "auth-and-authorization"] + APPENDED)
+    def test_rust_skills_replace_what_the_frontend_already_replaced(self):
+        self.assertEqual(practice_slugs("rust", "react-mantine"),
+                         [SWAP.get(slug, f"{slug}-mantine") for slug in NEUTRAL] + APPENDED)
+
+    def test_no_php_practice_reaches_a_rust_prompt(self):
+        cases = (("Add a regression test for the login validation bug in src/http/handlers/auth.rs",
+                  "testing-laravel-rust-apps"),
+                 ("Run a security review of the login", "auth-and-authorization"))
+        for frontend in ("primevue", "react-mantine"):
+            self.assertEqual([s for s in practice_slugs("rust", frontend) if s.startswith(tuple(SWAP))], [])
+            for text, slug in cases:
+                with self.subTest(frontend=frontend, text=text), presets("rust", frontend):
+                    skills = skill_catalog.select_skills(text, max_component_docs=0, max_topic_docs=0)
+                    self.assertEqual([s.url.split("/")[-2] for s in skills], [slug])
+
+    def test_own_practice_matching_nothing_is_appended(self):
+        own = {"slug": "own", "replaces": "absent"}
+        registry = {**REGISTRY, "laravel-rust": {"practices": [own]}}
+        with presets("rust"):
+            self.assertEqual(skill_catalog.effective_practices(registry), [*NEUTRAL.values(), own])
 
     def test_catalog_status_reports_the_active_backend(self):
         with presets("rust"):

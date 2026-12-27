@@ -84,21 +84,24 @@ def _backend_section(registry: dict) -> dict:
 
 
 def _apply_replacements(documents: list[dict], own: object) -> list[dict]:
-    """``documents`` with each ``own`` one in place of the slug it replaces; the others are appended."""
+    """``documents`` with each ``own`` one in the slot its ``replaces`` names; the others are appended.
+
+    A document that itself replaced another holds that one's slot.
+    """
     if not isinstance(own, list) or not own:
         return documents
     replacements = {str(doc.get("replaces")): doc for doc in own if doc.get("replaces")}
-    merged = [replacements.get(str(doc.get("slug")), doc) for doc in documents]
-    slugs = {str(doc.get("slug")) for doc in documents}
-    return merged + [doc for doc in own if doc.get("replaces") not in slugs]
+    slots = [str(doc.get("replaces") or doc.get("slug")) for doc in documents]
+    merged = [replacements.get(slot, doc) for slot, doc in zip(slots, documents)]
+    return merged + [doc for doc in own if doc.get("replaces") not in slots]
 
 
 def effective_practices(registry: dict) -> list[dict]:
     """The practice documents the active presets select from, in registry order.
 
     The frontend section's own ``practices`` are applied first, then the backend section's:
-    each one takes the place of the document its ``replaces`` names, and those that match
-    nothing left follow the others.
+    each one takes the place of the document its ``replaces`` names, or of the frontend
+    document already in that place; those that match nothing follow the others.
     """
     practices = registry.get("practices") if isinstance(registry, dict) else None
     documents = practices.get("documents") if isinstance(practices, dict) else None
