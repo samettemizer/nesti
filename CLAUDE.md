@@ -423,8 +423,10 @@ test_live_rust.py            the same for a Laravel for Rust backend
     bootstrap or starter kit pauses the issue with one note (one `BOOTSTRAP:`
     line) and goes to cleanup; it never returns to the pending pool. A Rust
     backend is standard only while every file the starter kit replaces is
-    byte-equal to `templates/laravel-rust/scaffold/`; no Rust source is ever
-    text-edited, no LLM is asked, and its prompt section stays empty.
+    byte-equal to `templates/laravel-rust/scaffold/`; with the installed starter's
+    sign-in provably unchanged (`_rust_starter_routes`) it is resolved but not
+    standard (the kit would overwrite merged routes). No Rust source is ever text-edited, no LLM
+    is asked, and its prompt section stays empty.
 42. **A reopened issue under an open MR/PR revises that MR/PR, never opens a
     second one.** `node_setup` checks out the issue's `feature/issue-<id>-*`
     branch that has an open MR/PR before reading the layout (one `REVISION:`

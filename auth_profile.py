@@ -56,6 +56,10 @@ DEFAULT_SPA = {
     "user": {"nameField": "name", "emailField": "email"},
 }
 
+# The Rust starter kit's sign-in routes.
+_RUST_RESOURCES = "src/http/resources.rs"
+_RUST_AUTH_ROUTES = {"login": ("/login", "auth::store"), "logout": ("/logout", "auth::destroy")}
+
 _MAX_QUOTED_FILE_CHARS = 6000
 _MAX_QUOTED_CHARS = 24000
 
@@ -381,10 +385,36 @@ def _non_standard_reasons(profile: dict) -> list[str]:
     return reasons
 
 
+def _rust_starter_routes(backend: Path) -> dict:
+    """
+    The sign-in routes of Nesti's own Rust starter; every route None unless its default SPA wiring is
+    provably right: starter src/app.rs (API prefix) and auth.rs unchanged, its UserResource intact, and
+    the starter's own two route lines verbatim in api.rs, with no prefix, domain or block comment there.
+    """
+    routes: dict[str, dict | None] = dict.fromkeys(_ROUTE_KINDS)
+    starter = starter_kit.RUST_TEMPLATES / "starter"
+    if any(_read(backend / rel) != _read(starter / rel) for rel in ("src/app.rs", "src/http/handlers/auth.rs")):
+        return routes
+    resource = _read(starter / _RUST_RESOURCES)
+    file = backend_preset.PRESETS["rust"].api_routes
+    code = _read(backend / file)
+    registered = {line for line in _read(starter / file).splitlines()
+                  if any(f'"{uri}"' in line for uri, _ in _RUST_AUTH_ROUTES.values())}
+    if (resource[resource.index("#[derive"):] not in _read(backend / _RUST_RESOURCES)
+            or any(text in code for text in ("prefix(", "domain(", "/*"))
+            or not registered <= set(code.splitlines())):
+        return routes
+    for kind, (uri, action) in _RUST_AUTH_ROUTES.items():
+        routes[kind] = {"method": "POST", "uri": uri, "path": f"/api{uri}", "controller": None,
+                        "action": action, "file": file}
+    return routes
+
+
 def _scan_rust(backend: Path) -> dict:
     """
     ``scan`` for a Laravel for Rust app: standard only while every file the starter kit replaces is
-    still Nesti's own scaffold, so no Rust source is ever text-edited.
+    still Nesti's own scaffold, so no Rust source is ever text-edited.  An app that already carries the
+    unmodified starter sign-in is resolved but not standard: the kit would overwrite its merged routes.
     """
     standard = all((backend / rel).is_file() and (backend / rel).read_bytes() == source.read_bytes()
                    for rel, source in starter_kit.replaced_scaffold_files().items())
@@ -395,10 +425,13 @@ def _scan_rust(backend: Path) -> dict:
         "token_trait": "",
     } if (backend / path).is_file() else None
     reason = "" if standard else "the application has its own code"
+    routes = _rust_starter_routes(backend)
+    resolved = standard or routes["login"] is not None
     profile = {
-        "standard": standard, "status": "deterministic" if standard else "unresolved", "reason": reason,
-        "unresolved": reason, "model": model, "driver": "tokens", "api_prefix": "api", "resource_wrapping": True,
-        "routes": dict.fromkeys(_ROUTE_KINDS), "login_fields": None, "sources": [], "spa": None,
+        "standard": standard, "status": "deterministic" if resolved else "unresolved", "reason": reason,
+        "unresolved": "" if resolved else reason, "model": model,
+        "driver": "tokens", "api_prefix": "api", "resource_wrapping": True,
+        "routes": routes, "login_fields": None, "sources": [], "spa": None,
     }
     profile["fingerprint"] = _fingerprint(backend, profile)
     return profile
@@ -593,7 +626,7 @@ def resolve(backend: Path, backend_dir: str, llm=None) -> dict:
     """
     The authentication profile of *backend* (the clone's *backend_dir*), recorded when non-standard.
 
-    A standard profile is returned as scanned.  Otherwise a recorded sign-in
+    A standard profile and any Laravel for Rust app are returned as scanned.  Otherwise a recorded sign-in
     contract for the same fingerprint is reused (``cached``, no call); with
     *llm* given (the starter SPA is added), a backend without a sign-in route is
     ``unresolved`` at once and one with a route costs at most two planner calls
@@ -601,7 +634,7 @@ def resolve(backend: Path, backend_dir: str, llm=None) -> dict:
     stays ``deterministic``.  Never raises.
     """
     profile = scan(backend)
-    if profile["standard"] or profile["status"] == "unresolved":
+    if profile["standard"] or profile["status"] == "unresolved" or backend_preset.detect(backend) == "rust":
         return profile
     try:
         cached = _cached(profile, backend_dir)
@@ -705,7 +738,10 @@ def summary(profile: dict) -> str:
         return f"standard {_model_name(profile)}"
     model = profile.get("model")
     login = profile["routes"]["login"]
-    text = (f"custom {model['class']} ({_model_text(model)})" if model else "custom: no authenticatable model")
+    if login and login["action"] == _RUST_AUTH_ROUTES["login"][1]:
+        text = f"Nesti starter {_model_name(profile)}"
+    else:
+        text = f"custom {model['class']} ({_model_text(model)})" if model else "custom: no authenticatable model"
     text += f", {profile['driver']}, " + (f"login {login['method']} {login['path']}" if login else "no sign-in route")
     if profile.get("unresolved"):
         text += f"; unresolved: {profile['unresolved']}"

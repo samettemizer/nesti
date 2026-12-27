@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -608,6 +609,58 @@ class RustStarterKitTests(TempDirTestCase):
             shutil.rmtree(app)
             shutil.rmtree(self.tmp / "frontend")
 
+    def test_the_installed_starter_is_resolved_but_never_reinstalled(self) -> None:
+        app = self._scaffold()
+        shutil.copytree(starter_kit.RUST_TEMPLATES / "starter", app, dirs_exist_ok=True)
+        api = app / "src/routes/api.rs"
+        merged = api.read_text(encoding="utf-8").replace(
+            '    route.post("/login"', '    route.get("/posts", posts::index);\n    route.post("/login"')
+        put(app, "src/routes/api.rs", merged)
+        with (app / "src/http/resources.rs").open("a", encoding="utf-8") as handle:
+            handle.write("\npub struct PostResource;\n")
+        llm = Mock()
+        with backend("rust"):
+            profile = auth_profile.resolve(app, "webservice", llm)
+            self.assertEqual(auth_profile.prompt_block(profile), "")
+        llm.generate_plan.assert_not_called()
+        self.assertEqual((profile["standard"], profile["status"], profile["unresolved"]), (False, "deterministic", ""))
+        self.assertEqual({kind: route and route["path"] for kind, route in profile["routes"].items()},
+                         {"login": "/api/login", "current_user": None, "logout": "/api/logout", "refresh": None})
+        self.assertEqual(auth_profile.summary(profile),
+                         "Nesti starter app::models::User, tokens, login POST /api/login")
+        self.assertIs(self._add("primevue")["result"]["backend"], False)
+        self.assertEqual(api.read_text(encoding="utf-8"), merged)
+
+    def test_a_changed_starter_sign_in_is_unresolved(self) -> None:
+        api = "src/routes/api.rs"
+        login = '    route.post("/login", auth::store).middleware(Throttle::per_minute(6));\n'
+        for name, rel, old, new in (
+            ("handler", "src/http/handlers/auth.rs", '"spa"', '"web"'),
+            ("api prefix", "src/app.rs", ".with_routing(|routing, _| {\n            routing",
+             '.with_routing(|routing, _| {\n            routing\n                .api_prefix("/api/v1")'),
+            ("prefix group", api, login,
+             f'    route.prefix("/v1").group(|route| {{\n    {login}    }});\n'),
+            ("domain group", api, login,
+             f'    route.domain("api.example.com").group(|route| {{\n        route.get("/x", x);\n    }});\n{login}'),
+            ("login with middleware", api, login, '    route.post("/login", auth::store).middleware(Authenticate);\n'),
+            ("login with more middleware", api, login, login.replace(";\n", ".middleware(Authenticate);\n")),
+            ("login behind sign-in", api, login,
+             f"    route.middleware(Authenticate).group(|route| {{\n    {login}    }});\n"),
+            ("line comment", api, login, f"    //{login}"),
+            ("block comment", api, login, f"    /*\n{login}    */\n"),
+            ("no logout", api, '        route.post("/logout", auth::destroy);\n', ""),
+            ("user fields", "src/http/resources.rs", "    email: String,\n", ""),
+        ):
+            app = self.tmp / name
+            for overlay in ("scaffold", "starter"):
+                shutil.copytree(starter_kit.RUST_TEMPLATES / overlay, app, dirs_exist_ok=True)
+            text = (app / rel).read_text(encoding="utf-8")
+            self.assertIn(old, text)
+            put(app, rel, text.replace(old, new, 1))
+            with self.subTest(changed=name):
+                profile = auth_profile.scan(app)
+                self.assertEqual((profile["status"], profile["routes"]["login"]), ("unresolved", None))
+
     def test_an_existing_contract_file_is_never_overwritten(self) -> None:
         put(self._scaffold(), "tests/users_api.rs", "// mine")
         result = self._add("primevue")
@@ -780,6 +833,35 @@ class RustPromptTests(unittest.TestCase):
                     with self.subTest(scope=scope, rule=rule):
                         self.assertEqual(rule in system, scope != "frontend")
                 self.assertIn("FILE paths as webservice/src/…", system)
+
+    def test_core_api_names_exist_in_the_vendored_docs(self) -> None:
+        block = prompt_builder._BACKEND_PROMPTS["rust"].core_apis
+        docs = "\n".join(path.read_text(encoding="utf-8") for path in (REPO / "skills/laravel-rust").rglob("*.md"))
+        code = " ".join(re.findall(r"`([^`]+)`", block)) + " laravel::now()"
+        calls = set(re.findall(r"(?:\.|::)[a-z_]+(?=\()|\b[a-z_]+!(?=\()", code))
+        # The docs list some assertions in a table, without the leading dot.
+        calls = {name.removeprefix(".") if name.startswith(".assert_") else name for name in calls}
+        calls |= set(re.findall(r"\bassert_\w+", code))
+        self.assertGreater(len(calls), 30)
+        self.assertEqual(sorted(name for name in calls if f"{name}(" not in docs), [])
+        for name in ("Created", "NoContent", "Timestamp", "ZonedDateTime", "fills = "):
+            self.assertIn(name, block)
+            self.assertIn(name, docs)
+
+    def test_only_a_rust_backend_prompt_carries_the_date_and_the_core_apis(self) -> None:
+        today = "Today is 2031-02-03 (UTC)."
+        with patch.object(prompt_builder, "_utc_today", return_value="2031-02-03"):
+            for key in backend_preset.PRESETS:
+                for scope in issue_scope.SCOPES:
+                    expected = key == "rust" and scope != "frontend"
+                    with self.subTest(backend=key, scope=scope), backend(key):
+                        prompts = self._prompts(self.ISSUE, scope, self.LAYOUTS[2])
+                        for system, user in prompts.values():
+                            self.assertEqual(today in user, expected)
+                            self.assertNotIn("2031", system)
+                        self.assertEqual("CORE APIS" in prompts["code"][0], expected)
+                        self.assertNotIn("CORE APIS", prompts["plan"][0])
+                        self.assertNotIn(today, prompts["code"][1].split(prompt_builder.CACHE_BREAK)[0])
 
     def test_rust_gets_more_reference_documentation(self) -> None:
         docs = [Skill(url="u", title="Long", content="word " * 8_000)]
