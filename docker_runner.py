@@ -283,6 +283,10 @@ def remove_run_resources(run_id: str) -> int:
 
 
 class DockerRunner:
+    # The PostgreSQL sidecar; RustRunner overrides these.
+    _postgres_image = _POSTGRES_IMAGE
+    _role_options = ""
+
     def __init__(self):
         self.image = os.environ.get("DOCKER_SANDBOX_PHP_IMAGE", "nesti-sandbox-php")
         self.workdir = os.environ.get("DOCKER_SANDBOX_WORKDIR", "/app")
@@ -411,6 +415,13 @@ class DockerRunner:
     # Internals
     # ------------------------------------------------------------------
 
+    def _pg_environment(self, host: str, database: str, username: str, password: str) -> dict[str, str]:
+        """The container environment that points the app at the PostgreSQL sidecar."""
+        return {
+            "DB_CONNECTION": "pgsql", "DB_HOST": host, "DB_PORT": "5432",
+            "DB_DATABASE": database, "DB_USERNAME": username, "DB_PASSWORD": password,
+        }
+
     def _run_with_postgres(
         self, workspace_path: str, settings: dict[str, str], *,
         command: list[str] = _TEST_COMMAND, label: str = "phpunit",
@@ -420,8 +431,10 @@ class DockerRunner:
         Run *command* (default: the PHPUnit recipe) against a disposable PostgreSQL sidecar.
 
         A per-run ``nesti-run-<hex>`` network and ``nesti-pg-<hex>`` container
-        hold a non-superuser login role owning the phpunit.xml database; both
-        are removed in ``finally`` on every path (Absolute Rule 8). Never raises.
+        (``_postgres_image``) hold a non-superuser login role (plus ``_role_options``)
+        owning the database *settings* names: phpunit.xml's for PHP, a fixed one for
+        Rust.  *command* reaches it through ``_pg_environment``.  Both are removed in
+        ``finally`` on every path (Absolute Rule 8). Never raises.
         """
         database, username = settings["DB_DATABASE"], settings["DB_USERNAME"]
         if not all(_PG_IDENTIFIER.fullmatch(name) for name in (database, username)):
@@ -433,7 +446,7 @@ class DockerRunner:
             network = self.client.networks.create(host.replace("-pg-", "-run-"), driver="bridge",
                                                   labels=run_claims.sandbox_labels())
             sidecar = self.client.containers.run(
-                image=_POSTGRES_IMAGE,
+                image=self._postgres_image,
                 name=host,
                 network=network.name,
                 labels=run_claims.sandbox_labels(),
@@ -450,19 +463,17 @@ class DockerRunner:
                 time.sleep(1)
             created = sidecar.exec_run([
                 "psql", "-U", "postgres", "-v", "ON_ERROR_STOP=1",
-                "-c", f"CREATE ROLE \"{username}\" LOGIN PASSWORD '{password}'",
+                "-c", f"CREATE ROLE \"{username}\" LOGIN{self._role_options} PASSWORD '{password}'",
                 "-c", f'CREATE DATABASE "{database}" OWNER "{username}"',
             ])
             if created.exit_code != 0:
                 msg = "PostgreSQL sidecar setup failed: " + created.output.decode("utf-8", errors="replace")
                 logger.error(msg)
                 return False, msg
-            pg_environment = {
-                "DB_CONNECTION": "pgsql", "DB_HOST": host, "DB_PORT": "5432",
-                "DB_DATABASE": database, "DB_USERNAME": username, "DB_PASSWORD": password,
-            }
             return self._run(workspace_path, command, self.timeout, label,
-                             environment={**(environment or {}), **pg_environment}, network=network.name)
+                             environment={**(environment or {}),
+                                          **self._pg_environment(host, database, username, password)},
+                             network=network.name)
         except Exception as exc:  # pylint: disable=broad-except
             msg = f"PostgreSQL sidecar failed: {exc}"
             logger.error(msg)

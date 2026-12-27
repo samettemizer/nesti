@@ -154,6 +154,15 @@ services:
     image: ${DOCKER_SANDBOX_E2E_IMAGE:-nesti-sandbox-e2e}
     scale: 0
 
+  # Laravel for Rust backends only: the profile keeps this multi-GB image out of a PHP installation's build.
+  nesti-sandbox-rust:
+    build:
+      context: .
+      dockerfile: Dockerfile.sandbox.rust
+    image: ${DOCKER_SANDBOX_RUST_IMAGE:-nesti-sandbox-rust}
+    scale: 0
+    profiles: [rust]
+
 volumes:
   # Survives `docker-compose stop` and `docker-compose down`.
   # Removed only by `docker-compose down -v`.

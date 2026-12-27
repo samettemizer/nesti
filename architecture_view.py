@@ -101,7 +101,10 @@ def _conventions(root: Path) -> str:
                         except ValueError:
                             pass
         items.append(f"<li><code>{escape(rule.stem)}</code> — {escape(str(description))}</li>")
-    return f"<ul>{''.join(items)}</ul>" if items else "<p>No .omp rules yet (run nesti /boost).</p>"
+    if items:
+        return f"<ul>{''.join(items)}</ul>"
+    hint = "" if backend_preset.current().key == "rust" else " (run nesti /boost)"
+    return f"<p>No .omp rules yet{hint}.</p>"
 
 
 def render_page(record: dict, out: Path) -> Path:

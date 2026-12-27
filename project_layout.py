@@ -399,11 +399,12 @@ def validate_layout(root: Path, layout: dict) -> None:
 def _listing(root: Path) -> str:
     lines = ["$ ls -A ."]
     lines += [p.name + ("/" if p.is_dir() else "") for p in sorted(root.iterdir(), key=lambda p: p.name)]
+    pruned = _pruned()
     for child in _visible(root):
-        if not child.is_dir() or child.name in _PRUNE:
+        if not child.is_dir() or child.name in pruned:
             continue
         names = [p.name + ("/" if p.is_dir() else "")
-                 for p in sorted(child.iterdir(), key=lambda p: p.name) if p.name not in _PRUNE]
+                 for p in sorted(child.iterdir(), key=lambda p: p.name) if p.name not in pruned]
         lines += ["", f"$ ls -A {child.name}"] + names[:_LISTING_CAP]
     return "\n".join(lines)
 

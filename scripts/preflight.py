@@ -102,6 +102,10 @@ def check_configuration() -> None:
         _ok("NESTI_FRONTEND", frontend_preset.current().key)
     except ValueError as exc:
         _fail("NESTI_FRONTEND", str(exc))
+    try:
+        _ok("NESTI_BACKEND", backend_preset.current().key)
+    except ValueError as exc:
+        _fail("NESTI_BACKEND", str(exc))
     for name in _REQUIRED_VARS[kind]:
         value = os.environ.get(name, "")
         if not value.strip():
@@ -364,15 +368,19 @@ def check_docker() -> None:
         _fail("Docker daemon responds", f"{type(exc).__name__}: {exc}")
     _ok("Docker daemon", f"server {info.get('ServerVersion', '?')}")
 
-    for name, default in _SANDBOX_IMAGE_VARS:
+    images = _SANDBOX_IMAGE_VARS
+    if backend_preset.current().key == "rust":
+        images += (("DOCKER_SANDBOX_RUST_IMAGE", "nesti-sandbox-rust"),)
+    for name, default in images:
         image = os.environ.get(name, default)
         try:
             client.images.get(image)
         except Exception as exc:  # pylint: disable=broad-except
+            build = ("`docker compose --profile rust build nesti-sandbox-rust`"
+                     if name == "DOCKER_SANDBOX_RUST_IMAGE" else "the matching Dockerfile")
             _fail(
                 f"Sandbox image {image}",
-                f"not present ({type(exc).__name__}) – build it with the "
-                f"matching Dockerfile before the live run",
+                f"not present ({type(exc).__name__}) – build it with {build} before the live run",
             )
         _ok(f"Sandbox image {image}", "present")
 

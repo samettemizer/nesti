@@ -1,4 +1,4 @@
-"""Backend presets: parsing, application detection, layout and startup per NESTI_BACKEND."""
+"""Backend presets: parsing, application detection, layout, startup and the Rust sandbox per NESTI_BACKEND."""
 
 import json
 import os
@@ -10,18 +10,25 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
 
+import docker
+import requests
+
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 
-# Importing the CLI must not load operator credentials.
+# Importing these entry points must not load operator credentials.
 with patch("dotenv.load_dotenv"):
     import main as startup  # noqa: E402
+    from scripts import preflight  # noqa: E402
 
 import architecture_view  # noqa: E402
 import backend_preset  # noqa: E402
+import docker_runner  # noqa: E402
 import issue_domain  # noqa: E402
+import layer_output  # noqa: E402
 import project_boost  # noqa: E402
 import project_layout  # noqa: E402
+import rust_runner  # noqa: E402
 
 CARGO = """[package]
 name = "webservice"
@@ -213,6 +220,16 @@ class LayoutTests(TempDirTestCase):
         self.assertNotIn("target", [child["name"] for child in architecture["tree"]["children"]])
         self.assertIn("<tr><th>laravel-rust</th><td>0.7</td></tr>", page)
         self.assertNotIn("laravel/framework", page)
+        self.assertNotIn("nesti /boost", page)
+
+    def test_the_layout_listing_skips_the_cargo_build_folder(self) -> None:
+        put(self.tmp, "target/debug/build.rs")
+        put(self.tmp, "api/Cargo.toml", CARGO)
+        put(self.tmp, "api/target/debug/build.rs")
+        with backend("rust"):
+            listing = project_layout._listing(self.tmp)
+        self.assertNotIn("$ ls -A target", listing)
+        self.assertTrue(listing.endswith("$ ls -A api\nCargo.toml"), listing)
 
     def test_both_scans_return_the_same_facts(self) -> None:
         put(self.tmp, "Cargo.toml", CARGO)
@@ -262,6 +279,147 @@ class StartupTests(TempDirTestCase):
             project_boost._boost(self.tmp, {"layout": {"backend": ".", "frontend": None}}, None, print)
         self.assertIn("Laravel Boost is a PHP package", str(caught.exception))
         ensure.assert_not_called()
+
+
+class FakeDocker:
+    """A Docker client that records every container and network it starts and removes."""
+
+    def __init__(self, exit_code: int = 0, error: Exception | None = None) -> None:
+        self.runs: list[dict] = []
+        self.sql: list[str] = []
+        self.live: set[str] = set()
+        self.exit_code, self.error = exit_code, error
+        self.containers = SimpleNamespace(run=self._run, get=self._container)
+        self.networks = SimpleNamespace(create=self._create)
+
+    def _run(self, **kwargs) -> SimpleNamespace:
+        self.runs.append(kwargs)
+        name = kwargs.get("name", "sandbox")
+        self.live.add(name)
+        return self._container(name)
+
+    def _container(self, name: str) -> SimpleNamespace:
+        return SimpleNamespace(wait=self._wait, logs=lambda **_: b"test result", exec_run=self._exec,
+                               remove=lambda **_: self.live.discard(name))
+
+    def _wait(self, timeout: int) -> dict:
+        if self.error:
+            raise self.error
+        return {"StatusCode": self.exit_code}
+
+    def _exec(self, cmd: list[str]) -> SimpleNamespace:
+        self.sql += [part for part in cmd if part.startswith("CREATE ")]
+        return SimpleNamespace(exit_code=0, output=b"")
+
+    def _create(self, name: str, **_) -> SimpleNamespace:
+        self.live.add(name)
+        return SimpleNamespace(name=name, remove=lambda: self.live.discard(name))
+
+
+class RustRunnerTests(TempDirTestCase):
+    def _run(self, features: list[str], client: FakeDocker, **env: str) -> tuple[bool, str]:
+        put(self.tmp, "Cargo.toml",
+            f'[dependencies]\nlaravel-rust = {{ version = "0.7", features = {json.dumps(features)} }}\n')
+        with patch.dict(os.environ, env), patch.object(docker, "from_env", return_value=client):
+            return rust_runner.RustRunner().run_tests(str(self.tmp))
+
+    def test_postgres_app_runs_against_its_own_sidecar(self) -> None:
+        client = FakeDocker()
+        self.assertEqual(self._run(["database-postgres"], client, DOCKER_SANDBOX_RUST_IMAGE="custom-rust"),
+                         (True, "test result"))
+        sidecar, sandbox = client.runs
+        self.assertEqual((sidecar["image"], sandbox["image"]), ("postgres:18-alpine", "custom-rust"))
+        self.assertEqual(sandbox["command"], rust_runner._TEST_COMMAND)
+        self.assertEqual(list(sandbox["environment"]), ["DATABASE_URL"])
+        self.assertRegex(sandbox["environment"]["DATABASE_URL"],
+                         rf"^postgres://nesti:[0-9a-f]{{32}}@{sidecar['name']}:5432/testing$")
+        self.assertRegex(client.sql[0], r"^CREATE ROLE \"nesti\" LOGIN CREATEDB PASSWORD '[0-9a-f]{32}'$")
+        self.assertEqual(client.live, set())
+
+    def test_nothing_survives_a_failure_or_a_timeout(self) -> None:
+        for client, output in (
+            (FakeDocker(exit_code=101), "test result"),
+            (FakeDocker(error=requests.exceptions.ReadTimeout("t")), "cargo-test container timed out after 7s."),
+        ):
+            with self.subTest(output=output):
+                self.assertEqual(self._run(["database-postgres"], client, DOCKER_SANDBOX_RUST_TIMEOUT="7"),
+                                 (False, output))
+                self.assertEqual(len(client.runs), 2)
+                self.assertEqual(client.live, set())
+
+    def test_other_databases_start_no_sidecar(self) -> None:
+        sqlite = {"DB_CONNECTION": "sqlite", "DATABASE_URL": "sqlite:///tmp/nesti.sqlite?mode=rwc"}
+        for features, environment in ((["database-sqlite"], sqlite), (["redis"], None)):
+            client = FakeDocker()
+            with self.subTest(features=features):
+                self.assertTrue(self._run(features, client)[0])
+                self.assertEqual([run["environment"] for run in client.runs], [environment])
+
+    def test_a_mysql_only_app_is_refused(self) -> None:
+        client = FakeDocker()
+        self.assertEqual(self._run(["database-mysql"], client), (False, rust_runner.MYSQL_UNSUPPORTED))
+        self.assertEqual(client.runs, [])
+
+    def test_the_php_sidecar_is_unchanged(self) -> None:
+        put(self.tmp, "phpunit.xml", '<phpunit><php><env name="DB_CONNECTION" value="pgsql"/></php></phpunit>')
+        client = FakeDocker()
+        with patch.object(docker, "from_env", return_value=client):
+            docker_runner.DockerRunner().run_tests(str(self.tmp))
+        self.assertEqual(client.runs[0]["image"], "postgres:15")
+        self.assertRegex(client.sql[0], r"^CREATE ROLE \"testing\" LOGIN PASSWORD '[0-9a-f]{32}'$")
+
+    def test_the_dockerfile_matches_the_runner_and_the_release(self) -> None:
+        lines = (REPO / "Dockerfile.sandbox.rust").read_text(encoding="utf-8").splitlines()
+        cmd = next(line for line in lines if line.startswith("CMD "))
+        self.assertEqual(json.loads(cmd[4:]), rust_runner._TEST_COMMAND)
+        self.assertIn(f"ARG LARAVEL_RUST={backend_preset.RUST_RELEASE}", lines)
+
+    def test_cargo_noise_is_dropped_and_errors_stay(self) -> None:
+        output = "\n".join((
+            "    Updating crates.io index", "     Locking 412 packages to latest compatible versions",
+            "      Adding axum v0.8.1 (available: v0.9.0)", " Downloading crates ...",
+            "  Downloaded wasi v0.11.1+wasi-snapshot-preview1", "  Downloaded 381 crates (41.2MiB) in 1.86s",
+            "   Compiling serde_json v1.0.140", "    Checking webservice v0.1.0 (/app)",
+            "error[E0425]: cannot find value `foo` in this scope", " --> src/routes/api.rs:5:9",
+            "error: could not compile `webservice` (lib) due to 1 previous error",
+        ))
+        self.assertEqual(layer_output.condense(output, 2000), "\n".join(output.splitlines()[-3:]))
+
+    def test_failure_text_that_looks_like_cargo_output_stays(self) -> None:
+        output = "\n".join((
+            "  Downloading invoice 42 failed: storage returned 404", "Downloaded 0 files, expected 3",
+            "Downloaded 3 crates, expected 4", "Checking api v2 returned 500", "Compiling template v1.0 failed",
+            "Adding coupon v1.2.3 failed", "Locking 2 packages failed: already locked",
+            "Updating crates.io index failed",
+        ))
+        self.assertEqual(layer_output.condense(output, 2000), output)
+
+    def test_preflight_needs_the_rust_image_only_for_a_rust_backend(self) -> None:
+        for key in backend_preset.PRESETS:
+            client = Mock()
+            with self.subTest(backend=key), backend(key), patch.object(docker, "from_env", return_value=client), \
+                    patch.object(preflight, "print", create=True), \
+                    patch.dict(os.environ, {"DOCKER_SANDBOX_RUST_IMAGE": "custom-rust"}):
+                preflight.check_docker()
+            self.assertEqual(call("custom-rust") in client.images.get.call_args_list, key == "rust")
+
+    def test_preflight_names_the_build_command_of_a_missing_image(self) -> None:
+        for missing, hint in (("custom-rust", "docker compose --profile rust build nesti-sandbox-rust"),
+                              ("custom-php", "the matching Dockerfile")):
+            def get(image: str, missing: str = missing) -> None:
+                if image == missing:
+                    raise docker.errors.ImageNotFound(image)
+
+            client = Mock()
+            client.images.get.side_effect = get
+            with self.subTest(missing=missing), backend("rust"), \
+                    patch.object(docker, "from_env", return_value=client), \
+                    patch.object(preflight, "print", create=True) as printed, \
+                    patch.dict(os.environ, {"DOCKER_SANDBOX_RUST_IMAGE": "custom-rust",
+                                            "DOCKER_SANDBOX_PHP_IMAGE": "custom-php"}), \
+                    self.assertRaises(SystemExit):
+                preflight.check_docker()
+            self.assertIn(hint, str(printed.call_args_list))
 
 
 if __name__ == "__main__":
