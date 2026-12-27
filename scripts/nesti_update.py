@@ -481,13 +481,17 @@ def migrate_redis(root: str) -> None:
 
 def apply(root: str, old: str, new: str) -> int:
     """Rebuild and restart the containers, wait for the orchestrator, refresh .venv (install.sh steps 6, 7, 9)."""
+    import nesti_plugins  # only here: the launcher's notice stays light
     compose = compose_command(root)
     for message in migrate_env(root):
         _say(message)
-    retry = "The code is already at %s; after fixing the cause run: %s build && %s up -d" % (
-        new, " ".join(compose), " ".join(compose))
-    steps = (("Rebuilding containers (this can take a few minutes) ...", compose + ["build"]),
-             ("Starting containers ...", compose + ["up", "-d"]))
+    steps = [("Rebuilding containers (this can take a few minutes) ...", compose + ["build"]),
+             ("Starting containers ...", compose + ["up", "-d"])]
+    if nesti_plugins._read_env(os.path.join(root, ".env")).get("NESTI_BACKEND", "").lower() == "rust":
+        steps.insert(1, ("Rebuilding the Rust sandbox image ...",
+                         compose + ["--profile", "rust", "build", "nesti-sandbox-rust"]))
+    retry = "The code is already at %s; after fixing the cause run: %s" % (
+        new, " && ".join(" ".join(argv) for _, argv in steps))
     env = dict(os.environ, COMPOSE_PARALLEL_LIMIT="1")  # stats and orchestrator share an image tag
     for message, argv in steps:
         _say(message)

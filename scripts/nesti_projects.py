@@ -8,13 +8,14 @@ each claimed issue. Nesti works on one project at a time: the one ``.env`` names
 ``state/projects.json`` (atomic replace, never a token or any other secret):
   {"version": 1, "projects": {"<host>/<repository>" (forge.identity()): {
       "forge", "url", "api_url" (GitHub only), "repository", "branch", "path" (NESTI_PROJECT_PATH),
-      "app_mode", "frontend", "last_orchestrated" (UTC "YYYY-MM-DDTHH:MM:SSZ" or null)}}}
+      "backend" (absent before Laravel for Rust = php), "app_mode", "frontend",
+      "last_orchestrated" (UTC "YYYY-MM-DDTHH:MM:SSZ" or null)}}}
 
 The orchestrator records the .env project at every claim; ``list``, ``show`` and the menu add or
 refresh it from ``.env``. Editing the current project rewrites its ``.env`` keys in place and then,
 like ``switch``, recreates the containers that read ``.env``: refused while a recorded run claim
 (``nesti:claim:<identity>:*``) shows the orchestrator working on one of its issues, or while the
-target's local folder is missing.
+target's local folder is missing. A Rust project's sandbox image is built before ``.env`` changes.
 """
 
 import argparse
@@ -24,7 +25,7 @@ import os
 import re
 import sys
 import tempfile
-from typing import Any, Dict, List, Mapping, Optional
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 from urllib.parse import urlsplit
 
 try:
@@ -35,12 +36,13 @@ except ImportError:  # the orchestrator imports this module as scripts.nesti_pro
 REGISTRY_VERSION = 1
 REGISTRY_NAME = "projects.json"
 FORGES = ("github", "gitlab")
+BACKENDS = ("php", "rust")  # backend_preset.PRESETS; that module needs a newer Python than the host may have
 APP_MODES = ("api", "spa")
 FRONTENDS = ("primevue", "react-mantine")
-FIELDS = ("forge", "repository", "url", "branch", "path", "app_mode", "frontend")
+FIELDS = ("forge", "repository", "url", "branch", "path", "backend", "app_mode", "frontend")
 FIELD_TITLES = {"forge": "Forge", "repository": "Repository", "url": "Server URL", "branch": "Default branch",
-                "path": "Local path", "app_mode": "App mode", "frontend": "Frontend"}
-CHOICES = {"forge": FORGES, "app_mode": APP_MODES, "frontend": FRONTENDS}
+                "path": "Local path", "backend": "Backend", "app_mode": "App mode", "frontend": "Frontend"}
+CHOICES = {"forge": FORGES, "backend": BACKENDS, "app_mode": APP_MODES, "frontend": FRONTENDS}
 DEFAULT_URLS = {"github": "https://github.com", "gitlab": "https://gitlab.com"}
 GITHUB_API = "https://api.github.com"
 SERVICES = ("nesti-orchestrator", "nesti-mcp", "nesti-stats")  # every container that reads .env
@@ -78,6 +80,7 @@ def from_env(env: Mapping[str, str]) -> Optional[Dict[str, Any]]:
         return None
     entry = {"forge": forge, "url": url, "repository": repository,
              "branch": env.get(prefix + "DEFAULT_BRANCH") or "main", "path": env.get("NESTI_PROJECT_PATH") or "",
+             "backend": (env.get("NESTI_BACKEND") or "").strip().lower() or "php",
              "app_mode": (env.get("NESTI_APP_MODE") or "").strip() or "spa",
              "frontend": (env.get("NESTI_FRONTEND") or "").strip() or "primevue"}
     if forge == "github":
@@ -97,6 +100,8 @@ def load(path: str) -> Dict[str, Any]:
     if not isinstance(data, dict) or data.get("version") != REGISTRY_VERSION or not isinstance(
             data.get("projects"), dict) or not all(isinstance(e, dict) for e in data["projects"].values()):
         raise PluginError("%s is not a version %d projects registry" % (path, REGISTRY_VERSION))
+    for entry in data["projects"].values():
+        entry.setdefault("backend", "php")  # recorded before Nesti knew a second backend
     return data
 
 
@@ -193,6 +198,11 @@ def badges(row: Mapping[str, Any]) -> List[str]:
     return (["CURRENT"] if row["current"] else []) + (["NotFound"] if row["missing"] else [])
 
 
+def backend_tag(row: Mapping[str, Any]) -> str:
+    """``[PHP]`` or ``[RUST]``."""
+    return "[%s]" % row["backend"].upper()
+
+
 def orchestrated_text(row: Mapping[str, Any]) -> str:
     """``last orchestrated 2026-12-18 10:00 UTC`` or ``never orchestrated``."""
     when = row.get("last_orchestrated")
@@ -207,6 +217,7 @@ def details(row: Mapping[str, Any]) -> str:
         lines.append("  API URL:        %s" % row["api_url"])
     lines += ["  repository:     %s" % row["repository"], "  default branch: %s" % row["branch"],
               "  local path:     %s%s" % (row["path"] or "(unset)", "  (not found)" if row["missing"] else ""),
+              "  backend:        %s" % row["backend"],
               "  app mode:       %s" % row["app_mode"], "  frontend:       %s" % row["frontend"],
               "  orchestrated:   %s" % orchestrated_text(row).replace("last orchestrated ", ""),
               "  token:          %s (NESTI_%s_TOKEN)"
@@ -269,7 +280,8 @@ def env_values(entry: Mapping[str, Any]) -> Dict[str, str]:
                       NESTI_GITLAB_DEFAULT_BRANCH=entry["branch"],
                       NESTI_GITLAB_REPO_HTTPS="%s/%s.git" % (url, repository),
                       NESTI_GITLAB_REPO_SSH="git@%s:%s.git" % (urlsplit(url).hostname, repository))
-    values.update(NESTI_PROJECT_PATH=entry["path"], NESTI_APP_MODE=entry["app_mode"], NESTI_FRONTEND=entry["frontend"])
+    values.update(NESTI_PROJECT_PATH=entry["path"], NESTI_BACKEND=entry["backend"], NESTI_APP_MODE=entry["app_mode"],
+                  NESTI_FRONTEND=entry["frontend"])
     return values
 
 
@@ -294,18 +306,22 @@ def _claims(docker: nesti_plugins.Docker, project: str) -> List[str]:
     return sorted(issues, key=lambda issue: (len(issue), issue))
 
 
+def _refuse_busy(docker: nesti_plugins.Docker, current: Optional[str]) -> None:
+    """Refuse while the orchestrator works on an issue of the *current* project."""
+    busy = _claims(docker, current) if current else []
+    if busy:
+        raise PluginError("the orchestrator is working on %s issue %s; try again when it has finished (a killed "
+                          "run is released at the orchestrator's next start)"
+                          % (current, ", ".join("#" + issue for issue in busy)))
+
+
 def _guard(docker: nesti_plugins.Docker, entry: Mapping[str, Any], env: Mapping[str, str], current: Optional[str],
            question: str, yes: bool) -> None:
     """Refuse a missing folder or a running issue, warn about a missing token, then confirm."""
     if not _found(entry["path"]):
         raise PluginError("the local folder %s of %s does not exist; fix it first: nesti /project set %s path <dir>"
                           % (entry["path"] or "(unset)", identity(entry), identity(entry)))
-    if current:
-        busy = _claims(docker, current)
-        if busy:
-            raise PluginError("the orchestrator is working on %s issue %s; try again when it has finished (a killed "
-                              "run is released at the orchestrator's next start)"
-                              % (current, ", ".join("#" + issue for issue in busy)))
+    _refuse_busy(docker, current)
     if not token_set(env, entry["forge"]):
         print("Warning: NESTI_%s_TOKEN is not set in .env; Nesti cannot reach %s until it is."
               % (entry["forge"].upper(), identity(entry)), file=sys.stderr)
@@ -315,6 +331,24 @@ def _guard(docker: nesti_plugins.Docker, entry: Mapping[str, Any], env: Mapping[
         raise UsageError("%s Pass --yes to confirm without a terminal." % question)
     if input("%s [y/N] " % question).strip().lower() not in ("y", "yes"):
         raise PluginError("cancelled; nothing changed")
+
+
+def _build_sandbox(root: str, docker: nesti_plugins.Docker, entry: Mapping[str, Any], current: Optional[str]) -> None:
+    """Build the Rust sandbox image *entry* needs (nothing for PHP), before anything is written.
+
+    A first build takes minutes while the orchestrator polls and other terminals work: refuses when the
+    current project changed or got a claim meanwhile; the caller re-reads the registry before it writes.
+    """
+    if entry["backend"] != "rust":
+        return
+    print("Building the Rust sandbox image (the first build can take several minutes) ...", flush=True)
+    code, _ = docker.runner(docker.compose() + ["--profile", "rust", "build", "nesti-sandbox-rust"],
+                            cwd=root, stream=True)
+    if code:
+        raise PluginError("building nesti-sandbox-rust failed (exit %d); nothing changed" % code)
+    if _current(root, _env(root)) != current:
+        raise PluginError("the current project changed during the build; nothing changed, try again")
+    _refuse_busy(docker, current)
 
 
 def _recreate(root: str, docker: nesti_plugins.Docker, old: Optional[str], new: str) -> None:
@@ -366,22 +400,31 @@ def cmd_show(root: str, project: str, as_json: bool) -> None:
     print(json.dumps(row, indent=2) if as_json else details(row))
 
 
-def cmd_set(root: str, docker: nesti_plugins.Docker, project: str, field: str, value: str, yes: bool) -> None:
-    """Change one setting; for the current project .env too, then the guarded recreate."""
-    env = _env(root)
-    current = _current(root, env)
-    key = project.lower()
+def _edited(root: str, key: str, field: str, value: str) -> Tuple[Dict[str, Any], Dict[str, Any], Dict[str, Any]]:
+    """The registry as it is now, *key*'s entry in it and that entry with *field* set to *value*."""
     registry = load(registry_file(root))
     entry = _entry(registry, key)
     updated = apply(entry, field, value)
     new = identity(updated)
     if new != key and new in registry["projects"]:
         raise UsageError("%s is already a project" % new)
+    return registry, entry, updated
+
+
+def cmd_set(root: str, docker: nesti_plugins.Docker, project: str, field: str, value: str, yes: bool) -> None:
+    """Change one setting; for the current project .env too, then the guarded recreate."""
+    env = _env(root)
+    current = _current(root, env)
+    key = project.lower()
+    registry, entry, updated = _edited(root, key, field, value)
+    new = identity(updated)
     if updated == entry:
         print("%s: %s unchanged." % (key, FIELD_TITLES[field].lower()))
         return
     if key == current:
         _guard(docker, updated, env, current, "Rewrite .env for %s and recreate %s?" % (new, ", ".join(SERVICES)), yes)
+        _build_sandbox(root, docker, updated, current)
+        registry, _, updated = _edited(root, key, field, value)  # keeps what was recorded during the build
         write_env(root, updated)
     del registry["projects"][key]
     registry["projects"][new] = updated
@@ -402,6 +445,10 @@ def cmd_switch(root: str, docker: nesti_plugins.Docker, project: str, yes: bool)
         return
     _guard(docker, entry, env, current,
            "Switch Nesti to %s? This rewrites .env and recreates %s." % (key, ", ".join(SERVICES)), yes)
+    _build_sandbox(root, docker, entry, current)
+    built, entry = entry["backend"], _entry(load(registry_file(root)), key)  # as edited during the prompt or build
+    if entry["backend"] != built:
+        raise PluginError("the backend of %s changed meanwhile; nothing changed, try again" % key)
     write_env(root, entry)
     _recreate(root, docker, current, key)
     print("Nesti now works on %s." % key)
