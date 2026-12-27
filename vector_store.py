@@ -5,7 +5,8 @@ The whole vendored ``skills/`` corpus is chunked and embedded once by
 ``scripts/index_skills.py`` into one Qdrant collection (default
 ``nesti_docs``).  At plan and code time ``DocumentMemory.search`` retrieves the
 passages most similar to the issue, optionally narrowed by a ``stack`` payload
-filter (``php`` → Laravel topics, the preset's stack such as ``vue`` → its frontend components).  The curated
+filter (the backend preset's stack, ``php`` or ``rust`` → its framework topics, the frontend
+preset's stack such as ``vue`` → its frontend components).  The curated
 practice corpus carries a third ``stack`` value (``practice``) and rides along
 in every search on a hard-capped lane of its own, so cross-cutting guidance can
 never displace the API documentation an issue actually needs.
@@ -26,6 +27,7 @@ import logging
 import os
 
 from embedding import get_embedder
+import backend_preset
 import frontend_preset
 
 logger = logging.getLogger(__name__)
@@ -46,8 +48,8 @@ _PAYLOAD_INDEX_FIELDS: tuple[str, ...] = ("stack", "source", "doc_path")
 
 
 def _filterable_stacks() -> tuple[str, ...]:
-    """The doc stacks a search can filter on: Laravel and the active frontend preset."""
-    return ("php", frontend_preset.current().stack)
+    """The doc stacks a search can filter on: the active backend and frontend presets."""
+    return (backend_preset.current().stack, frontend_preset.current().stack)
 
 
 class DocumentMemory:
@@ -144,7 +146,8 @@ class DocumentMemory:
         """
         Return the chunks most similar to *text* (best first within each lane).
 
-        ``stack`` ``"php"`` or the preset's stack (``"vue"`` / ``"react"``) narrows the documentation search with a
+        ``stack`` equal to the active backend's (``"php"`` / ``"rust"``) or frontend's
+        (``"vue"`` / ``"react"``) narrows the documentation search with a
         payload filter.  Any other value (``""``, ``"fullstack"``, ``"unknown"``)
         searches BOTH stacks and interleaves their results, so neither side
         can crowd the other out: the frontend preset makes up most of the corpus, and an

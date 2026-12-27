@@ -32,6 +32,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 import skill_catalog  # noqa: E402  (after load_dotenv, like the orchestrator)
+import backend_preset  # noqa: E402
 import forge  # noqa: E402
 import frontend_preset  # noqa: E402
 from scripts.oauth import PLATFORM_PROVIDERS, platform_enabled  # noqa: E402
@@ -395,20 +396,23 @@ def check_skill_catalog() -> None:
             "scripts/fetch_skills.py and commit skills/",
         )
     preset = frontend_preset.current()
+    backend = backend_preset.current()
     key = preset.registry_key
-    if not isinstance(skill_catalog.load_registry().get(key), dict):
-        _fail(
-            "Vendored skill corpus",
-            f"skills/registry.json has no {key} section – run scripts/fetch_skills.py --only {key} "
-            "and commit skills/",
-        )
+    for section in (key, backend.registry_key):
+        if not isinstance(skill_catalog.load_registry().get(section), dict):
+            _fail(
+                "Vendored skill corpus",
+                f"skills/registry.json has no {section} section – run scripts/fetch_skills.py --only {section} "
+                "and commit skills/",
+            )
     display_name = preset.display.split()[0]
+    backend_name = backend.display.rpartition(" ")[0]
     _ok(
         "Vendored skill corpus",
         f"{status['components']} {display_name} component doc(s), "
-        f"{status['topics']} Laravel topic(s), "
+        f"{status['topics']} {backend_name} topic(s), "
         f"{status['practices']} practice doc(s) "
-        f"({display_name} {status[f'{key}_version']} / Laravel {status['laravel_branch']})",
+        f"({display_name} {status[f'{key}_version']} / {backend_name} {status['laravel_branch']})",
     )
 
 
