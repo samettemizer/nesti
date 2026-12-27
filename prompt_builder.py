@@ -71,6 +71,7 @@ Context budget strategy
 
 import math
 import os
+from datetime import datetime, timezone
 from typing import NamedTuple
 
 import backend_preset
@@ -679,6 +680,7 @@ class _BackendPrompts(NamedTuple):
     seeder_removal: str
     testing: str
     documentation: str  # how the API gets documented; "" when nothing generates it
+    core_apis: str      # verified call forms for a framework models do not know; "" when they do
 
 
 _BACKEND_PROMPTS: dict[str, _BackendPrompts] = {
@@ -689,12 +691,14 @@ _BACKEND_PROMPTS: dict[str, _BackendPrompts] = {
         seeder_removal=_SEEDER_REMOVAL_STANDARDS,
         testing=_TEST_PHPUNIT,
         documentation=_SCRAMBLE_DOCUMENTS_THE_API,
+        core_apis="",
     ),
     "rust": _BackendPrompts(
         database_policy="""\
 DATABASE POLICY — schema work is allowed, and these rules are absolute:
 1. Schema changes go into NEW files directly in database/migrations, named
-   YYYY_MM_DD_HHMMSS_<what>.rs. Never edit, rename or delete an existing migration.
+   YYYY_MM_DD_HHMMSS_<what>.rs. The timestamp is the current UTC time and later than every
+   existing migration. Never edit, rename or delete an existing migration.
 2. Each file defines one `pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()>`.
    Migrations are forward-only: there is no down function. Undo a change with a new migration.
 3. Use the schema builder (tx.schema().create/alter). No raw DDL.
@@ -740,6 +744,29 @@ SEEDER REMOVAL — only when the issue explicitly asks to remove an existing see
 - Each test runs against its own migrated PostgreSQL copy: never hard-code IDs or clean tables.
 - No OpenAPI layer runs for this backend.""",
         documentation="",
+        # Every backticked form was compiled and run in the sandbox image: redo that when RUST_RELEASE changes.
+        core_apis="""\
+CORE APIS (compiled against this framework version; Post stands for your model):
+- Imports the preludes lack: `use laravel::model::{create, update};`, `use laravel::time::Timestamp;`,
+  `use laravel::http::{Created, NoContent};`.
+- Read: `Post::all().await?`, `Post::query().filter(Post::title.eq("a")).order_by(Post::created_at.desc()).order_by(Post::id).get().await?`
+  (ascending is the default; get() returns every row), `Post::query().order_by(Post::id).first().await?` (Option),
+  `Post::query().order_by(Post::id).paginate(15).await?`, `Post::find(id).await?` (Option),
+  `Post::find_or_fail(id).await?` (404). A handler argument `post: Post` binds /posts/{post}.
+- Write: `create!(Post { ..input }).await?` and `update!(post { ..input }).await?` (`mut post`) from a `fills = Post` input,
+  `create!(Post { title: "a", body: "b" }).await?`, `update!(post { title: "c" }).await?`, `post.delete().await?`.
+- Time: laravel::now() is a ZonedDateTime (not Copy); `let at: Timestamp = laravel::now().timestamp();` is Copy.
+  create!/update! take laravel::now() directly. A stored value loses nanoseconds: never compare it with `at` for equality.
+- Status: `laravel::Result<Created<PostResource>>` with `Ok(Created(post.into()))` is 201 JSON, `Ok(NoContent)` 204;
+  refuse with `Err(laravel::abort(403))`.
+- Factories return a Result; tests unwrap it: `let post = create!(Post::factory() { title: "a" }).await.unwrap();`,
+  `let posts = Post::factory().count(3).create().await.unwrap();` (Vec).
+- Tests: `app.get(format!("/api/posts/{}", post.id)).await` (no & before format!: clippy), then `.assert_ok()`, `.assert_created()`,
+  `.assert_no_content()`, `.assert_unauthorized()`, `.assert_forbidden()`, `.assert_not_found()`,
+  `.assert_unprocessable().assert_invalid(&["title"])` (422 with an error for each named field),
+  `.assert_json_path("data.0.title", "a")`, `.assert_json_count_at("data", 4)`, `.assert_json_missing_path("password")`.
+- Test database: `app.assert_database_has("posts", json!({ "title": "a" })).await`, `assert_database_missing` (same arguments),
+  `app.assert_database_count("posts", 3).await`, `app.assert_database_empty("posts").await`.""",
     ),
 }
 
@@ -775,6 +802,21 @@ def _backend_text(text: str) -> str:
         for php, rust in _RUST_WORDS:
             text = text.replace(php, rust)
     return text
+
+
+def _utc_today() -> str:
+    """Today's UTC date, YYYY-MM-DD."""
+    return datetime.now(timezone.utc).date().isoformat()
+
+
+def _today_line(scope: str) -> str:
+    """The date a Rust migration's file name needs; "" for PHP and the frontend scope.
+
+    User prompt only, after CACHE_BREAK: the cached prompt prefixes stay the same from day to day.
+    """
+    if scope == "frontend" or backend_preset.current().key != "rust":
+        return ""
+    return f"\nToday is {_utc_today()} (UTC)."
 
 
 # ── System prompt composition ──────────────────────────────────────────────────
@@ -952,7 +994,7 @@ def _coding_system_prompt(
     sections.append(_layout_block(layout, layout.get("spa_versions") or {}))
     sections.append(_CODING_STANDARDS)
     if scope != "frontend":
-        sections += [_bp().standards, _bp().seeder_removal]
+        sections += [text for text in (_bp().standards, _bp().core_apis, _bp().seeder_removal) if text]
         if layout.get("domain_repositories"):
             sections.append(_DOMAIN_REPOSITORIES_STANDARDS)
     if scope != "backend" and spa:
@@ -1312,7 +1354,7 @@ GitLab Issue #{issue_id}: {subject}
 Line 1 of the plan, alone: {_SCOPE_DECLARATION[scope]}.
 Then a numbered implementation plan covering:
 {structure}
-
+{_today_line(scope)}
 Write the plan now. No code, no preamble.\
 """,
     }
@@ -1442,7 +1484,7 @@ Implement the approved plan above:
   removal using DELETE directives. A file outside TASK SCOPE stays out even when the plan lists it.
 - Files must be complete and immediately deployable.
 {_fp().code_test_fullstack if scope == "fullstack" else _backend_text(_CODE_TEST_INSTRUCTIONS[scope])}
-{_backend_text(_CODE_REPOSITORY_RULE[scope])}\
+{_backend_text(_CODE_REPOSITORY_RULE[scope])}{_today_line(scope)}\
 """,
     }
     user_prompt = "".join(sections.values())
