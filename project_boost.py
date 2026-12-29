@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 import project_layout
+import backend_preset
 import frontend_preset
 from docker_runner import DockerRunner
 from project_layout import LayoutError
@@ -835,6 +836,9 @@ def run_boost(root: Path, record: dict, llm, progress: Callable[[str], None] = l
 
 
 def _boost(root: Path, record: dict, llm: _RecordingLLM, progress: Callable[[str], None]) -> dict:
+    if backend_preset.current().key == "rust":
+        raise BoostError("Laravel Boost is a PHP package; a Laravel for Rust project keeps its conventions "
+                         "in AGENTS.md and .agents/skills")
     layout = record["layout"]
     if layout["backend"] is None:
         raise BoostError("greenfield project: nothing to boost until the first scaffold is merged and pulled")

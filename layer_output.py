@@ -70,6 +70,13 @@ _NOISE_RE = re.compile(
         | >?\ *@php\ artisan\ package:discover.*
         | \ *INFO\ +Discovering\ packages\.?
         | \ *[a-z0-9._-]+/[a-z0-9._-]+\ [\ .]*DONE.*
+        # ── cargo ─────────────────────────────────────────────────────────
+        # Cargo's exact forms only: a test may print "Downloading invoice 42 failed".
+        | \ *(?:Compiling|Checking|Adding|Downloaded)\ [\w-]+\ v\d+\.\d+\.\d+[\w.+-]*(?:\ \(.*\))?
+        | \ *Downloading\ crates\ \.\.\.
+        | \ *Downloaded\ \d+\ crates?\ \(.*
+        | \ *Updating\ crates\.io\ index
+        | \ *Locking\ \d+\ packages?\ to\ .*\ compatible\ versions?
         )\s*$""",
     re.VERBOSE,
 )

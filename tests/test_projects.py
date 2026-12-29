@@ -57,6 +57,7 @@ NESTI_APP_MODE=spa
 """ % (GITHUB_TOKEN, SHOP)
 SHOP_ID, API_ID, GONE_ID = "github.com/acme/shop", "gitlab.example.com/acme/api", "github.com/acme/gone"
 UP = ["docker", "compose", "up", "-d", "--no-build", "--force-recreate", "nesti-orchestrator", "nesti-mcp", "nesti-stats"]
+BUILD = ["docker", "compose", "--profile", "rust", "build", "nesti-sandbox-rust"]
 
 
 def check(condition, message):
@@ -67,11 +68,14 @@ def check(condition, message):
 
 
 class FakeDocker:
-    """Records argv; answers `redis-cli --scan` from ``claims`` and Compose with ``up_exit``."""
+    """Records argv; answers `redis-cli --scan` from ``claims`` and Compose with ``up_exit`` / ``build_exit``."""
 
-    def __init__(self, claims=(), redis_exit=0, up_exit=0, claims_after_up=()):
+    def __init__(self, claims=(), redis_exit=0, up_exit=0, claims_after_up=(), build_exit=0, claims_after_build=(),
+                 during_build=lambda: None):
         self.calls, self.claims, self.redis_exit, self.up_exit = [], list(claims), redis_exit, up_exit
         self.claims_after_up = list(claims_after_up)
+        self.build_exit, self.claims_after_build, self.env_at_build = build_exit, list(claims_after_build), None
+        self.during_build = during_build
 
     def __call__(self, argv, cwd=None, env=None, timeout=None, stream=False, merge_output=False):
         self.calls.append((list(argv), cwd))
@@ -80,6 +84,11 @@ class FakeDocker:
                 return self.redis_exit, "Error response from daemon: No such container: nesti-redis"
             prefix = argv[-1][:-1]
             return 0, "".join(key + "\n" for key in self.claims if key.startswith(prefix))
+        if "build" in argv:
+            self.env_at_build = env_text()
+            self.claims += self.claims_after_build
+            self.during_build()
+            return self.build_exit, ""
         if "up" in argv:
             self.claims += self.claims_after_up
             return self.up_exit, ""
@@ -87,6 +96,9 @@ class FakeDocker:
 
     def ups(self):
         return [(argv, cwd) for argv, cwd in self.calls if "up" in argv]
+
+    def builds(self):
+        return [(argv, cwd) for argv, cwd in self.calls if "build" in argv]
 
     def scans(self):
         return [argv[-1] for argv, _ in self.calls if "redis-cli" in argv]
@@ -146,10 +158,12 @@ check(stamp and registry()[SHOP_ID]["last_orchestrated"] == stamp,
       "an orchestrated claim sets last orchestrated; a menu refresh keeps it")
 check(npj.from_env({"NESTI_GITLAB_URL": "https://gitlab.example.com/", "NESTI_GITLAB_REPOSITORY": "grp/sub/app"})
       == {"forge": "gitlab", "url": "https://gitlab.example.com", "repository": "grp/sub/app", "branch": "main",
-          "path": "", "app_mode": "spa", "frontend": "primevue"}
+          "path": "", "backend": "php", "app_mode": "spa", "frontend": "primevue"}
       and npj.from_env({"NESTI_FORGE": "bitbucket", "NESTI_GITHUB_REPOSITORY": "a/b"}) is None
       and npj.from_env({"NESTI_FORGE": "gitlab", "NESTI_GITLAB_REPOSITORY": "a/b"}) is None,
       "from_env follows forge.py's defaults (unset forge = gitlab) and refuses an incomplete project")
+check(npj.from_env({"NESTI_GITHUB_REPOSITORY": "a/b", "NESTI_FORGE": "github", "NESTI_BACKEND": " Rust "})["backend"] == "rust",
+      "from_env reads NESTI_BACKEND as the orchestrator does (trimmed, any case)")
 check(not npj.token_set({"NESTI_GITLAB_TOKEN": "your_gitlab_personal_access_token_here"}, "gitlab")
       and not npj.token_set({"NESTI_GITLAB_TOKEN": "  "}, "gitlab") and npj.token_set({"NESTI_GITHUB_TOKEN": "x"}, "github"),
       "a placeholder or blank token counts as not set")
@@ -166,6 +180,9 @@ rows = {row["identity"]: row for row in json.loads(out)}
 check(rows[SHOP_ID]["current"] and rows[SHOP_ID]["token_set"] and not rows[API_ID]["token_set"]
       and rows[GONE_ID]["missing"] and GITHUB_TOKEN not in out,
       "--json rows carry current, missing and token_set, never a token")
+check("backend" not in json.dumps(registry()[API_ID]) and rows[API_ID]["backend"] == "php"
+      and "  backend:        php\n" in run("show", API_ID)[1],
+      "an entry recorded before the backend setting reads as php")
 code, out, _ = run("show", "GitHub.com/Acme/Shop")
 check(code == 0 and "token:          set (NESTI_GITHUB_TOKEN)" in out and "local path:     %s\n" % SHOP in out
       and GITHUB_TOKEN not in out,
@@ -189,7 +206,7 @@ invalid = [
     (API_ID, "url", "ftp://gitlab.example.com"), (API_ID, "url", "https://$HOST"), (API_ID, "branch", "-x"),
     (API_ID, "path", "relative/dir"), (API_ID, "path", str(BASE / "missing")), (API_ID, "path", str(a_file)),
     (API_ID, "path", str(link)), (API_ID, "app_mode", "web"), (API_ID, "frontend", "svelte"),
-    (API_ID, "branch", "ma'in"), (API_ID, "token", "x"),
+    (API_ID, "branch", "ma'in"), (API_ID, "token", "x"), (API_ID, "backend", "go"),
 ]
 for project, field, value in invalid:
     reset()
@@ -228,7 +245,8 @@ check(code == 0 and registry()["github.example.com/acme/gone"]["api_url"] == "ht
 reset()
 docker = FakeDocker()
 code, out, err = run("set", SHOP_ID, "path", str(API) + "/", "--yes", docker=docker)
-expected = ENV_TEXT.replace("NESTI_PROJECT_PATH=%s" % SHOP, "NESTI_PROJECT_PATH=%s" % API) + "NESTI_FRONTEND=primevue\n"
+expected = (ENV_TEXT.replace("NESTI_PROJECT_PATH=%s" % SHOP, "NESTI_PROJECT_PATH=%s" % API)
+            + "NESTI_BACKEND=php\nNESTI_FRONTEND=primevue\n")
 check(code == 0 and env_text() == expected and stat.S_IMODE(os.stat(str(ENV_FILE)).st_mode) == 0o600,
       "editing the current project rewrites its .env key in place, appends a missing key, keeps comments and mode")
 check(docker.scans() == ["nesti:claim:github.com/acme/shop:*"] and docker.ups() == [(UP, str(ROOT))]
@@ -258,7 +276,8 @@ check(env["NESTI_GITHUB_REPOSITORY"] == "Acme/Shop" and env["NESTI_GITHUB_TOKEN"
       and env["NESTI_GITLAB_USE_SSH"] == "true" and env["NESTI_GIT_AUTHOR_NAME"] == "Nesti developer"
       and "# Nesti settings – comments and order stay\n" in env_text(),
       "the other forge's keys, tokens, server settings and comments stay as they were")
-check(docker.ups() == [(UP, str(ROOT))] and docker.scans() == ["nesti:claim:github.com/acme/shop:*"] * 2
+check(docker.ups() == [(UP, str(ROOT))] and not docker.builds()
+      and docker.scans() == ["nesti:claim:github.com/acme/shop:*"] * 2
       and "NESTI_GITLAB_TOKEN is not set" in err and "Nesti now works on %s" % API_ID in out,
       "the switch checks the old project's claims, recreates, re-checks and warns about the missing token")
 code, out, _ = run("list")
@@ -295,6 +314,78 @@ reset()
 code, _, err = run("switch", API_ID, "--yes", docker=FakeDocker(up_exit=1))
 check(code == 1 and "docker compose up failed" in err and npj._env(str(ROOT))["NESTI_FORGE"] == "gitlab",
       "a failed recreate is an error naming the .env already written")
+
+# ── Rust backend ──────────────────────────────────────────────────────────
+print("\n── Rust backend ──")
+for label, args in (("switching to a Rust project", ("switch", API_ID)),
+                    ("setting the current project's backend to rust", ("set", SHOP_ID, "backend", "rust"))):
+    reset()
+    if args[0] == "switch":
+        code, _, _ = run("set", API_ID, "backend", "rust")
+        check(code == 0 and registry()[API_ID]["backend"] == "rust", "set backend rust is saved for another project")
+    before = (env_text(), REGISTRY.read_bytes())
+    docker = FakeDocker()
+    code, _, _ = run(*args, "--yes", docker=docker)
+    check(code == 0 and docker.builds() == [(BUILD, str(ROOT))] and docker.env_at_build == before[0]
+          and docker.ups() == [(UP, str(ROOT))] and docker.calls.index((BUILD, str(ROOT))) < docker.calls.index((UP, str(ROOT)))
+          and npj._env(str(ROOT))["NESTI_BACKEND"] == "rust",
+          "%s builds its sandbox image, then writes .env and recreates" % label)
+    for reason, docker, needle in (
+            ("a failed build", FakeDocker(build_exit=1), "building nesti-sandbox-rust failed"),
+            ("an issue claimed during the build", FakeDocker(claims_after_build=["nesti:claim:%s:9" % SHOP_ID]),
+             "issue #9")):
+        ENV_FILE.write_text(before[0], encoding="utf-8")
+        REGISTRY.write_bytes(before[1])
+        code, _, err = run(*args, "--yes", docker=docker)
+        check(code == 1 and needle in err and (env_text(), REGISTRY.read_bytes()) == before and docker.builds()
+              and not docker.ups(), "%s is refused after %s and changes nothing" % (label, reason))
+
+
+def other_terminal():
+    """While the image builds: an issue is claimed and finished, and another terminal edits both projects."""
+    npj.record(str(REGISTRY), npj._env(str(ROOT)), orchestrated=True)
+    for project in (API_ID, SHOP_ID):
+        check(run("set", project, "branch", "develop", "--yes")[0] == 0, "(edit of %s during the build)" % project)
+
+
+def renamed_meanwhile():
+    check(run("set", SHOP_ID, "repository", "acme/shop-v2", "--yes")[0] == 0, "(current project renamed during the build)")
+
+
+for args, branch_key in ((("switch", API_ID), "NESTI_GITLAB_DEFAULT_BRANCH"),
+                         (("set", SHOP_ID, "backend", "rust"), "NESTI_GITHUB_DEFAULT_BRANCH")):
+    reset()
+    run("set", API_ID, "backend", "rust")
+    docker = FakeDocker(during_build=other_terminal)
+    code, _, _ = run(*args, "--yes", docker=docker)
+    env, saved = npj._env(str(ROOT)), registry()
+    check(code == 0 and env["NESTI_BACKEND"] == "rust" and env[branch_key] == "develop"
+          and saved[API_ID]["branch"] == saved[SHOP_ID]["branch"] == "develop"
+          and saved[SHOP_ID]["last_orchestrated"] > "2026-12-17T08:00:00Z",
+          "%s keeps the claim and the edits recorded during its image build, in the registry and .env" % args[0])
+    reset()
+    run("set", API_ID, "backend", "rust")
+    docker = FakeDocker(during_build=renamed_meanwhile)
+    code, _, err = run(*args, "--yes", docker=docker)
+    check(code == 1 and "changed during the build" in err and not docker.ups()
+          and npj._env(str(ROOT))["NESTI_GITHUB_REPOSITORY"] == "acme/shop-v2" and "github.com/acme/shop-v2" in registry(),
+          "%s is refused when the current project changed during its image build" % args[0])
+
+
+class EditingTerminal(Terminal):
+    """Another terminal sets the target's backend to rust while the question is open."""
+
+    def readline(self, *args):
+        run("set", API_ID, "backend", "rust")
+        return super().readline(*args)
+
+
+reset()
+before, docker = env_text(), FakeDocker()
+code, _, err = run("switch", API_ID, docker=docker, stdin=EditingTerminal("y\n"))
+check(code == 1 and "backend of %s changed meanwhile" % API_ID in err and env_text() == before
+      and registry()[API_ID]["backend"] == "rust" and not docker.builds() and not docker.ups(),
+      "a switch never writes rust into .env without having built its image")
 
 # ── Windows paths ─────────────────────────────────────────────────────────
 print("\n── Windows paths ──")

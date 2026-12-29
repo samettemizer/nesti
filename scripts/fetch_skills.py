@@ -1,4 +1,4 @@
-"""Fetch and vendor the PrimeVue + Mantine + Laravel skill corpus into ``skills/``.
+"""Fetch and vendor the PrimeVue + Mantine + Laravel + Laravel for Rust skill corpus into ``skills/``.
 
 Produces (paths relative to the output directory, default ``skills/``)::
 
@@ -7,6 +7,8 @@ Produces (paths relative to the output directory, default ``skills/``)::
     mantine/<slug>.md           one markdown file per Mantine component (Props table moved up)
     mantine/pages/<slug>.md     the Mantine package, guide, theming and styles pages
     laravel/<topic>.md          one markdown file per Laravel documentation topic
+    laravel-rust/<topic>.md     one markdown file per Laravel for Rust documentation topic
+    laravel-rust/skills/<name>.md  the Laravel for Rust skeleton's official agent skills
     registry.json               machine-readable index consumed by ``skill_catalog.py``
 
 and indexes, without ever writing them, the hand-maintained
@@ -15,9 +17,9 @@ and indexes, without ever writing them, the hand-maintained
 The corpus is tracked in git (never ``.gitignore``d). Run once and commit::
 
     python scripts/fetch_skills.py [--out skills] [--laravel-branch 13.x]
-                                   [--only primevue|mantine|laravel|practices]
+                                   [--only primevue|mantine|laravel|laravel-rust|practices]
 
-``primevue``, ``mantine`` and ``laravel`` come over the network. ``practices``
+All corpora but ``practices`` come over the network. ``practices``
 (and the Mantine pattern/practice rows) are re-scanned from ``skills/practices/``
 on every run, so the registry is rewritten whole without ever dropping a
 section; ``--only practices`` is the offline refresh after a practice document
@@ -52,7 +54,8 @@ import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import skill_concepts  # noqa: E402  (repo root on sys.path above)
+import backend_preset  # noqa: E402  (repo root on sys.path above)
+import skill_concepts  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -230,6 +233,79 @@ LARAVEL_TOPICS = [
     ("images", ["image manipulation", "resize image", "thumbnail", "image upload"]),
     ("precognition", ["precognition", "live validation"]),
     ("ai-sdk", ["laravel ai", "ai sdk", "embedding", "vector store", "reranking", "llm agent"]),
+]
+
+# ── Laravel for Rust ─────────────────────────────────────────────────────────
+LARAVEL_RUST_VERSION = "v" + backend_preset.RUST_RELEASE
+LARAVEL_RUST_SOURCE_PATTERN = "https://raw.githubusercontent.com/laravel/rust-framework/{branch}/docs/{topic}.md"
+LARAVEL_RUST_LICENSE_PATTERN = "https://raw.githubusercontent.com/laravel/rust-framework/{branch}/LICENSE.md"
+LARAVEL_RUST_SKILL_PATTERN = "https://raw.githubusercontent.com/laravel/rust/{branch}/.agents/skills/{name}/SKILL.md"
+# Ordered ``(topic, LARAVEL_TOPICS entries whose triggers it takes, extra triggers)``.
+_LARAVEL_RUST_TOPIC_SOURCES = [
+    ("migrations", ["migrations"], ["schema builder"]),
+    ("schema", ["migrations"], []),
+    ("seeding", ["seeding"], []),
+    ("factories", ["eloquent-factories"], []),
+    ("models", ["eloquent"], ["struct"]),
+    ("model-relationships", ["eloquent-relationships"], ["has_many", "belongs_to"]),
+    ("validation", ["validation"], []),
+    ("handlers", ["controllers"], ["handler"]),
+    ("routing", ["routing"], []),
+    ("requests", ["requests"], []),
+    ("responses", ["responses", "eloquent-resources"], []),
+    ("middleware", ["middleware"], []),
+    ("authentication", ["authentication"], []),
+    ("api-authentication", ["sanctum"], ["personal access token", "bearer"]),
+    ("authorization", ["authorization"], []),
+    ("testing", ["testing", "database-testing", "http-tests"], ["cargo test"]),
+    ("console", ["artisan"], []),
+    ("structure", ["structure"], []),
+    ("database", ["database"], []),
+    ("queries", ["queries"], []),
+    ("pagination", ["pagination"], []),
+    ("errors", ["errors"], []),
+    ("filesystem", ["filesystem"], []),
+    ("cache", ["cache"], []),
+    ("queues", ["queues"], []),
+    ("events", ["events"], []),
+    ("notifications", ["notifications"], []),
+    ("mail", ["mail"], []),
+    ("localization", ["localization"], []),
+    ("session", ["session"], []),
+    ("csrf", ["csrf"], []),
+    ("passwords", ["passwords"], []),
+    ("verification", ["verification"], []),
+    ("two-factor-authentication", [], ["two-factor", "2fa", "totp"]),
+    ("hashing", ["hashing"], []),
+    ("encryption", ["encryption"], []),
+    ("rate-limiting", ["rate-limiting"], []),
+    ("http-client", ["http-client"], []),
+    ("scheduling", ["scheduling"], []),
+    ("container", ["container"], []),
+    ("configuration", ["configuration"], []),
+    ("strings", ["strings"], []),
+    ("time", [], ["timestamp", "timezone", "date range"]),
+    ("urls", ["urls"], []),
+    ("broadcasting", ["broadcasting"], []),
+    ("websockets", [], ["websocket", "reverb"]),
+    ("redis", ["redis"], []),
+    ("logging", ["logging"], []),
+    ("search", ["scout"], []),
+    ("social-login", ["socialite"], []),
+    ("feature-flags", [], ["feature flag"]),
+    ("workflows", [], ["durable workflow", "workflow"]),
+    ("tasks", [], ["background task", "concurrency"]),
+    ("ai", ["ai-sdk"], []),
+]
+# Ordered ``(skill, replaced practice slug or "", triggers)``; a replacing skill takes
+# the replaced practice's triggers.
+LARAVEL_RUST_SKILLS = [
+    ("testing-laravel-rust-apps", "tdd", []),
+    ("auth-and-authorization", "senior-security", []),
+    ("writing-laravel-rust-apps", "", ["handler", "endpoint", "api route", "crud"]),
+    ("database-and-models", "", ["model", "migration", "table", "relationship"]),
+    ("validation-and-input", "", ["validation", "form", "input"]),
+    ("queues-and-workflows", "", ["queue", "job", "workflow", "schedule"]),
 ]
 
 # ── Practices ────────────────────────────────────────────────────────────────
@@ -653,6 +729,70 @@ def fetch_laravel(
     return topics, failures
 
 
+def fetch_laravel_rust(
+    session: requests.Session, out_dir: Path
+) -> tuple[list[dict], list[dict], list[str]]:
+    """Fetch the Laravel for Rust docs, licence and agent skills; return ``(topics, practices, failures)``."""
+    topics: list[dict] = []
+    practices: list[dict] = []
+    failures: list[str] = []
+    branch = LARAVEL_RUST_VERSION
+    (out_dir / "laravel-rust" / "skills").mkdir(parents=True, exist_ok=True)
+
+    response = _fetch(session, LARAVEL_RUST_LICENSE_PATTERN.format(branch=branch))
+    if response.status_code == 200:
+        (out_dir / "laravel-rust" / "LICENSE.md").write_bytes(response.content)
+    else:
+        logger.error("laravel-rust licence returned HTTP %s", response.status_code)
+        failures.append(f"laravel-rust licence (HTTP {response.status_code})")
+
+    laravel_triggers = dict(LARAVEL_TOPICS)
+    for topic, sources, extra in _LARAVEL_RUST_TOPIC_SOURCES:
+        response = _fetch(session, LARAVEL_RUST_SOURCE_PATTERN.format(branch=branch, topic=topic))
+        if response.status_code != 200:
+            logger.error("laravel-rust topic %s returned HTTP %s", topic, response.status_code)
+            failures.append(f"laravel-rust topic {topic} (HTTP {response.status_code})")
+            continue
+        rel = f"laravel-rust/{topic}.md"
+        (out_dir / rel).write_bytes(response.content)
+        topics.append(
+            {
+                "topic": topic,
+                "title": _first_heading(response.text) or topic.replace("-", " ").title(),
+                "triggers": _dedupe([t for source in sources for t in laravel_triggers[source]] + extra),
+                "path": rel,
+                "chars": len(response.content),
+                "branch": branch,
+            }
+        )
+        logger.info("laravel-rust %-24s -> %s (%d bytes)", topic, rel, len(response.content))
+
+    practice_triggers = {document["slug"]: document["triggers"] for document in scan_practices(out_dir)}
+    for name, replaces, triggers in LARAVEL_RUST_SKILLS:
+        url = LARAVEL_RUST_SKILL_PATTERN.format(branch=branch, name=name)
+        response = _fetch(session, url)
+        if response.status_code != 200:
+            logger.error("laravel-rust skill %s returned HTTP %s", name, response.status_code)
+            failures.append(f"laravel-rust skill {name} (HTTP {response.status_code})")
+            continue
+        rel = f"laravel-rust/skills/{name}.md"
+        (out_dir / rel).write_bytes(response.content)
+        _, body = _split_front_matter(response.text)
+        practices.append(
+            {
+                "slug": name,
+                "title": _first_heading(body) or name.replace("-", " ").title(),
+                "url": url,
+                "triggers": list(practice_triggers.get(replaces, triggers)),
+                "path": rel,
+                "chars": len(response.content),
+                "replaces": replaces,
+            }
+        )
+        logger.info("laravel-rust skill %-26s -> %s (%d bytes)", name, rel, len(response.content))
+    return topics, practices, failures
+
+
 def _split_front_matter(text: str) -> tuple[dict[str, str], str]:
     """Split a leading ``---`` block into a flat ``key: value`` map plus the body.
 
@@ -768,6 +908,7 @@ def _print_summary(
     primevue_section: dict,
     mantine_section: dict,
     laravel_section: dict,
+    laravel_rust_section: dict,
     practices_section: dict,
     skipped: list[dict],
 ) -> None:
@@ -778,6 +919,8 @@ def _print_summary(
     mantine_pages = mantine_section.get("pages", [])
     mantine_practices = mantine_section.get("practices", [])
     topics = laravel_section.get("topics", [])
+    rust_topics = laravel_rust_section.get("topics", [])
+    rust_practices = laravel_rust_section.get("practices", [])
     practices = practices_section.get("documents", [])
     rows = [
         ("primevue components", len(components), sum(c["chars"] for c in components)),
@@ -785,6 +928,8 @@ def _print_summary(
         ("mantine components", len(mantine_components), sum(c["chars"] for c in mantine_components)),
         ("mantine pages", len(mantine_pages), sum(p["chars"] for p in mantine_pages)),
         ("laravel topics", len(topics), sum(t["chars"] for t in topics)),
+        ("laravel-rust topics", len(rust_topics), sum(t["chars"] for t in rust_topics)),
+        ("laravel-rust skills", len(rust_practices), sum(p["chars"] for p in rust_practices)),
         ("practice documents", len(practices), sum(p["chars"] for p in practices)),
         ("mantine practice documents", len(mantine_practices), sum(p["chars"] for p in mantine_practices)),
     ]
@@ -809,13 +954,13 @@ def _print_summary(
 def main(argv: list[str] | None = None) -> int:
     """Fetch the corpus, write ``registry.json``, print the summary, return the exit code."""
     parser = argparse.ArgumentParser(
-        description="Vendor the PrimeVue + Mantine + Laravel skill corpus into skills/."
+        description="Vendor the PrimeVue + Mantine + Laravel + Laravel for Rust skill corpus into skills/."
     )
     parser.add_argument("--out", default="skills", help="output directory (default: skills)")
     parser.add_argument("--laravel-branch", default="13.x", help="Laravel docs branch (default: 13.x)")
     parser.add_argument(
         "--only",
-        choices=["primevue", "mantine", "laravel", "practices"],
+        choices=["primevue", "mantine", "laravel", "laravel-rust", "practices"],
         help="refresh only one corpus (practices: offline re-index of the hand-maintained docs)",
     )
     args = parser.parse_args(argv)
@@ -896,11 +1041,32 @@ def main(argv: list[str] | None = None) -> int:
             },
         )
 
+    if args.only in (None, "laravel-rust"):
+        rust_topics, rust_practices, rust_failures = fetch_laravel_rust(session, out_dir)
+        failures += rust_failures
+        laravel_rust_section = {
+            "branch": LARAVEL_RUST_VERSION,
+            "source_pattern": LARAVEL_RUST_SOURCE_PATTERN,
+            "topics": rust_topics,
+            "practices": rust_practices,
+        }
+    else:
+        laravel_rust_section = existing.get(
+            "laravel-rust",
+            {
+                "branch": LARAVEL_RUST_VERSION,
+                "source_pattern": LARAVEL_RUST_SOURCE_PATTERN,
+                "topics": [],
+                "practices": [],
+            },
+        )
+
     registry = {
         "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "primevue": primevue_section,
         "mantine": mantine_section,
         "laravel": laravel_section,
+        "laravel-rust": laravel_rust_section,
         "practices": practices_section,
     }
     registry_path = out_dir / "registry.json"
@@ -909,7 +1075,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     logger.info("wrote %s", registry_path)
 
-    _print_summary(primevue_section, mantine_section, laravel_section, practices_section, skipped)
+    _print_summary(
+        primevue_section, mantine_section, laravel_section, laravel_rust_section, practices_section, skipped
+    )
 
     if failures:
         logger.error("%d fetch failure(s):", len(failures))

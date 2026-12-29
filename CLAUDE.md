@@ -2,8 +2,8 @@
 
 Nesti is an autonomous orchestrator: a developer opens an English GitLab issue
 with the opt-in label (`NESTI_ISSUE_LABEL`, default `nesti`) and the LangGraph
-pipeline drives it to a **Laravel 13 + PrimeVue 5 or React + Mantine 9** Merge Request — planning and
-coding through an operator-ordered LLM cascade, then gating on PHPUnit → OpenAPI →
+pipeline drives it to a **Laravel 13 or Laravel for Rust + PrimeVue 5 or React + Mantine 9** Merge Request — planning and
+coding through an operator-ordered LLM cascade, then gating on PHPUnit (`cargo test` for Rust) → OpenAPI →
 Vitest → Playwright in ephemeral Docker sandboxes. `nesti-mcp` exposes the same
 tool layer to MCP clients alongside the orchestrator and makes no LLM calls. An
 issue may be backend, frontend or both; Nesti is not a PHP-only orchestrator.
@@ -20,7 +20,7 @@ lives in the `issue_create` MCP tool description.
 ## Module Map
 
 ```
-main.py, task_engine.py      entry point (--loop / single run) → graph.invoke(); main validates NESTI_APP_MODE + NESTI_FRONTEND;
+main.py, task_engine.py      entry point (--loop / single run) → graph.invoke(); main validates NESTI_APP_MODE, NESTI_FRONTEND + NESTI_BACKEND;
                              the engine holds the project's orchestrator lease before every poll (else standby / single run
                              exits 1), main closes it on exit (SIGTERM → SystemExit(143))
 graph/state.py               IssueState, the data contract between nodes
@@ -46,6 +46,7 @@ run_claims.py                the orchestrator's own issue locks (nesti:claim:{ho
                              no in-memory fallback
 docker_runner.py             PHP sandbox (+ postgres:15 sidecar when phpunit.xml declares pgsql),
                              OpenAPI export, bootstrap, Boost application facts, FILE-block writer
+rust_runner.py               RustRunner(DockerRunner): cargo fmt + clippy + test (+ postgres:18-alpine sidecar), scaffold copy
 frontend_runner.py           Vitest + Playwright sandboxes
 gitlab_issues_client.py      issue intake + label lock; gitlab_client.py: repo + MR
 github_issues_client.py      GitHub counterpart (NESTI_FORGE=github): labels only via POST/DELETE …/labels,
@@ -70,8 +71,11 @@ code_skeleton.py             tree-sitter PHP skeleton of the unnamed example Fea
 telegram_notifier.py         fire-and-forget alerts
 frontend_preset.py           NESTI_FRONTEND preset (primevue | react-mantine; empty = primevue): frontend literals
                              + template dirs, current() per call; an unknown value raises ValueError
+backend_preset.py            NESTI_BACKEND preset (php | rust; empty = php): backend literals, current() per call; detect(folder)
+                             names an app's kind; RUST_RELEASE
 project_layout.py            NESTI_PROJECT_PATH backend/SPA layout → state/layout.json; clone_layout for the pipeline;
-                             website refusal (Vite framework plugin, Inertia/Livewire, Blade pages) → UnsupportedProjectError;
+                             website refusal (Vite framework plugin, Inertia/Livewire, Blade or Rust pages) → UnsupportedProjectError;
+                             a backend of the other NESTI_BACKEND kind → LayoutError naming the `nesti /project set` command;
                              app_mode(): NESTI_APP_MODE api|spa
 project_boost.py             `nesti /boost`: Laravel Boost infer-conventions → <project>/.omp rules + skills
 architecture_view.py         `nesti /arch`: offline Plotly page state/architecture.html
@@ -108,11 +112,13 @@ scripts/                     oauth.py (`nesti` CLI), nesti (host launcher), fetc
                              claim of the current project exists or the target's folder is missing
                              nesti_update.py: host `nesti update [--check]` (Python 3.6+ stdlib) → ff-only to the latest
                              GitHub Release tag, then rebuild/restart/.venv; launcher notice cached in state/update-check.json
-skills/, templates/          vendored doc corpus (primevue/mantine/laravel/practices),
-                             bootstrap templates (laravel/, frontend/<preset>/{starter,topup,auth-profile}/),
+skills/, templates/          vendored doc corpus (primevue/mantine/laravel/laravel-rust/practices),
+                             bootstrap templates (laravel/, laravel-rust/{scaffold,starter}/,
+                             frontend/<preset>/{starter,topup,auth-profile}/),
                              frontend/<preset>/boost/ SPA discovery skill
 tests/test_graph_smoke.py    offline regression net (.venv/bin/python tests/test_graph_smoke.py)
 test_live_laravel.py         opt-in real-container proof (Docker + network)
+test_live_rust.py            the same for a Laravel for Rust backend
 ```
 
 ---
@@ -121,8 +127,8 @@ test_live_laravel.py         opt-in real-container proof (Docker + network)
 
 1. **Schema changes go into NEW migrations** under `database/migrations`. Never
    edit, rename, or delete a migration that already exists in the repository.
-2. **Every migration implements both `up()` and `down()`**; `down()` reverses
-   `up()` exactly.
+2. **Every PHP migration implements both `up()` and `down()`**; `down()` reverses
+   `up()` exactly. Rust migrations are forward-only (`migrate` only).
 3. **Use the Schema builder / Blueprint API only.** No raw DDL (`DB::statement`
    with `CREATE`, `ALTER`, `DROP`): the test suite runs on SQLite and
    vendor-specific SQL breaks it.
@@ -143,7 +149,8 @@ test_live_laravel.py         opt-in real-container proof (Docker + network)
    non-empty change of documentation files only (`.md`, `.markdown`, `.rst`,
    `.adoc` anywhere; a `.txt` at the repository, backend or SPA root or under a
    `docs` folder, never `requirements*.txt`) runs no layer and goes straight
-   to `commit`.
+   to `commit`. A Rust backend's layer is `cargo test` (after `cargo fmt` and
+   a blocking clippy) in PHPUnit's place; OpenAPI never runs for it.
 6. **Never add direct LLM API calls outside `llm_client.py`.**
 7. **Never make `telegram_notifier.py` raise exceptions** — always fire-and-forget.
 8. **Sandbox containers must never survive their run.** `docker_runner.py` and
@@ -179,7 +186,8 @@ test_live_laravel.py         opt-in real-container proof (Docker + network)
     whenever the frontend layers do not run, unless every written file is
     documentation (rule 5; an empty written list still runs PHPUnit).
     Hard-wiring `detect_stack → phpunit_test`
-    sends every frontend-only issue to permanent failure.
+    sends every frontend-only issue to permanent failure. For a Rust backend
+    the same `run_phpunit` gates `cargo test`.
 18. **Never scan the workspace without pruning** `node_modules` and `vendor`
     (see `rule://frontend-testing`) — a bare `rglob("*.vue")` (or `*.tsx`) misdetects installed
     dependencies as project source from the second attempt onward.
@@ -202,6 +210,11 @@ test_live_laravel.py         opt-in real-container proof (Docker + network)
     `mcr.microsoft.com/playwright:v1.50.0-noble` **plus** an explicit Node 22
     install — the image itself ships Node 20, which `vite`/`vitest` refuse.
     Noble is the Playwright 1.50 base tag; the E2E image runs no PHP.
+    `Dockerfile.sandbox.rust` is `rust:1.100.1-trixie`, its CMD stays
+    byte-identical to `rust_runner._TEST_COMMAND`, and its sidecar is
+    `postgres:18-alpine` (`RustRunner._postgres_image`). The image keeps only
+    prebuilt dependencies: without its final `cargo clean -p webservice`, a
+    project older than the image would pass on the skeleton's own binaries.
 23. **The API surface must stay fully documented.** `tool_openapi_export`
     compares `php artisan scramble:export` output against
     `php artisan route:list --json`. A project with routes under `/api` fails
@@ -228,7 +241,7 @@ test_live_laravel.py         opt-in real-container proof (Docker + network)
     its Vitest setup, `playwright.config.js`, …) into the SPA (an unmodified earlier Nesti
     PrimeVue `vitest.config.js` is upgraded in place), never `routes/**`. A
     `composer.json` without `artisan` is refused outright.
-25. **`skills/primevue/`, `skills/mantine/`, `skills/laravel/` and `skills/registry.json` are
+25. **`skills/primevue/`, `skills/mantine/`, `skills/laravel/`, `skills/laravel-rust/` and `skills/registry.json` are
     generated only by `scripts/fetch_skills.py`** and are committed. Never
     hand-edit a vendored document and never fetch documentation at run time:
     `skill_catalog.select_skills` is deterministic and offline.
@@ -279,7 +292,9 @@ test_live_laravel.py         opt-in real-container proof (Docker + network)
     `livewire/livewire`, or Blade pages rendered by its routes (`Route::view(`,
     or a returned `view(` / `View::make(` / `response()->view(` in a non-API
     route file or under `app/**/Http/Controllers/`; the skeleton's own `welcome`
-    view and views used elsewhere — mail, notifications, PDFs — do not count) —
+    view and views used elsewhere — mail, notifications, PDFs — do not count),
+    or a Rust `src/app.rs`, `src/http/**` or `src/routes/**` that renders an
+    Inertia page or a view (`src/mail` does not count) —
     is refused by `project_layout` (`UnsupportedProjectError`, a `LayoutError`),
     and the greenfield scaffold never produces one. Polling stays on: each
     claimed issue gets one note (`project_layout.UNSUPPORTED_NOTE`, read back)
@@ -369,7 +384,8 @@ test_live_laravel.py         opt-in real-container proof (Docker + network)
     the boolean `domain_focused` only — never as text. `node_detect_domain` logs
     exactly one `SCAFFOLD:` line per greenfield run. A backend requiring
     `stemizer/laravel-domain-repositories` gets its convention in the plan and
-    code prompts — prompts only, never a gate.
+    code prompts — prompts only, never a gate. A Rust backend has one skeleton:
+    it is scaffolded without the question.
 39. **The SPA follows the install-time `NESTI_APP_MODE`, never the issue
     text.** `install.sh` asks it (`api` | `spa`; empty = `spa`; any other value
     stops `main.py` at startup with a configuration error) and, in `spa` mode,
@@ -405,7 +421,12 @@ test_live_laravel.py         opt-in real-container proof (Docker + network)
     The profile shapes the starter kit and the prompts only (a "Backend
     Authentication" section for a non-standard backend), never a gate. A failed
     bootstrap or starter kit pauses the issue with one note (one `BOOTSTRAP:`
-    line) and goes to cleanup; it never returns to the pending pool.
+    line) and goes to cleanup; it never returns to the pending pool. A Rust
+    backend is standard only while every file the starter kit replaces is
+    byte-equal to `templates/laravel-rust/scaffold/`; with the installed starter's
+    sign-in provably unchanged (`_rust_starter_routes`) it is resolved but not
+    standard (the kit would overwrite merged routes). No Rust source is ever text-edited, no LLM
+    is asked, and its prompt section stays empty.
 42. **A reopened issue under an open MR/PR revises that MR/PR, never opens a
     second one.** `node_setup` checks out the issue's `feature/issue-<id>-*`
     branch that has an open MR/PR before reading the layout (one `REVISION:`
@@ -433,6 +454,12 @@ test_live_laravel.py         opt-in real-container proof (Docker + network)
     `OldBrand`/`NewBrand`). Generic words almost every project has — Auth,
     Authentication, Authorization, User(s), Member(s), Role(s), Permission(s),
     Domain, Session and the like — are not covered.
+45. **`NESTI_BACKEND` (`php` | `rust`; empty = `php`) selects the backend at
+    install time**, never the issue text; any other value stops `main.py` at
+    startup. `backend_preset.RUST_RELEASE`, the `LARAVEL_RUST` ARG of
+    `Dockerfile.sandbox.rust` and the `laravel-rust` branch in
+    `skills/registry.json` change together. PHP behaviour and PHP prompt text
+    stay byte-identical (`tests/test_primevue_golden.py`).
 
 ---
 
@@ -456,6 +483,7 @@ test_live_laravel.py         opt-in real-container proof (Docker + network)
 | `graph/nodes.py` | `graph/tools.py` → `scripts/nesti_projects.py` | `tool_project_record()` → `{"success", "result": entry}`: the `.env` project's last-orchestrated time in `state/projects.json`, called by `node_setup` after the verified lock; a failure is logged and never changes the run |
 | `graph/nodes.py` | `graph/tools.py` | `tool_plugin_skills()` → `{"success", "result": [{package, skill, revision, ref, arguments, phases, text}]}` in runtime order; `[]` without `active.json` or bindings; a malformed runtime or unusable enabled binding → `success=False`, which `node_plan` turns into a failed issue; called once per run, `node_code` reuses `plugin_skills` |
 | `graph/nodes.py` | `graph/tools.py` → `github_client.py` | `tool_plugin_pr_ready(pr_number)` → `{"success", "result": [{package, revision, url, reply \| error}]}`, one per enabled subscription to `forge.pr_ready_event()`, read from `active.json` at call time; `[]` (nothing called) on GitLab or without a subscription; the PR is read once from the API (missing identity field → error), each POST is plain `requests`, HMAC-signed with its own `secret_file`, no redirects, no GitHub token, 10 s timeout; `node_commit` calls it after the close attempt and only logs/alerts (html-escaped) per failure — never changes `mr_url`, the issue or cleanup; no retry |
+| `graph/tools.py` | `rust_runner.py` | `RustRunner().run_tests(path)` / `run_bootstrap(path)` → `(bool, str)`; `run_tests` is chosen by `backend_preset.detect(folder)`, else `NESTI_BACKEND`; `run_bootstrap` follows `NESTI_BACKEND` |
 | `graph/tools.py` | `docker_runner.py` | `run_app_facts()` → `(bool, str)` |
 | `graph/tools.py` | `docker_runner.py` | `run_openapi_export()` / `run_bootstrap(repo_path, *, domain_focused=False)` / `run_scramble_install()` → `(bool, str)` |
 | `graph/tools.py` | `frontend_runner.py` | `run_vitest()` / `run_playwright()` → `(bool, str)` |

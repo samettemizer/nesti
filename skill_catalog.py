@@ -12,10 +12,10 @@ Selection is keyword-driven and fully deterministic:
 
 * The frontend preset's component docs (PrimeVue) are matched by word-boundary alias search and ranked by the
   earliest match offset in the issue text.
-* Laravel topics are matched by counting distinct triggers and ranked by hit
-  count (descending).
+* The backend preset's framework topics (Laravel or Laravel for Rust) are matched by
+  counting distinct triggers and ranked by hit count (descending).
 * Practice documents — the curated cross-cutting corpus under
-  ``skills/practices/`` — are matched the same way as Laravel topics and appended
+  ``skills/practices/`` — are matched the same way as framework topics and appended
   last, capped at one document, because API documentation always outranks
   general engineering guidance in the prompt budget.
 
@@ -31,6 +31,7 @@ import string
 from pathlib import Path
 
 from skill_loader import Skill
+import backend_preset
 import frontend_preset
 
 logger = logging.getLogger(__name__)
@@ -76,38 +77,53 @@ def _frontend_section(registry: dict) -> dict:
     return section if isinstance(section, dict) else {}
 
 
-def effective_practices(registry: dict) -> list[dict]:
-    """The practice documents the active frontend preset selects from, in registry order.
+def _backend_section(registry: dict) -> dict:
+    """The registry section of the active backend preset; {} when it is missing."""
+    section = registry.get(backend_preset.current().registry_key) if isinstance(registry, dict) else None
+    return section if isinstance(section, dict) else {}
 
-    A frontend section with its own ``practices`` puts each one in place of the neutral
-    document its ``replaces`` names; those that replace nothing follow the neutral ones.
+
+def _apply_replacements(documents: list[dict], own: object) -> list[dict]:
+    """``documents`` with each ``own`` one in the slot its ``replaces`` names; the others are appended.
+
+    A document that itself replaced another holds that one's slot.
+    """
+    if not isinstance(own, list) or not own:
+        return documents
+    replacements = {str(doc.get("replaces")): doc for doc in own if doc.get("replaces")}
+    slots = [str(doc.get("replaces") or doc.get("slug")) for doc in documents]
+    merged = [replacements.get(slot, doc) for slot, doc in zip(slots, documents)]
+    return merged + [doc for doc in own if doc.get("replaces") not in slots]
+
+
+def effective_practices(registry: dict) -> list[dict]:
+    """The practice documents the active presets select from, in registry order.
+
+    The frontend section's own ``practices`` are applied first, then the backend section's:
+    each one takes the place of the document its ``replaces`` names, or of the frontend
+    document already in that place; those that match nothing follow the others.
     """
     practices = registry.get("practices") if isinstance(registry, dict) else None
     documents = practices.get("documents") if isinstance(practices, dict) else None
     documents = documents if isinstance(documents, list) else []
-    own = _frontend_section(registry).get("practices")
-    if not isinstance(own, list) or not own:
-        return documents
-    replacements = {str(doc.get("replaces")): doc for doc in own if doc.get("replaces")}
-    merged = [replacements.get(str(doc.get("slug")), doc) for doc in documents]
-    return merged + [doc for doc in own if not doc.get("replaces")]
+    documents = _apply_replacements(documents, _frontend_section(registry).get("practices"))
+    return _apply_replacements(documents, _backend_section(registry).get("practices"))
 
 
 def catalog_status() -> dict:
     """Report corpus availability and coarse counts for diagnostics/health checks."""
     registry = load_registry()
     frontend = _frontend_section(registry)
-    laravel = registry.get("laravel") if isinstance(registry, dict) else None
-    laravel = laravel if isinstance(laravel, dict) else {}
+    backend = _backend_section(registry)
     components = frontend.get("components")
-    topics = laravel.get("topics")
+    topics = backend.get("topics")
     return {
         "available": bool(registry),
         "components": len(components) if isinstance(components, list) else 0,
         "topics": len(topics) if isinstance(topics, list) else 0,
         "practices": len(effective_practices(registry)),
         f"{frontend_preset.current().registry_key}_version": str(frontend.get("version", "")),
-        "laravel_branch": str(laravel.get("branch", "")),
+        "laravel_branch": str(backend.get("branch", "")),
     }
 
 
@@ -171,7 +187,7 @@ def _build_url(pattern: str, **kwargs: str) -> str:
 def _strip_front_matter(content: str) -> str:
     """Drop a leading ``---`` metadata block so it never reaches the prompt.
 
-    Only practice documents carry one; no fetched PrimeVue or Laravel document
+    Only practice documents carry one; no fetched component or framework document
     starts with ``---``, so this is a no-op for the official corpus.
     """
     if not content.startswith("---"):
@@ -216,7 +232,7 @@ def select_skills(
     """Select vendored skill docs relevant to ``text`` (deterministic, offline).
 
     Component docs (the frontend preset's) come first, ranked by earliest alias match offset;
-    topic docs (Laravel) follow, ranked by distinct-trigger hit count; practice
+    topic docs (the backend preset's) follow, ranked by distinct-trigger hit count; practice
     docs close the list, ranked the same way and capped hard because they are
     long and generic. Never raises: an empty text, an unavailable registry, or a
     missing document logs a warning where appropriate and yields fewer skills
@@ -231,13 +247,12 @@ def select_skills(
         haystack = text.lower()
 
         frontend = _frontend_section(registry)
-        laravel = registry.get("laravel")
-        laravel = laravel if isinstance(laravel, dict) else {}
+        backend = _backend_section(registry)
 
         component_pattern = frontend.get("source_pattern", "")
-        topic_pattern = laravel.get("source_pattern", "")
+        topic_pattern = backend.get("source_pattern", "")
         components = frontend.get("components") or []
-        topics = laravel.get("topics") or []
+        topics = backend.get("topics") or []
         documents = effective_practices(registry)
 
         # ── Components: earliest alias offset ascending, then registry order ──

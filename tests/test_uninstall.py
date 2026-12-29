@@ -59,7 +59,9 @@ build = {"context": "."}
     "nesti-qdrant": {"image": "qdrant/qdrant:v1.19.1"},
     "nesti-sandbox-php": {"build": build, "image": "${DOCKER_SANDBOX_PHP_IMAGE:-nesti-sandbox-php}"},
     "nesti-sandbox-node": {"build": build, "image": "${DOCKER_SANDBOX_NODE_IMAGE:-nesti-sandbox-node}"},
-    "nesti-sandbox-e2e": {"build": build, "image": "${DOCKER_SANDBOX_E2E_IMAGE:-nesti-sandbox-e2e}"}},
+    "nesti-sandbox-e2e": {"build": build, "image": "${DOCKER_SANDBOX_E2E_IMAGE:-nesti-sandbox-e2e}"},
+    "nesti-sandbox-rust": {"build": build, "profiles": ["rust"],
+                           "image": "${DOCKER_SANDBOX_RUST_IMAGE:-nesti-sandbox-rust}"}},
     "volumes": {"nesti_redis_data": {"name": "nesti_nesti_redis_data", "driver": "local"},
                 "nesti_qdrant_data": {"name": "nesti_nesti_qdrant_data", "driver": "local"},
                 "nesti_antigravity_data": {"name": "nesti_nesti_antigravity_data", "driver": "local"}}}))
@@ -95,7 +97,8 @@ exit 0
 """)
 (FAKEBIN / "docker-compose").write_text("""#!/bin/sh
 echo "compose $* in $(pwd)" >> "$DOCKER_LOG"
-[ "$3" = config ] && cat "$STUB_DIR/config-$(basename "$2").json"
+# Answers only with the rust profile active: uninstall.sh must not rely on Compose listing an inactive one.
+[ "$3" = config ] && [ "$COMPOSE_PROFILES" = rust ] && cat "$STUB_DIR/config-$(basename "$2").json"
 exit 0
 """)
 for stub in ("docker", "docker-compose"):
@@ -104,9 +107,11 @@ for stub in ("docker", "docker-compose"):
 DOCKER_LOG = BASE / "docker.log"
 DOWN = "compose -f docker-compose.yml down in %s" % ROOT
 LOCAL_IMAGES = ("nesti-orchestrator:latest nesti-mcp:latest nesti-sandbox-php:latest nesti-sandbox-node:latest "
+                "nesti-sandbox-rust:latest "
                 "custom-node:latest nesti-pr-reviewer:%s nesti-pr-reviewer:old nesti-plugin-pr-reviewer-worker:latest "
                 "redis:8-alpine redis:7 qdrant/qdrant:v1.19.1 other-app:latest <none>:<none>" % SHA)
 EXPECTED_IMAGES = sorted(["nesti-orchestrator:latest", "nesti-mcp:latest", "nesti-sandbox-php:latest",
+                          "nesti-sandbox-rust:latest",
                           "custom-node:latest", "nesti-pr-reviewer:%s" % SHA, "nesti-pr-reviewer:old",
                           "nesti-plugin-pr-reviewer-worker:latest"])
 FOREIGN_IMAGES = ("redis:8-alpine", "redis:7", "qdrant/qdrant:v1.19.1", "other-app:latest", "nesti-sandbox-node:latest",
@@ -190,13 +195,13 @@ check(code == 0 and removed(log, "volume rm") == EXPECTED_VOLUMES,
       "volume rm of exactly this project's and the plugin's volumes: %s" % removed(log, "volume rm"))
 check("issue history" in out and "OAuth tokens" in out and "documentation index" in out,
       "the volume question explains what the Redis and Qdrant volumes hold")
-check("Images:     7 deleted" in out and "Volumes:    5 deleted" in out, "summary counts the deletions")
+check("Images:     8 deleted" in out and "Volumes:    5 deleted" in out, "summary counts the deletions")
 
 # ---------------------------------------------------------------------------
 print("\n[5] A failing rmi does not stop the others")
 code, out, log = uninstall("y\nn\n", DOCKER_RMI_FAIL="nesti-mcp:latest")
 check(code == 1 and removed(log, "rmi") == EXPECTED_IMAGES and "Could not delete image nesti-mcp:latest" in out
-      and "6 deleted, 1 could not be deleted" in out, "every image attempted, the failure reported, exit 1")
+      and "7 deleted, 1 could not be deleted" in out, "every image attempted, the failure reported, exit 1")
 
 # ---------------------------------------------------------------------------
 print("\n[6] No terminal: both questions answered No")

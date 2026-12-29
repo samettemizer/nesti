@@ -47,7 +47,8 @@ STOPPED_REASON = "(nesti-orchestrator is not running)"
 BOOST_QUESTION = "Run Laravel Boost discovery? It calls an LLM and rebuilds <NESTI_PROJECT_PATH>/.omp"
 NO_PRIORITY = ("No authenticated consumer subscription or enabled Platform API yet "
                "(log in under 'Log in to a provider').")
-BADGE_STYLES = {"SELECTED": "#ff8700", "FREE": "bold green", "CURRENT": "bold #ff8700", "NotFound": "bold red"}
+BADGE_STYLES = {"SELECTED": "#ff8700", "FREE": "bold green", "CURRENT": "bold #ff8700", "NotFound": "bold red",
+                "php": "bold #8892bf", "rust": "bold #dea584"}
 MODEL_COLUMNS = (("id", "ID"), ("badges", "Badges"), ("name", "Name"), ("context", "Context"),
                  ("input_price", "In $/1M"), ("output_price", "Out $/1M"))
 SORT_COLUMNS = ("id", "name", "context", "input_price", "output_price")
@@ -860,7 +861,9 @@ def _menu_items(running: bool, entries: list[dict] | None, problem: str | None,
     elif not rows:
         items.append(MenuItem("No project in .env yet (./install.sh)", disabled=True))
     for row in rows or []:
-        label = Text(row["identity"], style="bold")
+        # An unknown NESTI_BACKEND in .env shows in red; the row stays editable.
+        label = Text.assemble((nesti_projects.backend_tag(row).ljust(7), BADGE_STYLES.get(row["backend"], "bold red")),
+                              (row["identity"], "bold"))
         for badge in nesti_projects.badges(row):
             label.append("  " + badge, style=BADGE_STYLES[badge])
         label.append("  " + nesti_projects.orchestrated_text(row), style="dim")

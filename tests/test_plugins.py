@@ -1641,13 +1641,13 @@ check(menu.rejected and menu.launched == [(["/plugin", "settings", "multibox", "
       "free text is validated in place and only a valid value routes the declared key")
 
 project_base = {"forge": "github", "url": "https://github.com", "api_url": "https://api.github.com", "branch": "main",
-                "path": str(BASE), "app_mode": "spa", "frontend": "primevue", "current": False, "missing": False,
-                "token_set": True, "last_orchestrated": None}
+                "path": str(BASE), "backend": "php", "app_mode": "spa", "frontend": "primevue", "current": False,
+                "missing": False, "token_set": True, "last_orchestrated": None}
 project_rows = [
     dict(project_base, identity="github.com/acme/shop", repository="acme/shop", current=True,
          last_orchestrated="2026-12-18T10:00:00Z"),
     dict(project_base, identity="gitlab.com/acme/api", forge="gitlab", url="https://gitlab.com", api_url=None,
-         repository="acme/api", token_set=False),
+         repository="acme/api", token_set=False, backend="rust"),
     dict(project_base, identity="github.com/acme/gone", repository="acme/gone", path=str(BASE / "gone"), missing=True),
 ]
 menu = Menu(projects=(project_rows, None)).run(scripted())
@@ -1659,6 +1659,12 @@ check("Projects" in headings and "Current project" in headings and "Project" not
       and "never orchestrated" in texts[("project", "gitlab.com/acme/api")]
       and "last orchestrated 2026-12-18 10:00 UTC" in texts[("project", "github.com/acme/shop")],
       "the Projects section lists forge addresses with CURRENT / NotFound badges and the last orchestration")
+check(texts[("project", "github.com/acme/shop")].startswith("[PHP]  github.com/acme/shop")
+      and texts[("project", "gitlab.com/acme/api")].startswith("[RUST] gitlab.com/acme/api"),
+      "each project row starts with its backend, the names aligned")
+menu = Menu(projects=([dict(project_rows[0], backend="go")], None)).run(scripted())
+check(any(text.startswith("[GO]") and not disabled for _, disabled, text in menu.rows),
+      "an unknown backend value in .env still shows an editable row")
 menu = Menu(projects=(None, "state/projects.json is not a version 1 projects registry")).run(scripted())
 check(any(disabled and "Cannot read the projects registry" in text for _, disabled, text in menu.rows),
       "an unreadable projects registry shows as a disabled row")
@@ -1683,7 +1689,7 @@ check("current project" in menu.reasons["github.com/acme/shop"] and "not found" 
 
 async def project_switch(menu):
     await menu.choose(("project", "gitlab.com/acme/api"))
-    await menu.pick(7)
+    await menu.pick(8)
     dialog = await menu.screen(nm.ConfirmScreen)
     menu.question = dialog.question
     await menu.pilot.press("y")

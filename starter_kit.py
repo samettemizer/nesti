@@ -20,6 +20,7 @@ logger = logging.getLogger(__name__)
 
 _TEMPLATES = Path(__file__).resolve().parent / "templates" / "starter"
 BACKEND_TEMPLATES = _TEMPLATES / "backend"
+RUST_TEMPLATES = Path(__file__).resolve().parent / "templates" / "laravel-rust"
 
 _SANCTUM_TRAITS = {"HasApiTokens": "Laravel\\Sanctum\\HasApiTokens"}
 MODEL_TRAITS = {
@@ -106,6 +107,12 @@ def overlay_files(root: Path, overlays: list[str]) -> dict[str, Path]:
             if rel != _ROUTES_STUB:
                 files[rel] = path
     return files
+
+
+def replaced_scaffold_files() -> dict[str, Path]:
+    """The Rust scaffold files (relative path → scaffold source) the starter overlay replaces."""
+    scaffold = overlay_files(RUST_TEMPLATES, ["scaffold"])
+    return {rel: scaffold[rel] for rel in overlay_files(RUST_TEMPLATES, ["starter"]) if rel in scaffold}
 
 
 def routes_stub(root: Path, overlays: list[str]) -> Path | None:

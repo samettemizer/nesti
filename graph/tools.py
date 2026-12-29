@@ -34,6 +34,7 @@ Notes
   templates shipped in ``templates/laravel/``, ``templates/starter/`` and
   ``templates/frontend/<preset>/``: a greenfield repository becomes a Laravel 13
   API in ``webservice/``, and a SPA-less Laravel API gains the preset's starter SPA, inside a single run.
+  A Laravel for Rust backend (``NESTI_BACKEND=rust``) uses ``templates/laravel-rust/`` instead.
 """
 
 import hashlib
@@ -49,6 +50,7 @@ from urllib.parse import urlsplit
 import git
 
 import auth_profile as auth_profiles
+import backend_preset
 from docker_runner import _PG_IDENTIFIER, APP_FACTS_MARK, DockerRunner, _pgsql_settings, remove_run_resources
 from frontend_runner import FrontendRunner
 import forge
@@ -60,6 +62,7 @@ from layer_output import condense
 import project_layout
 import frontend_preset
 import run_claims
+from rust_runner import MYSQL_UNSUPPORTED, RustRunner
 from skill_catalog import catalog_status, select_skills
 from skill_loader import load_skills
 import stats
@@ -256,7 +259,7 @@ def tool_project_record() -> dict:
     Record the configured project as orchestrated now in state/projects.json, the host
     menu's Projects list (scripts/nesti_projects.py).  Graph-internal.
 
-    result: the project's entry (forge, url, repository, branch, path, app_mode, frontend,
+    result: the project's entry (forge, url, repository, branch, path, backend, app_mode, frontend,
     last_orchestrated); never a token.
     """
     try:
@@ -674,14 +677,17 @@ def tool_gitlab_open_mr(branch_name: str, issue_id: int, subject: str, descripti
 
 def tool_docker_run_tests(workspace_path: str) -> dict:
     """
-    Run PHPUnit in the Docker sandbox.  result: {"passed": bool, "output": str}.
+    Run the backend tests in the Docker sandbox: PHPUnit, or cargo fmt + clippy + test for a
+    Laravel for Rust app.  result: {"passed": bool, "output": str}.
 
     DockerRunner.run_tests never raises (it catches internally), so failures
     of the *test suite* surface as passed=False with success=True; only an
     unexpected error constructing/driving the Docker client yields success=False.
     """
     try:
-        passed, output = DockerRunner().run_tests(workspace_path)
+        # A Cargo.toml the coder broke detects as nothing: the installed backend's runner then reports it.
+        kind = backend_preset.detect(Path(workspace_path)) or backend_preset.current().key
+        passed, output = (RustRunner() if kind == "rust" else DockerRunner()).run_tests(workspace_path)
         return _ok({"passed": passed, "output": output})
     except Exception as exc:  # pylint: disable=broad-except
         logger.warning("tool_docker_run_tests(%s) failed: %s", workspace_path, exc)
@@ -783,6 +789,8 @@ def tool_detect_stack(
 
     ``stack`` is one of:
       "php"       – PHP sources or a Composer project, no SPA component files
+      "rust"      – a Laravel for Rust app (NESTI_BACKEND=rust), no SPA component files;
+                    ``has_php`` is then False and ``run_phpunit`` gates cargo test
       the preset's stack ("vue" | "react") – the preset's component files
                     (.vue, or .tsx/.jsx) in the SPA and no PHP in the backend folder
       "fullstack" – both layers present
@@ -807,7 +815,8 @@ def tool_detect_stack(
     all three of: a Laravel app (``artisan``), a registered API surface
     (``routes/api.php``), and a change that actually touched that surface.
     Exporting the document for a change to SPA component files or migrations
-    only would add a slow container to every attempt.
+    only would add a slow container to every attempt.  It never runs for Laravel
+    for Rust, which has no exporter.
 
     Omitting *written_files* (MCP callers) yields the conservative answer for
     all three gates: every layer the repository supports runs.
@@ -815,7 +824,7 @@ def tool_detect_stack(
     *backend_dir* is the Laravel folder ("." = root); *frontend_dir* the SPA
     folder ("" = no SPA). A frontend inside the Laravel app is refused.
 
-    Detection is automatic; set NESTI_STACK to php / the active preset's stack
+    Detection is automatic; set NESTI_STACK to the backend's stack (php or rust) / the active preset's stack
     (vue or react) / fullstack to pin the *stack* when a repository's layout
     misleads the scan.  NESTI_STACK never
     pins the Laravel markers: those are two cheap is_file() checks that cannot
@@ -826,8 +835,9 @@ def tool_detect_stack(
             return _err("frontend_dir '.' (a frontend inside the Laravel app) is not supported")
         root = Path(workspace_path)
         backend = root / backend_dir
-        is_laravel = (backend / _LARAVEL_MARKER).is_file()
-        has_api_routes = (backend / _API_ROUTES_FILE).is_file()
+        kind = backend_preset.current()
+        is_laravel = kind.is_app(backend)
+        has_api_routes = (backend / kind.api_routes).is_file()
         code_files = None if written_files is None else [
             f for f in written_files if not _is_documentation(f, backend_dir, frontend_dir)]
         backend_files = _under(code_files, backend_dir)
@@ -836,27 +846,28 @@ def tool_detect_stack(
             backend_files = [f for f in backend_files
                              if not f.replace("\\", "/").removeprefix("./").startswith(frontend_dir + "/")]
         frontend_files = _under(code_files, frontend_dir) if frontend_dir else []
-        run_openapi = is_laravel and has_api_routes and _touches_api(backend_files)
+        run_openapi = kind.openapi and is_laravel and has_api_routes and _touches_api(backend_files)
 
         override = os.environ.get("NESTI_STACK", "auto").strip().lower()
         preset = frontend_preset.current()
-        valid_stacks = ("php", preset.stack, "fullstack")
+        valid_stacks = (kind.stack, preset.stack, "fullstack")
         if override in valid_stacks:
             stack, source, vue_files = override, "override", []
             has_vue = stack in (preset.stack, "fullstack")
-            has_php = stack in ("php", "fullstack")
+            has_backend = stack in (kind.stack, "fullstack")
         elif override not in ("", "auto"):
             return _err(
                 f"Invalid NESTI_STACK={override!r} – expected 'auto' or one of {valid_stacks}."
             )
         else:
-            _, has_php = _scan_workspace(str(backend))
+            has_backend = is_laravel if kind.key == "rust" else _scan_workspace(str(backend))[1]
             vue_files = [
                 f"{frontend_dir}/{f}"
                 for f in _scan_workspace(str(root / frontend_dir), preset.component_suffixes)[0]
             ] if frontend_dir else []
             has_vue = bool(vue_files)
-            stack = ("fullstack" if has_php else preset.stack) if has_vue else ("php" if has_php else "unknown")
+            stack = (("fullstack" if has_backend else preset.stack) if has_vue
+                     else (kind.stack if has_backend else "unknown"))
             source = "auto"
 
         touches_backend = code_files is None or bool(backend_files)
@@ -867,7 +878,7 @@ def tool_detect_stack(
         return _ok({
             "stack": stack,
             "has_vue": has_vue,
-            "has_php": has_php,
+            "has_php": has_backend and kind.key == "php",
             "run_phpunit": run_phpunit,
             "run_frontend": run_frontend,
             "vue_files": vue_files,
@@ -1141,6 +1152,58 @@ def _move_user_to_domain(root: Path) -> Path:
     return target
 
 
+def _top_up_spa(spa_path: str) -> tuple[list[str], list[str]]:
+    """
+    Add the preset's absent test-runner wiring to the SPA at *spa_path*, never overwriting a file
+    except an unmodified vitest.config.js an earlier Nesti wrote.
+
+    Returns (files written, prefixed with the SPA folder's name; package.json keys added).
+    """
+    preset = frontend_preset.current()
+    applied: list[str] = []
+    vitest_config = Path(spa_path, "vitest.config.js")
+    if (vitest_config.is_file() and hashlib.sha256(vitest_config.read_bytes()).hexdigest()
+            in preset.superseded_vitest_configs):
+        shutil.copyfile(preset.topup_dir / "vitest.config.js", vitest_config)
+        applied.append(f"{Path(spa_path).name}/vitest.config.js")
+    applied += [
+        f"{Path(spa_path).name}/{rel}" for rel in _apply_templates(
+            spa_path, preset.topup_files, overwrite=False, source_dir=preset.topup_dir,
+        )
+    ]
+    return applied, _merge_package_json(spa_path)
+
+
+def _rust_bootstrap(repo_path: str, spa_path: str, domain_focused: bool) -> dict:
+    """``tool_laravel_bootstrap`` for a Laravel for Rust backend; an existing app only gets its SPA topped up."""
+    root = Path(repo_path)
+    if backend_preset.detect(root) == "rust":
+        if backend_preset.database_driver(root) == "mysql":
+            return _err(MYSQL_UNSUPPORTED)
+        applied, package = _top_up_spa(spa_path) if spa_path else ([], [])
+        notes = ["added " + ", ".join(applied)] if applied else []
+        if package:
+            notes.append(f"added {len(package)} package.json key(s)")
+        return _ok({"created": False, "mode": "top-up", "reason": "; ".join(notes) or "already fully wired",
+                    "output": ""})
+    if any((root / name).exists() for name in ("composer.json", _LARAVEL_MARKER, "Cargo.toml")):
+        return _err("not a Laravel for Rust app and not greenfield")
+    if domain_focused:
+        return _err("the domain focused blank project is PHP only")
+    root.mkdir(parents=True, exist_ok=True)
+    passed, output = RustRunner().run_bootstrap(repo_path)
+    if not passed:
+        return _err(f"Laravel for Rust skeleton bootstrap failed:\n{output}")
+    if backend_preset.detect(root) != "rust":
+        return _err(f"bootstrap reported success but no Laravel for Rust app appeared in the repository:\n{output}")
+    return _ok({
+        "created": True,
+        "mode": "scaffold",
+        "reason": f"API-only Laravel for Rust {backend_preset.RUST_RELEASE} skeleton scaffolded",
+        "output": output,
+    })
+
+
 def tool_laravel_bootstrap(repo_path: str, spa_path: str = "", domain_focused: bool = False) -> dict:
     """
     Make *repo_path* a Laravel 13 API with Scramble (plus the test-runner wiring
@@ -1174,6 +1237,10 @@ def tool_laravel_bootstrap(repo_path: str, spa_path: str = "", domain_focused: b
       Scaffolding a Laravel skeleton over a foreign application would destroy
       it, so this is reported as the configuration error it is.
 
+    NESTI_BACKEND=rust, or a folder that already holds a Laravel for Rust app,
+    takes the same three outcomes through ``_rust_bootstrap``: no PHP skeleton
+    is ever copied over a Rust app.
+
     *spa_path* (*repo_path* is the Laravel API folder) also tops up the SPA
     folder with the absent vitest.config.js, vitest.setup.js (jsdom polyfills
     for matchMedia/ResizeObserver) and playwright.config.js plus missing
@@ -1182,6 +1249,8 @@ def tool_laravel_bootstrap(repo_path: str, spa_path: str = "", domain_focused: b
     """
     try:
         root = Path(repo_path)
+        if backend_preset.current().key == "rust" or backend_preset.detect(root) == "rust":
+            return _rust_bootstrap(repo_path, spa_path, domain_focused)
         has_artisan = (root / _LARAVEL_MARKER).is_file()
         has_composer = (root / "composer.json").is_file()
 
@@ -1238,18 +1307,8 @@ def tool_laravel_bootstrap(repo_path: str, spa_path: str = "", domain_focused: b
             repo_path, ("tests/Feature/OpenApiDocumentationTest.php",), overwrite=False
         )
         if spa_path:
-            preset = frontend_preset.current()
-            vitest_config = Path(spa_path, "vitest.config.js")
-            if (vitest_config.is_file() and hashlib.sha256(vitest_config.read_bytes()).hexdigest()
-                    in preset.superseded_vitest_configs):
-                shutil.copyfile(preset.topup_dir / "vitest.config.js", vitest_config)
-                applied.append(f"{Path(spa_path).name}/vitest.config.js")
-            applied += [
-                f"{Path(spa_path).name}/{rel}" for rel in _apply_templates(
-                    spa_path, preset.topup_files, overwrite=False, source_dir=preset.topup_dir,
-                )
-            ]
-            package = _merge_package_json(spa_path)
+            spa_files, package = _top_up_spa(spa_path)
+            applied += spa_files
         ignored = _append_gitignore(repo_path)
         database = _align_phpunit_database(root)
         if applied:
@@ -1360,12 +1419,14 @@ def tool_app_facts(backend_path: str) -> dict:
     Versions come from Boost 1.x's ApplicationInfo when it answers, else from
     the Composer-installed versions the same sandbox run prints (Boost 2.x
     registers no ApplicationInfo tool), else render as "?"; only an unusable
-    schema fails. Skips (success, empty facts) without artisan or without
+    schema fails. Skips (success, empty facts) for a Rust app, without artisan or without
     laravel/boost in composer.json; never installs Boost. Packages are limited
     to the ones composer.json requires directly (Boost lists every installed package).
     """
     try:
         app = Path(backend_path)
+        if backend_preset.detect(app) == "rust":
+            return _ok({"facts": "", "tables": 0, "reason": "Laravel Boost is PHP only"})
         if not (app / _LARAVEL_MARKER).is_file():
             return _ok({"facts": "", "tables": 0, "reason": "no Laravel app"})
         if not _composer_requires(app, "laravel/boost"):
@@ -1397,6 +1458,49 @@ def tool_app_facts(backend_path: str) -> dict:
         return _err(exc)
 
 
+_RUST_SPA_README = (
+    ("php artisan serve", "cargo run"),
+    ("php artisan migrate", "cargo run -- migrate"),
+    ("php artisan db:seed", "cargo run -- db:seed"),
+    ("Sanctum tokens", "personal access tokens"),
+)
+
+
+def _rust_spa_readme(spa: Path) -> None:
+    """Name the Rust backend's commands in the starter SPA's README.md."""
+    readme = spa / "README.md"
+    text = readme.read_text(encoding="utf-8")
+    for php, rust in _RUST_SPA_README:
+        text = text.replace(php, rust)
+    readme.write_text(text, encoding="utf-8")
+
+
+def _rust_starter_kit(repo: Path, backend_dir: str, spa_dir: str) -> dict:
+    """The whole starter kit for an untouched Laravel for Rust scaffold: sign-in, sign-out and the user list."""
+    app, preset = repo / backend_dir, frontend_preset.current()
+    files = starter_kit.overlay_files(starter_kit.RUST_TEMPLATES, ["starter"])
+    replaced = starter_kit.replaced_scaffold_files()
+    conflicts = [rel for rel in files if rel not in replaced and (app / rel).exists()]
+    if conflicts:
+        return _err("starter kit files already exist: " + ", ".join(conflicts))
+    spa_files = starter_kit.overlay_files(preset.starter_dir, ["base"])
+    changed = []
+    for folder, sources in ((backend_dir, files), (spa_dir, spa_files)):
+        for rel, source in sources.items():
+            target = Path(folder, rel)
+            (repo / target).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, repo / target)
+            changed.append(target.as_posix())
+    _rust_spa_readme(repo / spa_dir)
+    return _ok({
+        "variant": "none",
+        "backend": True,
+        "files": changed,
+        "reason": f"starter kit (none roles): {len(files)} backend file(s), "
+                  f"{preset.starter_label} in {spa_dir}/ ({len(spa_files)} file(s))",
+    })
+
+
 def tool_starter_kit(repo_path: str, backend_dir: str, spa_dir: str, auth_profile: dict | None = None) -> dict:
     """
     Add Nesti's starter kit to the Laravel API *backend_dir* of *repo_path*:
@@ -1417,6 +1521,9 @@ def tool_starter_kit(repo_path: str, backend_dir: str, spa_dir: str, auth_profil
     A domain-focused scaffold's User (app/Domains/User/Models/User.php) is used
     when present, and the backend files written then reference it.
 
+    A Laravel for Rust backend is standard only as Nesti's untouched scaffold; it gets the
+    kit without roles (``_rust_starter_kit``), any other Rust app the SPA alone.
+
     result: {"variant": "spatie"|"custom"|"none", "backend": bool (backend files written),
              "files": [repo-relative paths], "reason": str}
     """
@@ -1428,6 +1535,7 @@ def tool_starter_kit(repo_path: str, backend_dir: str, spa_dir: str, auth_profil
             return _err(f"{spa_dir}/ already exists; the starter kit only fills an absent SPA folder")
         profile = auth_profile if auth_profile is not None else auth_profiles.scan(app)
         preset = frontend_preset.current()
+        rust = backend_preset.detect(app) == "rust"
         if not profile["standard"]:
             sources, generated = starter_kit.spa_only_files(preset, auth_profiles.spa_config(profile))
             changed = []
@@ -1439,12 +1547,17 @@ def tool_starter_kit(repo_path: str, backend_dir: str, spa_dir: str, auth_profil
                 (spa / rel).parent.mkdir(parents=True, exist_ok=True)
                 (spa / rel).write_text(text, encoding="utf-8")
                 changed.append(f"{spa_dir}/{rel}")
+            if rust:
+                _rust_spa_readme(spa)
             wiring = "the backend's sign-in" if profile.get("spa") else "Nesti's default sign-in"
             return _ok({
                 "variant": "none", "backend": False, "files": changed,
                 "reason": f"{preset.starter_label} in {spa_dir}/ ({len(changed)} file(s)), SPA only, "
                           f"wired to {wiring}: {auth_profiles.summary(profile)}",
             })
+
+        if rust:
+            return _rust_starter_kit(repo, backend_dir, spa_dir)
 
         variant = starter_kit.role_schema(app)
         overlays = starter_kit.backend_overlays(variant)
@@ -1699,6 +1812,8 @@ def tool_openapi_export(workspace_path: str, baseline_routes: list[str] | None =
     retry prompt names exactly what to fix.
     """
     try:
+        if backend_preset.detect(Path(workspace_path)) == "rust":
+            return _err("Laravel for Rust has no OpenAPI export; the layer does not run for it")
         _, output = DockerRunner().run_openapi_export(workspace_path)
         root = Path(workspace_path)
 
@@ -2089,7 +2204,7 @@ _RUN_ID_ERROR = "run_id must be 1-64 characters from A-Z a-z 0-9 _ -"
 def tool_memory_search_docs(text: str, stack: str = "", limit: int = 6) -> dict:
     """
     Semantic search over the vendored skills/ corpus indexed in Qdrant.
-    stack "php" / the preset's stack ("vue" or "react") narrows the search to Laravel /
+    The backend's stack ("php" or "rust") / the preset's stack ("vue" or "react") narrows the search to Laravel /
     frontend docs; any other value searches both stacks and interleaves them
     rank by rank, so the frontend-heavy corpus cannot crowd out the Laravel docs.
     result: [{"doc_title", "doc_url", "doc_path", "source", "stack",

@@ -1,0 +1,30 @@
+# Rust sandbox image used by RustRunner for Laravel for Rust backends.
+#
+# Build (a Compose profile keeps this multi-GB image out of the normal build):
+#   docker compose --profile rust build nesti-sandbox-rust
+#
+# Selected via DOCKER_SANDBOX_RUST_IMAGE.  /opt/nesti-skeleton is the API-only
+# scaffold: the official skeleton with templates/laravel-rust/scaffold on top.
+FROM rust:1.100.1-trixie
+# Changes together with backend_preset.RUST_RELEASE and the laravel-rust branch in skills/registry.json.
+ARG LARAVEL_RUST=0.7.0
+SHELL ["bash", "-o", "pipefail", "-c"]
+# The recipes run in a login shell, whose /etc/profile resets PATH without /usr/local/cargo/bin.
+RUN rustup component add clippy rustfmt && ln -s /usr/local/cargo/bin/* /usr/local/bin/
+# The build cache lives in the image, never in the mounted workspace (it may be noexec).
+# shortcut: a project whose Cargo.lock differs recompiles those crates every run; add a cache volume when that hurts.
+ENV CARGO_TARGET_DIR=/opt/nesti-target CARGO_BUILD_BUILD_DIR=/opt/nesti-target CARGO_INCREMENTAL=0 CARGO_TERM_COLOR=never
+WORKDIR /opt/nesti-skeleton
+RUN curl -fsSL "https://codeload.github.com/laravel/rust/tar.gz/refs/tags/v${LARAVEL_RUST}" | tar -xz --strip-components=1 \
+ && rm -rf .github LICENSE.md README.md package.json package-lock.json .npmrc vite.config.ts tsconfig.json \
+    resources/js resources/css resources/views/app.html .agents/skills/inertia-frontend \
+    src/http/middleware/handle_inertia_requests.rs src/http/handlers/welcome.rs tests/welcome.rs
+COPY templates/laravel-rust/scaffold/ ./
+# Only the dependencies stay prebuilt: Cargo judges freshness by mtime, so a project whose files are older
+# than this image would otherwise run the skeleton's own test binaries and pass.
+RUN cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test --no-run && cargo clean -p webservice
+
+WORKDIR /app
+
+# Kept byte-identical to rust_runner._TEST_COMMAND so the image is usable standalone.
+CMD ["bash", "-lc", "set -e; NESTI_OWNER=\"$(stat -c %u:%g /app)\"; trap 'chown -R \"$NESTI_OWNER\" /app || true' EXIT; cargo fmt; cargo clippy --all-targets -- -D warnings; cargo test"]

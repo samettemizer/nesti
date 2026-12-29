@@ -14,7 +14,8 @@ re-run never duplicates points.
 The orchestrator calls ``main([])`` before polling when memory is enabled.
 Run manually after ``scripts/fetch_skills.py`` when the poller is stopped::
 
-    python scripts/index_skills.py [--force] [--recreate] [--only primevue|mantine|laravel|practices]
+    python scripts/index_skills.py [--force] [--recreate]
+                                   [--only primevue|mantine|laravel|laravel-rust|practices]
 """
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ from dotenv import load_dotenv  # noqa: E402
 # Project modules read their environment lazily (at construction, inside
 # main()), so load_dotenv() lives in main(): importing chunk_document for a
 # unit test must not pull the operator's .env into the caller's process.
+import backend_preset  # noqa: E402
 import frontend_preset  # noqa: E402
 import skill_catalog  # noqa: E402
 from embedding import get_embedder  # noqa: E402
@@ -161,19 +163,20 @@ def iter_sources(only: str | None = None) -> list[dict]:
                 "version": version,
             })
 
-    laravel = registry.get("laravel") or {}
-    if only in (None, "laravel") and isinstance(laravel, dict):
-        pattern = str(laravel.get("source_pattern", ""))
-        for entry in laravel.get("topics") or []:
+    backend_key = backend_preset.current().registry_key
+    if only in (None, backend_key):
+        backend = skill_catalog._backend_section(registry)
+        pattern = str(backend.get("source_pattern", ""))
+        for entry in backend.get("topics") or []:
             sources.append({
                 "doc_path": entry["path"],
                 "doc_title": entry["title"],
                 "doc_url": skill_catalog._build_url(
                     pattern, branch=entry["branch"], topic=entry["topic"]
                 ),
-                "source": "laravel",
-                "stack": "php",
-                "version": str(entry.get("branch") or laravel.get("branch", "")),
+                "source": backend_key,
+                "stack": backend_preset.current().stack,
+                "version": str(entry.get("branch") or backend.get("branch", "")),
             })
 
     if only in (None, "practices"):
@@ -201,13 +204,17 @@ def main(argv: list[str] | None = None) -> int:
                         help="re-embed every document, ignoring content hashes")
     parser.add_argument("--recreate", action="store_true",
                         help="drop and recreate the collection first")
-    parser.add_argument("--only", choices=["primevue", "mantine", "laravel", "practices"],
+    parser.add_argument("--only", choices=["primevue", "mantine", "laravel", "laravel-rust", "practices"],
                         help="index only one corpus")
     args = parser.parse_args(argv)
     load_dotenv()  # before the singletons below read QDRANT_URL & co.
     registry_key = frontend_preset.current().registry_key
     if args.only in ("primevue", "mantine") and args.only != registry_key:
         print(f"--only {args.only}: NESTI_FRONTEND selects {registry_key}")
+        return 1
+    backend_key = backend_preset.current().registry_key
+    if args.only in ("laravel", "laravel-rust") and args.only != backend_key:
+        print(f"--only {args.only}: NESTI_BACKEND selects {backend_key}")
         return 1
 
     memory = get_document_memory()

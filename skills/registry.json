@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-19T01:29:30Z",
+  "generated_at": "2026-12-27T12:37:03Z",
   "primevue": {
     "version": "5.0.1",
     "source_pattern": "https://primevue.dev/llms/components/{slug}.md",
@@ -3731,6 +3731,826 @@
         "path": "laravel/ai-sdk.md",
         "chars": 126300,
         "branch": "13.x"
+      }
+    ]
+  },
+  "laravel-rust": {
+    "branch": "v0.7.0",
+    "source_pattern": "https://raw.githubusercontent.com/laravel/rust-framework/{branch}/docs/{topic}.md",
+    "topics": [
+      {
+        "topic": "migrations",
+        "title": "Database: Migrations",
+        "triggers": [
+          "migration",
+          "migrate",
+          "schema",
+          "column",
+          "new table",
+          "index",
+          "foreign key",
+          "schema builder"
+        ],
+        "path": "laravel-rust/migrations.md",
+        "chars": 19966,
+        "branch": "v0.7.0"
+      },
+      {
+        "topic": "schema",
+        "title": "Database: Schema Builder",
+        "triggers": [
+          "migration",
+          "migrate",
+          "schema",
+          "column",
+          "new table",
+          "index",
+          "foreign key"
+        ],
+        "path": "laravel-rust/schema.md",
+        "chars": 24161,
+        "branch": "v0.7.0"
+      },
+      {
+        "topic": "seeding",
+        "title": "Database: Seeding",
+        "triggers": [
+          "seed",
+          "seeder",
+          "sample data",
+          "demo data"
+        ],
+        "path": "laravel-rust/seeding.md",
+        "chars": 9381,
+        "branch": "v0.7.0"
+      },
+      {
+        "topic": "factories",
+        "title": "Database: Model Factories",
+        "triggers": [
+          "factory",
+          "faker",
+          "fake data",
+          "test data"
+        ],
+        "path": "laravel-rust/factories.md",
+        "chars": 21039,
+        "branch": "v0.7.0"
+      },
+      {
+        "topic": "models",
+        "title": "Database: Models",
+        "triggers": [
+          "model",
+          "eloquent",
+          "soft delete",
+          "casts",
+          "query scope",
+          "struct"
+        ],
+        "path": "laravel-rust/models.md",
+        "chars": 70695,
+        "branch": "v0.7.0"
+      },
+      {
+        "topic": "model-relationships",
+        "title": "Database: Model Relationships",
+        "triggers": [
+          "relationship",
+          "hasmany",
+          "belongsto",
+          "belongstomany",
+          "hasone",
+          "pivot",
+          "has_many",
+          "belongs_to"
+        ],
+        "path": "laravel-rust/model-relationships.md",
+        "chars": 67842,
+        "branch": "v0.7.0"
+      },
+      {
+        "topic": "validation",
+        "title": "Validation",
+        "triggers": [
+          "validate",
+          "validation",
+          "rules",
+          "formrequest",
+          "form request"
+        ],
+        "path": "laravel-rust/validation.md",
+        "chars": 91847,
+        "branch": "v0.7.0"
+      },
+      {
+        "topic": "handlers",
+        "title": "Handlers",
+        "triggers": [
+          "controller",
+          "crud",
+          "resource controller",
+          "handler"
+        ],
+        "path": "laravel-rust/handlers.md",
+        "chars": 8191,
+        "branch": "v0.7.0"
+      },
+      {
+        "topic": "routing",
+        "title": "Routing",
+        "triggers": [
+          "route",
+          "endpoint",
+          "api route",
+          "route model binding"
+        ],
+        "path": "laravel-rust/routing.md",
+        "chars": 32448,
+        "branch": "v0.7.0"
+      },
+      {
+        "topic": "requests",
+        "title": "Requests",
+        "triggers": [
+          "request input",
+          "query parameter",
+          "uploaded file"
+        ],
+        "path": "laravel-rust/requests.md",
+        "chars": 24020,
+        "branch": "v0.7.0"
+      },
+      {
+        "topic": "responses",
+        "title": "Responses",
+        "triggers": [
+          "response",
+          "json response",
+          "status code",
+          "redirect",
+          "api resource",
+          "jsonresource",
+          "resource collection",
+          "transform response"
+        ],
+        "path": "laravel-rust/responses.md",
+        "chars": 27027,
+        "branch": "v0.7.0"
+      },
+      {
+        "topic": "middleware",
+        "title": "Middleware",
+        "triggers": [
+          "middleware",
+          "throttle",
+          "rate limit"
+        ],
+        "path": "laravel-rust/middleware.md",
+        "chars": 24763,
+        "branch": "v0.7.0"
+      },
+      {
+        "topic": "authentication",
+        "title": "Authentication",
+        "triggers": [
+          "login",
+          "authenticate",
+          "auth guard",
+          "session auth"
+        ],
+        "path": "laravel-rust/authentication.md",
+        "chars": 36596,
+        "branch": "v0.7.0"
+      },
+      {
+        "topic": "api-authentication",
+        "title": "API Authentication",
+        "triggers": [
+          "sanctum",
+          "api token",
+          "bearer token",
+          "spa authentication",
+          "personal access token",
+          "bearer"
+        ],
+        "path": "laravel-rust/api-authentication.md",
+        "chars": 19487,
+        "branch": "v0.7.0"
+      },
+      {
+        "topic": "authorization",
+        "title": "Authorization",
+        "triggers": [
+          "policy",
+          "gate",
+          "permission",
+          "authorize",
+          "role"
+        ],
+        "path": "laravel-rust/authorization.md",
+        "chars": 18536,
+        "branch": "v0.7.0"
+      },
+      {
+        "topic": "testing",
+        "title": "Testing",
+        "triggers": [
+          "phpunit",
+          "pest",
+          "test suite",
+          "assertion",
+          "refreshdatabase",
+          "database test",
+          "assertdatabasehas",
+          "getjson",
+          "postjson",
+          "feature test",
+          "http test",
+          "cargo test"
+        ],
+        "path": "laravel-rust/testing.md",
+        "chars": 43427,
+        "branch": "v0.7.0"
+      },
+      {
+        "topic": "console",
+        "title": "Console",
+        "triggers": [
+          "artisan",
+          "console command",
+          "scheduler"
+        ],
+        "path": "laravel-rust/console.md",
+        "chars": 35373,
+        "branch": "v0.7.0"
+      },
+      {
+        "topic": "structure",
+        "title": "Directory Structure",
+        "triggers": [
+          "directory structure",
+          "where to put"
+        ],
+        "path": "laravel-rust/structure.md",
+        "chars": 11635,
+        "branch": "v0.7.0"
+      },
+      {
+        "topic": "database",
+        "title": "Database",
+        "triggers": [
+          "sqlite",
+          "mysql",
+          "transaction",
+          "connection"
+        ],
+        "path": "laravel-rust/database.md",
+        "chars": 53610,
+        "branch": "v0.7.0"
+      },
+      {
+        "topic": "queries",
+        "title": "Database: Query Builder",
+        "triggers": [
+          "query builder",
+          "db::table",
+          "join",
+          "subquery",
+          "where clause",
+          "aggregate"
+        ],
+        "path": "laravel-rust/queries.md",
+        "chars": 47229,
+        "branch": "v0.7.0"
+      },
+      {
+        "topic": "pagination",
+        "title": "Database: Pagination",
+        "triggers": [
+          "paginate",
+          "pagination",
+          "per page",
+          "page size",
+          "cursor paginator"
+        ],
+        "path": "laravel-rust/pagination.md",
+        "chars": 20690,
+        "branch": "v0.7.0"
+      },
+      {
+        "topic": "errors",
+        "title": "Error Handling",
+        "triggers": [
+          "error handling",
+          "exception handler",
+          "custom exception",
+          "report exception",
+          "render exception"
+        ],
+        "path": "laravel-rust/errors.md",
+        "chars": 25167,
+        "branch": "v0.7.0"
+      },
+      {
+        "topic": "filesystem",
+        "title": "File Storage",
+        "triggers": [
+          "file storage",
+          "storage disk",
+          "store uploaded file",
+          "public disk",
+          "s3"
+        ],
+        "path": "laravel-rust/filesystem.md",
+        "chars": 27656,
+        "branch": "v0.7.0"
+      },
+      {
+        "topic": "cache",
+        "title": "Cache",
+        "triggers": [
+          "cache",
+          "cache store",
+          "remember forever",
+          "cache tag"
+        ],
+        "path": "laravel-rust/cache.md",
+        "chars": 25080,
+        "branch": "v0.7.0"
+      },
+      {
+        "topic": "queues",
+        "title": "Queues",
+        "triggers": [
+          "queue",
+          "queued job",
+          "dispatch job",
+          "failed job",
+          "job batch"
+        ],
+        "path": "laravel-rust/queues.md",
+        "chars": 79681,
+        "branch": "v0.7.0"
+      },
+      {
+        "topic": "events",
+        "title": "Events",
+        "triggers": [
+          "event listener",
+          "event dispatch",
+          "model observer",
+          "event subscriber"
+        ],
+        "path": "laravel-rust/events.md",
+        "chars": 21743,
+        "branch": "v0.7.0"
+      },
+      {
+        "topic": "notifications",
+        "title": "Notifications",
+        "triggers": [
+          "notification",
+          "notifiable",
+          "mail notification",
+          "database notification"
+        ],
+        "path": "laravel-rust/notifications.md",
+        "chars": 20657,
+        "branch": "v0.7.0"
+      },
+      {
+        "topic": "mail",
+        "title": "Mail",
+        "triggers": [
+          "mailable",
+          "send email",
+          "markdown mail",
+          "mail template"
+        ],
+        "path": "laravel-rust/mail.md",
+        "chars": 37631,
+        "branch": "v0.7.0"
+      },
+      {
+        "topic": "localization",
+        "title": "Localization",
+        "triggers": [
+          "localization",
+          "translation",
+          "locale",
+          "language file",
+          "i18n"
+        ],
+        "path": "laravel-rust/localization.md",
+        "chars": 15955,
+        "branch": "v0.7.0"
+      },
+      {
+        "topic": "session",
+        "title": "Session",
+        "triggers": [
+          "session data",
+          "flash message",
+          "session driver"
+        ],
+        "path": "laravel-rust/session.md",
+        "chars": 14801,
+        "branch": "v0.7.0"
+      },
+      {
+        "topic": "csrf",
+        "title": "CSRF Protection",
+        "triggers": [
+          "csrf",
+          "xsrf",
+          "csrf token"
+        ],
+        "path": "laravel-rust/csrf.md",
+        "chars": 6858,
+        "branch": "v0.7.0"
+      },
+      {
+        "topic": "passwords",
+        "title": "Resetting Passwords",
+        "triggers": [
+          "password reset",
+          "forgot password",
+          "reset link"
+        ],
+        "path": "laravel-rust/passwords.md",
+        "chars": 10738,
+        "branch": "v0.7.0"
+      },
+      {
+        "topic": "verification",
+        "title": "Email Verification",
+        "triggers": [
+          "email verification",
+          "verify email",
+          "mustverifyemail"
+        ],
+        "path": "laravel-rust/verification.md",
+        "chars": 13048,
+        "branch": "v0.7.0"
+      },
+      {
+        "topic": "two-factor-authentication",
+        "title": "Two-Factor Authentication",
+        "triggers": [
+          "two-factor",
+          "2fa",
+          "totp"
+        ],
+        "path": "laravel-rust/two-factor-authentication.md",
+        "chars": 12875,
+        "branch": "v0.7.0"
+      },
+      {
+        "topic": "hashing",
+        "title": "Hashing",
+        "triggers": [
+          "hashing",
+          "bcrypt",
+          "argon2",
+          "hash password"
+        ],
+        "path": "laravel-rust/hashing.md",
+        "chars": 5194,
+        "branch": "v0.7.0"
+      },
+      {
+        "topic": "encryption",
+        "title": "Encryption",
+        "triggers": [
+          "encryption",
+          "encrypt",
+          "decrypt",
+          "encrypted cast"
+        ],
+        "path": "laravel-rust/encryption.md",
+        "chars": 12550,
+        "branch": "v0.7.0"
+      },
+      {
+        "topic": "rate-limiting",
+        "title": "Rate Limiting",
+        "triggers": [
+          "rate limiter",
+          "ratelimiter",
+          "too many requests",
+          "throttle requests"
+        ],
+        "path": "laravel-rust/rate-limiting.md",
+        "chars": 14848,
+        "branch": "v0.7.0"
+      },
+      {
+        "topic": "http-client",
+        "title": "HTTP Client",
+        "triggers": [
+          "http client",
+          "external api",
+          "outbound request",
+          "guzzle",
+          "http::fake"
+        ],
+        "path": "laravel-rust/http-client.md",
+        "chars": 32770,
+        "branch": "v0.7.0"
+      },
+      {
+        "topic": "scheduling",
+        "title": "Task Scheduling",
+        "triggers": [
+          "task scheduling",
+          "cron",
+          "scheduled task",
+          "recurring job"
+        ],
+        "path": "laravel-rust/scheduling.md",
+        "chars": 23251,
+        "branch": "v0.7.0"
+      },
+      {
+        "topic": "container",
+        "title": "Service Container",
+        "triggers": [
+          "service container",
+          "dependency injection",
+          "bind interface",
+          "singleton"
+        ],
+        "path": "laravel-rust/container.md",
+        "chars": 16478,
+        "branch": "v0.7.0"
+      },
+      {
+        "topic": "configuration",
+        "title": "Configuration",
+        "triggers": [
+          "configuration file",
+          "config value",
+          "environment variable",
+          "app config"
+        ],
+        "path": "laravel-rust/configuration.md",
+        "chars": 13109,
+        "branch": "v0.7.0"
+      },
+      {
+        "topic": "strings",
+        "title": "Strings",
+        "triggers": [
+          "string helper",
+          "str::",
+          "slug helper",
+          "pluralize"
+        ],
+        "path": "laravel-rust/strings.md",
+        "chars": 8510,
+        "branch": "v0.7.0"
+      },
+      {
+        "topic": "time",
+        "title": "Dates and Time",
+        "triggers": [
+          "timestamp",
+          "timezone",
+          "date range"
+        ],
+        "path": "laravel-rust/time.md",
+        "chars": 12151,
+        "branch": "v0.7.0"
+      },
+      {
+        "topic": "urls",
+        "title": "URL Generation",
+        "triggers": [
+          "url generation",
+          "signed url",
+          "named route url",
+          "asset url"
+        ],
+        "path": "laravel-rust/urls.md",
+        "chars": 12568,
+        "branch": "v0.7.0"
+      },
+      {
+        "topic": "broadcasting",
+        "title": "Broadcasting",
+        "triggers": [
+          "broadcasting",
+          "websocket",
+          "laravel echo",
+          "real-time update",
+          "pusher"
+        ],
+        "path": "laravel-rust/broadcasting.md",
+        "chars": 23750,
+        "branch": "v0.7.0"
+      },
+      {
+        "topic": "websockets",
+        "title": "WebSockets",
+        "triggers": [
+          "websocket",
+          "reverb"
+        ],
+        "path": "laravel-rust/websockets.md",
+        "chars": 17936,
+        "branch": "v0.7.0"
+      },
+      {
+        "topic": "redis",
+        "title": "Redis",
+        "triggers": [
+          "redis"
+        ],
+        "path": "laravel-rust/redis.md",
+        "chars": 15404,
+        "branch": "v0.7.0"
+      },
+      {
+        "topic": "logging",
+        "title": "Logging",
+        "triggers": [
+          "logging",
+          "log channel",
+          "log::",
+          "monolog"
+        ],
+        "path": "laravel-rust/logging.md",
+        "chars": 18528,
+        "branch": "v0.7.0"
+      },
+      {
+        "topic": "search",
+        "title": "Search",
+        "triggers": [
+          "laravel scout",
+          "full-text search",
+          "searchable model",
+          "meilisearch",
+          "algolia"
+        ],
+        "path": "laravel-rust/search.md",
+        "chars": 47269,
+        "branch": "v0.7.0"
+      },
+      {
+        "topic": "social-login",
+        "title": "Social Login",
+        "triggers": [
+          "socialite",
+          "oauth login",
+          "social login",
+          "google login"
+        ],
+        "path": "laravel-rust/social-login.md",
+        "chars": 27128,
+        "branch": "v0.7.0"
+      },
+      {
+        "topic": "feature-flags",
+        "title": "Feature Flags",
+        "triggers": [
+          "feature flag"
+        ],
+        "path": "laravel-rust/feature-flags.md",
+        "chars": 22419,
+        "branch": "v0.7.0"
+      },
+      {
+        "topic": "workflows",
+        "title": "Workflows",
+        "triggers": [
+          "durable workflow",
+          "workflow"
+        ],
+        "path": "laravel-rust/workflows.md",
+        "chars": 53552,
+        "branch": "v0.7.0"
+      },
+      {
+        "topic": "tasks",
+        "title": "Concurrency and Tasks",
+        "triggers": [
+          "background task",
+          "concurrency"
+        ],
+        "path": "laravel-rust/tasks.md",
+        "chars": 16201,
+        "branch": "v0.7.0"
+      },
+      {
+        "topic": "ai",
+        "title": "AI SDK",
+        "triggers": [
+          "laravel ai",
+          "ai sdk",
+          "embedding",
+          "vector store",
+          "reranking",
+          "llm agent"
+        ],
+        "path": "laravel-rust/ai.md",
+        "chars": 128298,
+        "branch": "v0.7.0"
+      }
+    ],
+    "practices": [
+      {
+        "slug": "testing-laravel-rust-apps",
+        "title": "Testing Laravel for Rust Applications",
+        "url": "https://raw.githubusercontent.com/laravel/rust/v0.7.0/.agents/skills/testing-laravel-rust-apps/SKILL.md",
+        "triggers": [
+          "tdd",
+          "test driven",
+          "red green refactor",
+          "test first",
+          "regression test",
+          "failing test",
+          "test coverage"
+        ],
+        "path": "laravel-rust/skills/testing-laravel-rust-apps.md",
+        "chars": 8626,
+        "replaces": "tdd"
+      },
+      {
+        "slug": "auth-and-authorization",
+        "title": "Authentication & Authorization",
+        "url": "https://raw.githubusercontent.com/laravel/rust/v0.7.0/.agents/skills/auth-and-authorization/SKILL.md",
+        "triggers": [
+          "security review",
+          "threat model",
+          "vulnerability",
+          "owasp",
+          "sql injection",
+          "xss",
+          "secure coding",
+          "attack surface",
+          "mass assignment",
+          "sensitive data"
+        ],
+        "path": "laravel-rust/skills/auth-and-authorization.md",
+        "chars": 5865,
+        "replaces": "senior-security"
+      },
+      {
+        "slug": "writing-laravel-rust-apps",
+        "title": "Writing Laravel for Rust Applications",
+        "url": "https://raw.githubusercontent.com/laravel/rust/v0.7.0/.agents/skills/writing-laravel-rust-apps/SKILL.md",
+        "triggers": [
+          "handler",
+          "endpoint",
+          "api route",
+          "crud"
+        ],
+        "path": "laravel-rust/skills/writing-laravel-rust-apps.md",
+        "chars": 13064,
+        "replaces": ""
+      },
+      {
+        "slug": "database-and-models",
+        "title": "Database, Models & Migrations",
+        "url": "https://raw.githubusercontent.com/laravel/rust/v0.7.0/.agents/skills/database-and-models/SKILL.md",
+        "triggers": [
+          "model",
+          "migration",
+          "table",
+          "relationship"
+        ],
+        "path": "laravel-rust/skills/database-and-models.md",
+        "chars": 4650,
+        "replaces": ""
+      },
+      {
+        "slug": "validation-and-input",
+        "title": "Validation & Typed Request Input",
+        "url": "https://raw.githubusercontent.com/laravel/rust/v0.7.0/.agents/skills/validation-and-input/SKILL.md",
+        "triggers": [
+          "validation",
+          "form",
+          "input"
+        ],
+        "path": "laravel-rust/skills/validation-and-input.md",
+        "chars": 3583,
+        "replaces": ""
+      },
+      {
+        "slug": "queues-and-workflows",
+        "title": "Queues, Workflows, Events & Scheduling",
+        "url": "https://raw.githubusercontent.com/laravel/rust/v0.7.0/.agents/skills/queues-and-workflows/SKILL.md",
+        "triggers": [
+          "queue",
+          "job",
+          "workflow",
+          "schedule"
+        ],
+        "path": "laravel-rust/skills/queues-and-workflows.md",
+        "chars": 2853,
+        "replaces": ""
       }
     ]
   },

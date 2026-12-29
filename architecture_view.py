@@ -13,6 +13,7 @@ from html import escape
 from pathlib import Path
 from string import Template
 
+import backend_preset
 import frontend_preset
 import project_layout
 from project_layout import LayoutError, ensure_layout, project_root
@@ -100,7 +101,10 @@ def _conventions(root: Path) -> str:
                         except ValueError:
                             pass
         items.append(f"<li><code>{escape(rule.stem)}</code> — {escape(str(description))}</li>")
-    return f"<ul>{''.join(items)}</ul>" if items else "<p>No .omp rules yet (run nesti /boost).</p>"
+    if items:
+        return f"<ul>{''.join(items)}</ul>"
+    hint = "" if backend_preset.current().key == "rust" else " (run nesti /boost)"
+    return f"<p>No .omp rules yet{hint}.</p>"
 
 
 def render_page(record: dict, out: Path) -> Path:
@@ -110,9 +114,9 @@ def render_page(record: dict, out: Path) -> Path:
     backend, frontend = arch.get("backend"), arch.get("frontend")
     cards = []
     if backend:
-        cards.append(_card("Backend", [("path", backend["path"]), ("php", backend.get("php")),
-                                       ("laravel/framework", backend.get("laravel")),
-                                       ("style", backend.get("style"))]))
+        framework = ([("laravel-rust", backend.get("laravel"))] if backend_preset.current().key == "rust"
+                     else [("php", backend.get("php")), ("laravel/framework", backend.get("laravel"))])
+        cards.append(_card("Backend", [("path", backend["path"]), *framework, ("style", backend.get("style"))]))
     if frontend:
         pk = frontend.get("packages") or {}
         preset = frontend_preset.current()

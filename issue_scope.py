@@ -47,6 +47,7 @@ import logging
 import re
 from dataclasses import dataclass
 
+import backend_preset
 import frontend_preset
 
 logger = logging.getLogger(__name__)
@@ -167,6 +168,22 @@ _BACKEND_STRONG = _signals(
     ("API contract", r"/api/[^\s`]*`?\s+(?:returns?|responds?|must return|should return)\b"),
 )
 
+# Backend signals only the active backend preset earns.
+_BACKEND_PRESET_SIGNALS: dict[str, tuple[tuple[str, re.Pattern[str]], ...]] = {
+    "rust": _signals(
+        (".rs file", r"\.rs\b"),
+        ("Rust", r"\brust\b"),
+        ("Cargo", r"\bcargo\b"),
+        ("handler", r"\bhandlers?\b"),
+    ),
+}
+
+
+def _backend_strong() -> tuple[tuple[str, re.Pattern[str]], ...]:
+    """The strong backend signals, plus the active backend preset's own."""
+    return _BACKEND_STRONG + _BACKEND_PRESET_SIGNALS.get(backend_preset.current().key, ())
+
+
 # Weak signals only decide when no strong one matched: "fetching GET /api/tasks"
 # is what a frontend component does, so on its own an API mention means backend,
 # but next to a PrimeVue DataTable it means nothing.
@@ -260,7 +277,7 @@ def classify_issue(subject: str, description: str) -> ScopeDecision:
 
     lowered = text.lower()
     frontend = _matched(_frontend_strong(), lowered)
-    backend = _matched(_BACKEND_STRONG, lowered)
+    backend = _matched(_backend_strong(), lowered)
     scope = _from_sides(frontend, backend)
     if scope:
         return ScopeDecision(scope, "signals", frontend, backend)

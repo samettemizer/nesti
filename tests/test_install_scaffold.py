@@ -103,6 +103,29 @@ for label, (files, expected) in cases.items():
     result = shell('checkout_empty "$DIR"', DIR=folder)
     check((result.returncode == 0) == expected, "%s → %s" % (label, "empty" if expected else "not empty"))
 
+print("\n[1b] Backend detection: the first Laravel app in the checkout or one of its folders")
+check(subprocess.run(["bash", "-n", str(REPO / "install.sh")]).returncode == 0, "bash -n install.sh")
+rust_app = '[package]\nname = "app"\n\n[dependencies]\nlaravel-rust = { version = "0.7" }\n'
+backends = {
+    "empty folder": ({}, None),
+    "root Rust app": ({"Cargo.toml": rust_app}, ("rust", "")),
+    "Rust app in webservice": ({"README.md": "# p\n", "webservice/Cargo.toml": rust_app}, ("rust", "/webservice")),
+    "root PHP app": ({"artisan": "", "composer.json": "{}"}, ("php", "")),
+    "PHP app in webservice": ({"frontend/package.json": "{}", "webservice/artisan": ""}, ("php", "/webservice")),
+    "unrelated Cargo.toml": ({"Cargo.toml": '[dependencies]\nlaravel-rust-utils = "1"\n'}, None),
+}
+for label, (files, expected) in backends.items():
+    folder = BASE / ("backend " + label)
+    folder.mkdir()
+    for rel, content in files.items():
+        (folder / rel).parent.mkdir(parents=True, exist_ok=True)
+        (folder / rel).write_text(content)
+    result = shell('if detect_backend "$DIR"; then echo "$NESTI_BACKEND|$BACKEND_DIR"; else echo "none|$NESTI_BACKEND"; fi',
+                   DIR=folder, NESTI_BACKEND="kept")
+    wanted = "none|kept" if expected is None else "%s|%s%s" % (expected[0], folder, expected[1])
+    check(result.returncode == 0 and result.stdout == wanted + "\n" and not result.stderr,
+          "%s → %s" % (label, expected[0] if expected else "asked"))
+
 # ---------------------------------------------------------------------------
 print("\n[2] Initial commit and push to an empty remote")
 remote = bare_remote("empty")
@@ -215,10 +238,10 @@ def fake_starter(repo_path, backend_dir, spa_dir, auth_profile=None):
     return {"success": True, "result": {"reason": "starter"}}
 
 
-def run_scaffold(root, mode, argv=(), starter=fake_starter):
+def run_scaffold(root, mode, argv=(), starter=fake_starter, backend="php"):
     root.mkdir(parents=True, exist_ok=True)
     profile = {"standard": True}
-    with mock.patch.dict(os.environ, {"NESTI_PROJECT_PATH": str(root), "NESTI_APP_MODE": mode}), \
+    with mock.patch.dict(os.environ, {"NESTI_PROJECT_PATH": str(root), "NESTI_APP_MODE": mode, "NESTI_BACKEND": backend}), \
             mock.patch.object(sp, "tool_laravel_bootstrap", side_effect=fake_bootstrap) as bootstrap, \
             mock.patch.object(sp, "tool_starter_kit", side_effect=starter) as kit, \
             mock.patch.object(sp.auth_profile, "resolve", return_value=profile):
@@ -235,6 +258,14 @@ root = BASE / "api-project"
 code, bootstrap, kit, _ = run_scaffold(root, "api")
 check(code == 0 and bootstrap.call_args.kwargs == {"domain_focused": False} and not kit.called
       and sorted(p.name for p in root.iterdir()) == ["webservice"], "api mode: the default blank project, no SPA")
+root = BASE / "rust-project"
+for backend, argv in (("rust", ["--domain-focused"]), ("go", [])):
+    code, bootstrap, _, _ = run_scaffold(root, "api", argv, backend=backend)
+    check(code == 1 and not bootstrap.called and list(root.iterdir()) == [],
+          "NESTI_BACKEND=%s %s is refused before anything is created" % (backend, " ".join(argv)))
+code, bootstrap, _, _ = run_scaffold(root, "api", backend="rust")
+check(code == 0 and bootstrap.call_args == mock.call(str(root / "webservice"), domain_focused=False),
+      "a Rust backend goes through the same bootstrap tool")
 root = BASE / "failed-project"
 code, _, _, _ = run_scaffold(root, "spa", starter=lambda *a, **k: (fake_starter(*a, **k), {"success": False, "error": "x"})[1])
 check(code == 1 and list(root.iterdir()) == [], "a failed starter kit removes webservice/ and frontend/, so a re-run retries")

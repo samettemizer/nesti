@@ -350,6 +350,19 @@ check(code == 1 and len(readiness) == 60 and compose + ["logs", "--tail", "50", 
       and "within 120 s" in err, "readiness timeout: 60 attempts, logs shown, exit 1")
 
 
+rust_root = BASE / "apply-rust"
+rust_root.mkdir()
+(rust_root / ".env").write_text("NESTI_BACKEND=rust\n")
+rust_build = compose + ["--profile", "rust", "build", "nesti-sandbox-rust"]
+code, _, _, runner, _ = run_main(rust_root, ["apply", "v0.5.3", "v0.6.0"])
+check(code == 0 and runner.argvs()[2:5] == [compose + ["build"], rust_build, compose + ["up", "-d"]],
+      "a Rust backend: its profiled sandbox image is rebuilt between build and up")
+code, _, err, runner, _ = run_main(rust_root, ["apply", "v0.5.3", "v0.6.0"], runner=FakeRunner({tuple(rust_build): 2}))
+check(code == 1 and compose + ["up", "-d"] not in runner.argvs()
+      and "docker compose build && %s && docker compose up -d" % " ".join(rust_build) in err,
+      "a failed Rust image build stops before up; the retry command includes it")
+
+
 class EnvAtBuild(FakeRunner):
     """Also records .env as `build` sees it."""
 
