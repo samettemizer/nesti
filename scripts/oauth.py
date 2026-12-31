@@ -199,7 +199,7 @@ def _window_usage(windows: list[dict[str, Any]], source: str) -> Dict[str, Any]:
 def _unpriced_model_rows(
     models: object, id_key: str, name_key: str, context_key: str | None, source: str
 ) -> list[dict]:
-    """Listing rows for models without a known USD price; malformed entries are skipped.
+    """Listing rows for models without a known USD price; malformed entries and repeated ids are skipped.
 
     Rows keep the OpenRouter keys; prices are None and ``free`` False because a
     subscription bills its quota and Cloudflare's price fields are undocumented. An id that is not
@@ -208,12 +208,14 @@ def _unpriced_model_rows(
     if not isinstance(models, list):
         raise RuntimeError(f"{source} returned an invalid model list.")
     rows = []
+    seen: set[str] = set()
     for model in models:
         if not isinstance(model, dict):
             continue
         model_id = model.get(id_key)
-        if not isinstance(model_id, str) or not model_id or _display_text(model_id) != model_id:
+        if not isinstance(model_id, str) or not model_id or _display_text(model_id) != model_id or model_id in seen:
             continue
+        seen.add(model_id)
         context = model.get(context_key) if context_key else None
         rows.append({
             "id": model_id, "name": _display_text(model.get(name_key)),
