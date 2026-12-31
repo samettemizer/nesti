@@ -35,7 +35,7 @@ import skill_catalog  # noqa: E402  (after load_dotenv, like the orchestrator)
 import backend_preset  # noqa: E402
 import forge  # noqa: E402
 import frontend_preset  # noqa: E402
-from scripts.oauth import PLATFORM_PROVIDERS, platform_enabled  # noqa: E402
+from scripts.oauth import PLATFORM_PROVIDERS, platform_enabled, platform_vars  # noqa: E402
 
 _REQUEST_TIMEOUT = 15
 _PLACEHOLDER_MARKERS = ("your_", "_here", "changeme", "xxx")
@@ -119,14 +119,14 @@ def check_configuration() -> None:
         if not platform_enabled(provider):
             _ok(f"{provider.upper()} API", "disabled")
             continue
-        key_name = f"{provider.upper()}_API_KEY"
-        key = os.environ.get(key_name, "").strip()
-        if not key:
-            _warn(key_name, "absent; this API tier will be skipped")
-            continue
-        if _is_placeholder(key):
-            _fail(key_name, "enabled API still has a placeholder key")
-        _ok(key_name, "configured; order set by the provider priority")
+        for name in platform_vars(provider):
+            value = os.environ.get(name, "").strip()
+            if not value:
+                _warn(name, "absent; this API tier will be skipped")
+            elif _is_placeholder(value):
+                _fail(name, "enabled API still has a placeholder value")
+            else:
+                _ok(name, "configured; order set by the provider priority")
 
 
 

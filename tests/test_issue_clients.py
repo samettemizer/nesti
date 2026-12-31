@@ -782,6 +782,17 @@ def preflight_checks() -> None:
         failed, out = run(preflight.check_configuration, {})
     check(failed and "FAIL  NESTI_GITHUB_REPOSITORY configured" in out,
           "the .env.example repository placeholder owner/repo fails the configuration check")
+    cloudflare = {"NESTI_GITHUB_REPOSITORY": "acme/shop", "NESTI_GITHUB_TOKEN": "token", "NESTI_PROJECT_PATH": "/srv/shop",
+                  "OPENROUTER_API_ENABLED": "false", "DEEPSEEK_API_ENABLED": "false", "ANTHROPIC_API_ENABLED": "false",
+                  "CLOUDFLARE_API_ENABLED": "true", "CLOUDFLARE_API_KEY": "token", "CLOUDFLARE_ACCOUNT_ID": "acct-1"}
+    for name in ("CLOUDFLARE_API_KEY", "CLOUDFLARE_ACCOUNT_ID"):
+        for value, expected in (("", (False, f"WARN  {name} – absent")),
+                                (f"your_{name.lower()}_here", (True, f"FAIL  {name} – enabled API still has a placeholder")),
+                                ("acct-1", (False, f"OK    {name} – configured"))):
+            with patch.dict(os.environ, {**cloudflare, name: value}):
+                failed, out = run(preflight.check_configuration, {})
+            check((failed, expected[1] in out) == (expected[0], True),
+                  f"check_configuration: {name}={value!r} → {expected[1].split()[0]}")
     os.environ.pop("NESTI_FORGE")
     url = "https://gitlab.test/api/v4/projects/ai%2Fhello-world"
     failed, out = run(preflight.check_gitlab, requests.HTTPError(response=_Response({}, 404, url=url)))

@@ -243,6 +243,99 @@ class ProviderBoundaryTests(unittest.TestCase):
         self.assertEqual(text, "one\ntwo\n")
         self.assertEqual(captured[1]["messages"][-2], {"role": "assistant", "content": "one\n"})
 
+    CLOUDFLARE_ENV = {
+        "CLOUDFLARE_API_ENABLED": "true", "CLOUDFLARE_API_KEY": "cf-secret", "CLOUDFLARE_ACCOUNT_ID": "acct-1",
+        "CLOUDFLARE_GATEWAY_ID": "", "CLOUDFLARE_MODEL": "vendor/env-model", "CLOUDFLARE_TIMEOUT": "7",
+    }
+
+    def selected_model_call(self, cls, env, replies, store=None, method="generate_code"):
+        """Call *cls* under *env* with canned chat-completions *replies*; → (client, result or error, sent requests)."""
+        captured, answers = [], iter(replies)
+
+        def send(adapter, request, **kwargs):
+            captured.append((request, kwargs["timeout"]))
+            return _response(request, next(answers))
+
+        with patch.dict(os.environ, env), patch.object(llm, "_token_store", return_value=store or _model_store()), \
+                patch("requests.adapters.HTTPAdapter.send", autospec=True, side_effect=send):
+            client = cls()
+            try:
+                result = getattr(client, method)(_SYSTEM, "prompt")
+            except RuntimeError as exc:
+                result = exc
+        return client, result, captured
+
+    def test_openrouter_and_cloudflare_requests(self):
+        """The exact request of both clients; Cloudflare always names a gateway, OpenRouter never does."""
+        done = {"choices": [{"message": {"content": "answer"}, "finish_reason": "stop"}]}
+        openrouter = {"OPENROUTER_API_ENABLED": "true", "OPENROUTER_API_KEY": "or-secret",
+                      "OPENROUTER_MODEL": "vendor/env-model", "OPENROUTER_TIMEOUT": "7"}
+        cloudflare_url = "https://api.cloudflare.com/client/v4/accounts/acct-1/ai/v1/chat/completions"
+        for cls, env, url, token, gateway in (
+            (llm.OpenRouterLLMClient, openrouter, "https://openrouter.ai/api/v1/chat/completions", "or-secret", None),
+            (llm.CloudflareLLMClient, self.CLOUDFLARE_ENV, cloudflare_url, "cf-secret", "default"),
+            (llm.CloudflareLLMClient, {**self.CLOUDFLARE_ENV, "CLOUDFLARE_GATEWAY_ID": "gateway-1"},
+             cloudflare_url, "cf-secret", "gateway-1"),
+        ):
+            for method in ("generate_plan", "generate_code"):
+                with self.subTest(provider=cls.name, gateway=gateway, method=method):
+                    client, result, sent = self.selected_model_call(cls, env, [done], method=method)
+                    self.assertEqual(result, "answer")
+                    ((request, timeout),) = sent
+                    self.assertEqual((request.method, request.url, timeout), ("POST", url, 7))
+                    self.assertEqual(request.headers["Authorization"], f"Bearer {token}")
+                    self.assertEqual(request.headers.get("cf-aig-gateway-id"), gateway)
+                    self.assertEqual(json.loads(request.body), {
+                        "model": "vendor/env-model", "max_tokens": llm._DEFAULT_MAX_TOKENS,
+                        "messages": [{"role": "system", "content": _SYSTEM}, {"role": "user", "content": "prompt"}]})
+                    self.assertEqual(client.label, f"{cls.name} (platform API, model vendor/env-model)")
+
+    def test_cloudflare_refuses_without_configuration_or_model(self):
+        for change, message in (
+            ({"CLOUDFLARE_API_ENABLED": "false"}, "CLOUDFLARE_API_ENABLED must be true"),
+            ({"CLOUDFLARE_API_KEY": " "}, "CLOUDFLARE_API_KEY and CLOUDFLARE_ACCOUNT_ID set"),
+            ({"CLOUDFLARE_ACCOUNT_ID": " "}, "CLOUDFLARE_API_KEY and CLOUDFLARE_ACCOUNT_ID set"),
+            ({"CLOUDFLARE_MODEL": ""}, "No Cloudflare model selected"),
+        ):
+            with self.subTest(change=change):
+                env = {**self.CLOUDFLARE_ENV, **change}
+                client, result, sent = self.selected_model_call(llm.CloudflareLLMClient, env, [])
+                self.assertIsInstance(result, RuntimeError)
+                self.assertIn(message, str(result))
+                self.assertEqual(sent, [])
+                with patch.dict(os.environ, env):
+                    self.assertEqual(client.available, "CLOUDFLARE_MODEL" in change)
+
+    def test_cloudflare_selection_continuation_and_rejected_replies(self):
+        store = _model_store()
+        store.save_model("cloudflare", "@cf/vendor/model-b")
+        client, result, sent = self.selected_model_call(llm.CloudflareLLMClient, self.CLOUDFLARE_ENV, [
+            {"choices": [{"message": {"content": "one\ntw"}, "finish_reason": "length"}]},
+            {"choices": [{"message": {"content": "two\n"}, "finish_reason": "stop"}]},
+        ], store)
+        self.assertEqual(result, "one\ntwo\n")
+        self.assertEqual([json.loads(request.body)["model"] for request, _ in sent], ["@cf/vendor/model-b"] * 2)
+        store.save_model("cloudflare", "vendor/model-a")
+        self.assertEqual(client.model, "@cf/vendor/model-b")
+        for reply, message in (
+            ({"error": {"code": 429, "message": "quota"}}, "Cloudflare API error"),
+            ({"success": False, "errors": [{"code": 1}]}, "Cloudflare returned an invalid completion"),
+            ({"choices": [{"message": {"content": None}, "finish_reason": "stop"}]}, "no text output"),
+            ({"choices": [{"message": {"content": "x"}, "finish_reason": "content_filter"}]}, "did not complete"),
+        ):
+            with self.subTest(message=message):
+                _, result, _ = self.selected_model_call(llm.CloudflareLLMClient, self.CLOUDFLARE_ENV, [reply])
+                self.assertIsInstance(result, RuntimeError)
+                self.assertIn(message, str(result))
+
+    def test_cloudflare_is_the_last_platform_api_of_the_cascade(self):
+        with patch.dict(os.environ, {"NESTI_PROVIDER_PRIORITY": "", "LOCAL_LLM_ENABLED": "false",
+                                     "HERMES3_LLM_ENABLED": "false"}), \
+                patch.object(llm, "_token_store", return_value=_model_store()):
+            chain = llm.LLMClient()
+        self.assertEqual([p.provider_key for p in chain._planners], list(oauth.PRIORITY_PROVIDERS))
+        self.assertEqual([p.provider_key for p in chain._coders][-2:], ["anthropic", "cloudflare"])
+
     def test_codex_cache_affinity_is_stable_across_calls(self):
         """One client sends one session-id, equal to prompt_cache_key, on every request."""
         captured = []

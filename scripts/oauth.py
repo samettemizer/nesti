@@ -1,24 +1,26 @@
 """
 scripts/oauth.py - Nesti provider CLI ("nesti /provider", "nesti /usage").
 
-Model management (openrouter, claude, chatgpt, antigravity):
+Model management (openrouter, cloudflare, claude, chatgpt, antigravity):
     nesti /provider models <name> [search] [--json]
     nesti /provider <name> models [search] [--json]
     nesti /provider model <name> [model-id|--reset|--json]
 
 OpenRouter lists its public catalog: text-input/text-output model IDs, context
-sizes and indicative USD prices per million tokens. A consumer subscription
+sizes and indicative USD prices per million tokens. Cloudflare AI Gateway lists
+the account's text-generation models (CLOUDFLARE_API_KEY, CLOUDFLARE_ACCOUNT_ID)
+without prices: its price fields are undocumented. A consumer subscription
 lists the models its stored session can use, fetched live with that session
 (renewed and saved first); they carry no per-token price. Listing never makes
 an inference call. A selection is shared by planning and coding, persists
 without a TTL at nesti:provider:model:<name>, and overrides the provider's
-.env model (OPENROUTER_MODEL, NESTI_CLAUDE_CONSUMER_MODEL → ANTHROPIC_MODEL,
-NESTI_CHATGPT_MODEL, NESTI_ANTIGRAVITY_MODEL). A running orchestrator reads it
-on each call; --reset restores the environment setting. No implicit OpenRouter
-model is selected and no API enable flag is changed. If Redis cannot be read,
-inference fails closed rather than using a different model. /usage also reads
-OpenRouter's API-key USD budget. Provider/model --json output is a
-credential-free host-menu transport.
+.env model (OPENROUTER_MODEL, CLOUDFLARE_MODEL, NESTI_CLAUDE_CONSUMER_MODEL →
+ANTHROPIC_MODEL, NESTI_CHATGPT_MODEL, NESTI_ANTIGRAVITY_MODEL). A running
+orchestrator reads it on each call; --reset restores the environment setting. No
+implicit OpenRouter or Cloudflare model is selected and no API enable flag is
+changed. If Redis cannot be read, inference fails closed rather than using a
+different model. /usage also reads OpenRouter's API-key USD budget.
+Provider/model --json output is a credential-free host-menu transport.
 
 Provider status as of 2026-09-20 (see RISK_NOTICES below for citations):
 
@@ -71,21 +73,25 @@ _MODEL_PREFIX = "nesti:provider:model:"
 _PRIORITY_KEY = "nesti:provider:priority"
 _INACTIVE_KEY = "nesti:provider:inactive"
 # Every provider that takes part in the priority; unlisted ones follow in this order.
-PRIORITY_PROVIDERS = ("claude", "chatgpt", "antigravity", "openrouter", "deepseek", "anthropic")
-PLATFORM_PROVIDERS = ("openrouter", "deepseek", "anthropic")
-_API_ENABLED_DEFAULTS = {"openrouter": "false", "deepseek": "true", "anthropic": "false"}
+PRIORITY_PROVIDERS = ("claude", "chatgpt", "antigravity", "openrouter", "deepseek", "anthropic", "cloudflare")
+PLATFORM_PROVIDERS = ("openrouter", "deepseek", "anthropic", "cloudflare")
+_API_ENABLED_DEFAULTS = {"openrouter": "false", "deepseek": "true", "anthropic": "false", "cloudflare": "false"}
 # Environment model settings per provider, first non-empty wins; a `nesti /provider model` selection overrides them.
 MODEL_ENV_VARS = {
     "openrouter": ("OPENROUTER_MODEL",),
+    "cloudflare": ("CLOUDFLARE_MODEL",),
     "claude": ("NESTI_CLAUDE_CONSUMER_MODEL", "ANTHROPIC_MODEL"),
     "chatgpt": ("NESTI_CHATGPT_MODEL",),
     "antigravity": ("NESTI_ANTIGRAVITY_MODEL",),
 }
-# Used when no selection and no environment setting exist; absent = empty (openrouter: none, antigravity: agy's own).
+# Used when no selection and no environment setting exist; absent = empty (openrouter, cloudflare: none,
+# antigravity: agy's own).
 _MODEL_DEFAULTS = {"claude": "claude-sonnet-4-6", "chatgpt": "gpt-6.1-sol"}
-# Consumer model lists: at most this many seconds per request / agy session.
+# Consumer and Cloudflare model lists: at most this many seconds per request / agy session.
 _MODEL_LIST_TIMEOUT = 30
 OPENROUTER_API_BASE = "https://openrouter.ai/api/v1"
+CLOUDFLARE_API_BASE = "https://api.cloudflare.com/client/v4/accounts"
+_CLOUDFLARE_PAGE_SIZE = 100  # the API's maximum
 # The official Antigravity CLI: installed into the nesti_antigravity_data volume
 # (mounted at /root/.gemini), next to its Google credential and settings.
 AGY_INSTALL_DIR = os.path.join(os.path.expanduser("~"), ".gemini", "bin")
@@ -125,7 +131,7 @@ class ConsumerProvider(Protocol):
         ...
 
     def list_models(self, token_data: Dict[str, Any]) -> list[dict]:
-        """Models this signed-in session can use, as listing rows (see _consumer_model_rows).
+        """Models this signed-in session can use, as listing rows (see _unpriced_model_rows).
 
         *token_data* must already be fresh (list_consumer_models renews and saves it first).
         """
@@ -190,13 +196,13 @@ def _window_usage(windows: list[dict[str, Any]], source: str) -> Dict[str, Any]:
     }
 
 
-def _consumer_model_rows(
+def _unpriced_model_rows(
     models: object, id_key: str, name_key: str, context_key: str | None, source: str
 ) -> list[dict]:
-    """Listing rows for a subscription's models; malformed entries are skipped.
+    """Listing rows for models without a known USD price; malformed entries are skipped.
 
     Rows keep the OpenRouter keys; prices are None and ``free`` False because a
-    subscription bills its quota, not a per-token USD price. An id that is not
+    subscription bills its quota and Cloudflare's price fields are undocumented. An id that is not
     plain printable text is skipped: it could not be shown or selected safely.
     """
     if not isinstance(models, list):
@@ -383,7 +389,7 @@ class ClaudeProvider:
             raise RuntimeError(f"{self.name} model list request failed (HTTP {resp.status_code}).")
         payload = resp.json()
         models = payload.get("data") if isinstance(payload, dict) else None
-        return _consumer_model_rows(models, "id", "display_name", "max_input_tokens", self.name)
+        return _unpriced_model_rows(models, "id", "display_name", "max_input_tokens", self.name)
 
 
 def agy_binary() -> str | None:
@@ -689,7 +695,7 @@ class AntigravityProvider:
                 raise
         models = session.get("models")
         available = models.get("availableModels") if isinstance(models, dict) else None
-        return _consumer_model_rows(available, "modelId", "name", None, "agy")
+        return _unpriced_model_rows(available, "modelId", "name", None, "agy")
 
 
 class ChatGPTProvider:
@@ -907,7 +913,7 @@ class ChatGPTProvider:
                 (m for m in models if isinstance(m, dict) and m.get("visibility") != "none"),
                 key=lambda m: m["priority"] if type(m.get("priority")) is int else sys.maxsize,
             )
-        return _consumer_model_rows(models, "slug", "display_name", "context_window", self.name)
+        return _unpriced_model_rows(models, "slug", "display_name", "context_window", self.name)
 
     @staticmethod
     def _window_label(seconds: int) -> str:
@@ -951,6 +957,51 @@ def list_provider_models(provider_name: str, search: str = "") -> list[dict]:
         and "text" in model["architecture"]["output_modalities"]
         and (not query or query in f"{model['id']} {model.get('name', '')}".casefold())
     ]
+
+
+def list_cloudflare_models(search: str = "") -> list[dict]:
+    """The Cloudflare account's text-generation models (listing rows), fetched live; case-insensitive id/name *search*."""
+    missing = [var for var in platform_vars("cloudflare") if not os.environ.get(var, "").strip()]
+    if missing:
+        raise RuntimeError(f"Cloudflare AI Gateway is not configured; set {' and '.join(missing)} in .env.")
+    url = f"{CLOUDFLARE_API_BASE}/{os.environ['CLOUDFLARE_ACCOUNT_ID'].strip()}/ai/models"
+    headers = {"Authorization": f"Bearer {os.environ['CLOUDFLARE_API_KEY'].strip()}"}
+    models: list = []
+    previous, page = None, 1
+    while True:
+        try:
+            response = requests.get(
+                url, headers=headers, timeout=_MODEL_LIST_TIMEOUT,
+                params={"modality": "text-generation", "per_page": _CLOUDFLARE_PAGE_SIZE, "page": page},
+            )
+            if not response.ok:
+                raise RuntimeError(f"Cloudflare model list request failed (HTTP {response.status_code}).")
+            payload = response.json()
+        except (requests.RequestException, ValueError) as exc:
+            # The type only: an invalid-header error quotes the token.
+            raise RuntimeError(f"Cloudflare model list request failed ({type(exc).__name__}).") from None
+        result = payload.get("result") if isinstance(payload, dict) else None
+        if not isinstance(result, list):
+            raise RuntimeError("Cloudflare returned an invalid model list.")
+        if result == previous:  # the server ignores `page`
+            break
+        models += result
+        info = payload.get("result_info")
+        total = info.get("total_count") if isinstance(info, dict) else None
+        if len(result) < _CLOUDFLARE_PAGE_SIZE or (type(total) is int and 0 < total <= len(models)):
+            break
+        previous, page = result, page + 1
+    rows = _unpriced_model_rows(
+        [m for m in models if isinstance(m, dict) and m.get("catalog_only") is not True],
+        "model_id", "name", "context_length", "Cloudflare",
+    )
+    return _matching_rows(rows, search)
+
+
+def _matching_rows(rows: list[dict], search: str) -> list[dict]:
+    """Listing rows whose id or name contains *search*, case-insensitively."""
+    query = search.casefold()
+    return [row for row in rows if not query or query in f"{row['id']} {row['name']}".casefold()]
 
 
 # ---------------------------------------------------------
@@ -1102,6 +1153,16 @@ def configured_model(store: TokenStore, provider_name: str) -> str:
     return model_setting(store, provider_name)[0]
 
 
+def platform_vars(name: str) -> tuple[str, ...]:
+    """Settings the Platform API cannot work without, besides its enable flag."""
+    key = f"{name.upper()}_API_KEY"
+    return (key, "CLOUDFLARE_ACCOUNT_ID") if name == "cloudflare" else (key,)
+
+
+def _platform_configured(name: str) -> bool:
+    return all(os.environ.get(var, "").strip() for var in platform_vars(name))
+
+
 def platform_enabled(name: str) -> bool:
     """The Platform API's <NAME>_API_ENABLED flag (no key check)."""
     return os.environ.get(f"{name.upper()}_API_ENABLED", _API_ENABLED_DEFAULTS[name]).strip().lower() == "true"
@@ -1151,9 +1212,7 @@ def list_consumer_models(store: TokenStore, name: str, search: str = "") -> list
     token_data = store.get_token(name)
     if not token_data:
         raise RuntimeError(f"{name} is not signed in; run 'nesti /provider login {name}'.")
-    rows = PROVIDERS[name].list_models(_fresh_session(store, name, token_data))
-    query = search.casefold()
-    return [row for row in rows if not query or query in f"{row['id']} {row['name']}".casefold()]
+    return _matching_rows(PROVIDERS[name].list_models(_fresh_session(store, name, token_data)), search)
 
 
 # ---------------------------------------------------------
@@ -1168,10 +1227,12 @@ def print_help() -> None:
     print("  /provider login <name>                 Log in to a consumer provider")
     print("  /provider logout <name>                Log out of a consumer provider")
     print("  /provider models <name> [search]       List models: OpenRouter catalog with USD prices per 1M tokens,")
+    print("                                         the Cloudflare account's text-generation models (no prices),")
     print("                                         or what a signed-in claude/chatgpt/antigravity session can use")
     print("  /provider <name> models [search]       Alias for models-first; both accept --json")
     print("  /provider model <name> [--json]        Show the effective planner/coder model")
-    print("  /provider model <name> <model-id>      Persist a model selection (openrouter, claude, chatgpt, antigravity)")
+    print("  /provider model <name> <model-id>      Persist a model selection (openrouter, cloudflare, claude, chatgpt,")
+    print("                                         antigravity)")
     print("  /provider model <name> --reset         Restore the environment model setting")
     print("  /provider priority [--json]            Show the order of authenticated consumers and enabled Platform APIs")
     print("  /provider priority <a,b,...>           Put these providers first, in this order (next issue)")
@@ -1223,9 +1284,11 @@ def _model_metadata(model: dict) -> dict:
 
 
 def _model_rows(store: TokenStore | None, provider_name: str, search: str = "") -> list[dict]:
-    """Listing rows: a consumer's live session list (needs *store*), else the OpenRouter catalog."""
+    """Listing rows: a consumer's live session list (needs *store*), Cloudflare's, else the OpenRouter catalog."""
     if provider_name in PROVIDERS and store is not None:
         return list_consumer_models(store, provider_name, search)
+    if provider_name == "cloudflare":
+        return list_cloudflare_models(search)
     return [_model_metadata(model) for model in list_provider_models(provider_name, search)]
 
 
@@ -1240,12 +1303,13 @@ def _cmd_provider_models(
         print("No matching text models.")
         return
     width = max(len(model["id"]) for model in models)
-    if provider_name in PROVIDERS:
+    if provider_name in PROVIDERS or provider_name == "cloudflare":
         print(f"{'Model ID':<{width}}  {'Context':>10}  Name")
         for model in models:
             context = f"{model['context']:,}" if model["context"] is not None else "unknown"
             print(f"{model['id']:<{width}}  {context:>10}  {model['name']}".rstrip())
-        print(f"Billed to the {provider_name} subscription quota; no per-token USD price.")
+        print("Billed to the Cloudflare account; prices unknown." if provider_name == "cloudflare"
+              else f"Billed to the {provider_name} subscription quota; no per-token USD price.")
         return
     print(f"{'Model ID':<{width}}  {'Context':>10}  {'Input $/1M':>12}  {'Output $/1M':>12}")
     color = sys.stdout.isatty() and "NO_COLOR" not in os.environ
@@ -1262,8 +1326,7 @@ def _provider_metadata(store: TokenStore) -> list[dict]:
         {"name": name, "kind": "consumer", "authenticated": bool(store.get_token(name))}
         for name in PROVIDERS
     ] + [
-        {"name": name, "kind": "platform", "authenticated": bool(
-            os.environ.get(f"{name.upper()}_API_KEY", "").strip())}
+        {"name": name, "kind": "platform", "authenticated": _platform_configured(name)}
         for name in MODEL_ENV_VARS if name in PLATFORM_PROVIDERS
     ]
 
@@ -1509,7 +1572,7 @@ def _provider_rows(store: TokenStore) -> list[dict]:
     for name in provider_priority(store.get_priority()):
         platform = name in PLATFORM_PROVIDERS
         if platform:
-            usable = platform_enabled(name) and bool(os.environ.get(f"{name.upper()}_API_KEY", "").strip())
+            usable = platform_enabled(name) and _platform_configured(name)
         else:
             usable = store.get_token(name) is not None
         if usable:
@@ -1592,7 +1655,8 @@ def main() -> None:
 
     if cmd == "/provider" and len(args) >= 2 and args[1] == "models":
         args = ["models", args[0], *args[2:]]
-    # The public OpenRouter catalog needs neither Redis nor a configured API key; a subscription's list needs its session.
+    # The public OpenRouter catalog needs neither Redis nor a configured API key, Cloudflare's list only its .env
+    # settings; a subscription's list needs its session.
     if cmd == "/provider" and args and args[0] == "models":
         json_output = "--json" in args
         if json_output:

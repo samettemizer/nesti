@@ -6,8 +6,8 @@ Provider roles
   Priority   │   → one operator-chosen order (`nesti /provider priority`,
              │     else NESTI_PROVIDER_PRIORITY) over consumer subscriptions
              │     (Claude Pro/Max, ChatGPT, Antigravity; `nesti /provider
-             │     login`) and Platform APIs (OpenRouter, DeepSeek, Anthropic)
-             │     as peers.
+             │     login`) and Platform APIs (OpenRouter, DeepSeek, Anthropic,
+             │     Cloudflare AI Gateway) as peers.
   Local      │   → Ollama (Hermes-3 planner / Qwen3 coder), when enabled,
              │     after the whole priority list.
 
@@ -18,10 +18,10 @@ Cascade rules
   • Test failures           → task_engine calls escalate_coder(), which raises
                               the minimum coder tier for the NEXT attempt.
   • Every provider failure and tier escalation emits a Telegram notification.
-  • A provider is skipped when its enable flag is false, its API key is
-    absent, or (consumer tier) no session is stored for it. Availability is
-    re-checked before every attempt, so consumer login/logout and process
-    environment changes take effect on the next call.
+  • A provider is skipped when its enable flag is false, its API key (or
+    Cloudflare account id) is absent, or (consumer tier) no session is stored
+    for it. Availability is re-checked before every attempt, so consumer
+    login/logout and process environment changes take effect on the next call.
 """
 
 import json
@@ -38,8 +38,9 @@ import requests
 
 from prompt_builder import CACHE_BREAK
 from scripts.oauth import (
-    OPENROUTER_API_BASE, PROVIDERS, AcpConnection, AcpError, TokenStore, agy_binary, configured_model,
-    ensure_agy_strict_permissions, model_setting, platform_enabled, provider_priority,
+    CLOUDFLARE_API_BASE, OPENROUTER_API_BASE, PROVIDERS, AcpConnection, AcpError, TokenStore, agy_binary,
+    configured_model, ensure_agy_strict_permissions, model_setting, platform_enabled, platform_vars,
+    provider_priority,
 )
 import stats
 from telegram_notifier import notify as telegram_notify
@@ -385,18 +386,21 @@ class QwenLLMClient(_OllamaBase):
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# OpenRouter and DeepSeek APIs  (OpenAI-compatible)
+# OpenRouter, Cloudflare AI Gateway and DeepSeek APIs  (OpenAI-compatible)
 # ─────────────────────────────────────────────────────────────────────────────
 
-class OpenRouterLLMClient(BaseLLMClient):
-    """OpenRouter paid API with a live, shared planner/coder model selection."""
+class _SelectedModelLLMClient(BaseLLMClient):
+    """Paid chat-completions API with a live, shared planner/coder model selection."""
 
-    name = "OpenRouter"
-    provider_key = "openrouter"
+    _url: str
 
     def __init__(self) -> None:
-        self.api_key: str = os.environ.get("OPENROUTER_API_KEY", "").strip()
-        self.timeout: int = int(os.environ.get("OPENROUTER_TIMEOUT", "600"))
+        prefix = self.provider_key.upper()
+        self.api_key: str = os.environ.get(f"{prefix}_API_KEY", "").strip()
+        self.timeout: int = int(os.environ.get(f"{prefix}_TIMEOUT", "600"))
+        self._headers: dict[str, str] = {
+            "Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json",
+        }
 
     @property
     def available(self) -> bool:
@@ -410,24 +414,25 @@ class OpenRouterLLMClient(BaseLLMClient):
     ) -> str:
         if not self.available:
             raise RuntimeError(
-                "OpenRouter API is disabled or unconfigured "
-                "(OPENROUTER_API_ENABLED must be true and OPENROUTER_API_KEY set)."
+                f"{self.name} API is disabled or unconfigured "
+                f"({self.provider_key.upper()}_API_ENABLED must be true and "
+                f"{' and '.join(platform_vars(self.provider_key))} set)."
             )
-        model = configured_model(_token_store(), "openrouter")
+        model = configured_model(_token_store(), self.provider_key)
         if not model:
             raise RuntimeError(
-                "No OpenRouter model selected. Run "
-                "'nesti /provider model openrouter <model-id>' or set OPENROUTER_MODEL."
+                f"No {self.name} model selected. Run "
+                f"'nesti /provider model {self.provider_key} <model-id>' or set {self.provider_key.upper()}_MODEL."
             )
         payload_messages = messages if messages else [{"role": "user", "content": user_prompt}]
         if not any(message.get("role") == "system" for message in payload_messages):
             payload_messages = [{"role": "system", "content": system_prompt}] + payload_messages
-        logger.info("Requesting response from OpenRouter (%s) …", model)
+        logger.info("Requesting response from %s (%s) …", self.name, model)
 
         def send(history: list[dict]) -> tuple[str, bool]:
             response = _post_json(
-                self.name, f"{OPENROUTER_API_BASE}/chat/completions",
-                headers={"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"},
+                self.name, self._url,
+                headers=self._headers,
                 json={"model": model, "messages": history, "max_tokens": _DEFAULT_MAX_TOKENS},
                 timeout=self.timeout,
             )
@@ -435,21 +440,21 @@ class OpenRouterLLMClient(BaseLLMClient):
             data = response.json()
             _log_usage(self.name, data.get("usage"))
             if data.get("error"):
-                raise RuntimeError(f"OpenRouter API error: {data['error']}")
+                raise RuntimeError(f"{self.name} API error: {data['error']}")
             choice = data["choices"][0]
             if choice.get("finish_reason") in ("error", "content_filter"):
-                raise RuntimeError(f"OpenRouter did not complete the response: {choice['finish_reason']}")
+                raise RuntimeError(f"{self.name} did not complete the response: {choice['finish_reason']}")
             text = choice["message"]["content"]
             if not isinstance(text, str) or not text.strip():
-                raise RuntimeError("OpenRouter returned no text output.")
+                raise RuntimeError(f"{self.name} returned no text output.")
             return text, choice.get("finish_reason") == "length"
 
         try:
             text = _continued(self.name, send, payload_messages)
         except requests.RequestException as exc:
-            raise RuntimeError(f"OpenRouter API error: {exc}") from exc
+            raise RuntimeError(f"{self.name} API error: {exc}") from exc
         except (KeyError, IndexError, TypeError, ValueError) as exc:
-            raise RuntimeError("OpenRouter returned an invalid completion response.") from exc
+            raise RuntimeError(f"{self.name} returned an invalid completion response.") from exc
         # Snapshot the model actually requested, not a later CLI selection:
         # logs and MR attribution describe the output that just succeeded.
         self.model = model
@@ -461,7 +466,7 @@ class OpenRouterLLMClient(BaseLLMClient):
         user_prompt: str,
         messages: list[dict] | None = None,
     ) -> str:
-        """Generate a plan using the current OpenRouter model selection."""
+        """Generate a plan using the current model selection."""
         return self._call(system_prompt, user_prompt, messages)
 
     def generate_code(
@@ -472,6 +477,32 @@ class OpenRouterLLMClient(BaseLLMClient):
     ) -> str:
         """Generate FILE/EDIT blocks using the current model selection."""
         return self._call(system_prompt, user_prompt, messages)
+
+
+class OpenRouterLLMClient(_SelectedModelLLMClient):
+    """OpenRouter paid API."""
+
+    name = "OpenRouter"
+    provider_key = "openrouter"
+    _url = f"{OPENROUTER_API_BASE}/chat/completions"
+
+
+class CloudflareLLMClient(_SelectedModelLLMClient):
+    """Cloudflare AI Gateway: `author/model` and Workers AI `@cf/author/model` ids, billed to the account."""
+
+    name = "Cloudflare"
+    provider_key = "cloudflare"
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.account_id: str = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
+        self._url = f"{CLOUDFLARE_API_BASE}/{self.account_id}/ai/v1/chat/completions"
+        # Always sent: Workers AI models and tokens with only an AI Gateway permission need it.
+        self._headers["cf-aig-gateway-id"] = os.environ.get("CLOUDFLARE_GATEWAY_ID", "").strip() or "default"
+
+    @property
+    def available(self) -> bool:
+        return super().available and bool(self.account_id)
 
 
 class DeepSeekLLMClient(BaseLLMClient):
@@ -1079,6 +1110,7 @@ _PROVIDER_CLIENTS: dict[str, type[BaseLLMClient]] = {
     "claude": ClaudeConsumerClient, "chatgpt": ChatGPTConsumerClient,
     "antigravity": AntigravityConsumerClient, "openrouter": OpenRouterLLMClient,
     "deepseek": DeepSeekLLMClient, "anthropic": AnthropicLLMClient,
+    "cloudflare": CloudflareLLMClient,
 }
 
 

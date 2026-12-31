@@ -41,7 +41,8 @@ def real_store():
 
 class ProviderCLITest(unittest.TestCase):
     def setUp(self):
-        self.env = patch.dict(os.environ, {"OPENROUTER_API_KEY": "test-secret", "OPENROUTER_API_ENABLED": "false"})
+        self.env = patch.dict(os.environ, {"OPENROUTER_API_KEY": "test-secret", "OPENROUTER_API_ENABLED": "false",
+                                           "CLOUDFLARE_API_KEY": "", "CLOUDFLARE_ACCOUNT_ID": ""})
         self.env.start()
         self.addCleanup(self.env.stop)
         self.store = Mock(available=True)
@@ -187,9 +188,10 @@ class ProviderCLITest(unittest.TestCase):
         self.assertNotIn("model:", out)
         self.assertNotIn("disabled", out)
         rows = json.loads(self.cli("/provider", "--json")[1])
-        self.assertEqual(rows[-1], {"name": "openrouter", "kind": "platform", "authenticated": True})
-        self.assertEqual([row["name"] for row in rows[:-1]], ["claude", "chatgpt", "antigravity"])
-        self.assertTrue(all(row["kind"] == "consumer" for row in rows[:-1]))
+        self.assertEqual(rows[-2:], [{"name": "openrouter", "kind": "platform", "authenticated": True},
+                                     {"name": "cloudflare", "kind": "platform", "authenticated": False}])
+        self.assertEqual([row["name"] for row in rows[:-2]], ["claude", "chatgpt", "antigravity"])
+        self.assertTrue(all(row["kind"] == "consumer" for row in rows[:-2]))
         self.assertNotIn("test-secret", json.dumps(rows))
         self.store.get_model.assert_not_called()
         with patch.dict(os.environ, {"OPENROUTER_API_KEY": " "}):
@@ -387,6 +389,119 @@ class ProviderCLITest(unittest.TestCase):
         self.assertIn("Billed to the chatgpt subscription quota", out)
         for text in ("gpt-hidden", "$", "[FREE]", "chat-secret"):
             self.assertNotIn(text, out)
+
+    CLOUDFLARE_ENV = {"CLOUDFLARE_API_ENABLED": "true", "CLOUDFLARE_API_KEY": "cf-secret",
+                      "CLOUDFLARE_ACCOUNT_ID": "acct-1", "CLOUDFLARE_MODEL": ""}
+
+    def cloudflare_pages(self, *pages):
+        """Answer the model list with *pages* in order; each is (models, result_info or None)."""
+        self.http.reset_mock()
+        self.http.return_value.ok = True
+        self.http.return_value.json.side_effect = [
+            {"success": True, "result": models, **({} if info is None else {"result_info": info})}
+            for models, info in pages]
+
+    @staticmethod
+    def cloudflare_models(first, count):
+        return [{"model_id": f"vendor/model-{i}", "name": f"Model {i}"} for i in range(first, first + count)]
+
+    def test_cloudflare_needs_key_and_account_id_to_be_usable(self):
+        store = real_store()
+        with patch.dict(os.environ, {**self.CLOUDFLARE_ENV, "NESTI_PROVIDER_PRIORITY": "", "ANTHROPIC_API_KEY": "k",
+                                     "ANTHROPIC_API_ENABLED": "true", "DEEPSEEK_API_KEY": ""}), \
+                patch.object(oauth, "TokenStore", return_value=store):
+            def priority():
+                return [row["name"] for row in json.loads(self.cli("/provider", "priority", "--json")[1])]
+
+            self.assertEqual(priority(), ["anthropic", "cloudflare"])
+            self.assertIn("  - cloudflare (Authenticated)\n", self.cli("/provider")[1])
+            self.assertEqual(self.cli("/provider", "priority", "cloudflare")[0], 0)
+            self.assertEqual(priority(), ["cloudflare", "anthropic"])
+            self.assertEqual(self.cli("/provider", "deactivate", "cloudflare")[0], 0)
+            self.assertEqual(store.get_inactive(), {"cloudflare"})
+            self.assertEqual(self.cli("/provider", "activate", "cloudflare")[0], 0)
+            self.assertEqual(store.get_inactive(), set())
+            for var in ("CLOUDFLARE_API_KEY", "CLOUDFLARE_ACCOUNT_ID"):
+                with self.subTest(missing=var), patch.dict(os.environ, {var: " "}):
+                    self.assertEqual(priority(), ["anthropic"])
+                    self.assertIn("  - cloudflare\n", self.cli("/provider")[1])
+                    for args in (("models", "cloudflare"), ("model", "cloudflare", "vendor/model-a")):
+                        code, out, err = self.cli("/provider", *args)
+                        self.assertEqual((code, (out + err).count("\n")), (1, 1))
+                        self.assertIn(f"set {var} in .env", out + err)
+        self.http.assert_not_called()
+
+    def test_cloudflare_models_list_every_page_without_prices_or_catalog_only_entries(self):
+        first = self.cloudflare_models(0, 100)
+        first[0] = {"model_id": "@cf/vendor/model-b", "name": "Model B", "context_length": 128000,
+                    "catalog_only": False, "pricing": {"input": 1}}
+        first[1] = {"model_id": "vendor/listed-only", "name": "Listed", "catalog_only": True}
+        first[2:4] = [None, {"model_id": "bad\x1b[2J"}]
+        pages = [(first, {"page": 1, "total_count": 101}), ([{"model_id": "vendor/last", "context_length": None}],
+                                                            {"page": 2, "total_count": 101})]
+        with patch.dict(os.environ, self.CLOUDFLARE_ENV), \
+                patch.object(oauth, "TokenStore", side_effect=AssertionError("the list needs no Redis")):
+            self.cloudflare_pages(*pages)
+            code, out, err = self.cli("/provider", "models", "cloudflare", "--json")
+            self.assertEqual(code, 0, err)
+            rows = json.loads(out)
+            self.assertEqual(rows[0], {"id": "@cf/vendor/model-b", "name": "Model B", "context": 128000,
+                                       "input_price": None, "output_price": None, "free": False})
+            self.assertEqual(([row["id"] for row in rows[1:]]),
+                             [f"vendor/model-{i}" for i in range(4, 100)] + ["vendor/last"])
+            self.assertEqual([call.args for call in self.http.call_args_list],
+                             [("https://api.cloudflare.com/client/v4/accounts/acct-1/ai/models",)] * 2)
+            self.assertEqual([call.kwargs["params"] for call in self.http.call_args_list], [
+                {"modality": "text-generation", "per_page": 100, "page": page} for page in (1, 2)])
+            self.assertEqual(self.http.call_args.kwargs["headers"], {"Authorization": "Bearer cf-secret"})
+            self.cloudflare_pages(*pages)
+            code, out, err = self.cli("/provider", "cloudflare", "models", "MODEL B")
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("@cf/vendor/model-b     128,000  Model B\n", out)
+        self.assertIn("prices unknown", out)
+        for text in ("vendor/", "$", "[FREE]", "cf-secret"):
+            self.assertNotIn(text, out.replace("@cf/vendor/model-b", ""))
+
+    def test_cloudflare_pagination_terminates(self):
+        full, more = self.cloudflare_models(0, 100), self.cloudflare_models(100, 100)
+        for label, pages, count in (
+            ("short page", [(full, None), (more[:3], {"total_count": 999})], 103),
+            ("empty page", [(full, None), ([], None)], 100),
+            ("no models", [([], None)], 0),
+            ("total reached", [(full, {"total_count": 200}), (more, {"total_count": 200})], 200),
+            ("malformed info", [(full, "x"), (more, {"total_count": "200"}), ([], [])], 200),
+            ("page ignored", [(full, None), (full, None)], 100),
+        ):
+            with self.subTest(label), patch.dict(os.environ, self.CLOUDFLARE_ENV):
+                self.cloudflare_pages(*pages)
+                self.assertEqual(len(oauth.list_cloudflare_models()), count)
+                self.assertEqual(self.http.call_count, len(pages))
+
+    def test_cloudflare_model_selection_is_validated_and_errors_hide_the_token(self):
+        store = real_store()
+        with patch.dict(os.environ, self.CLOUDFLARE_ENV), patch.object(oauth, "TokenStore", return_value=store):
+            self.assertIn("cloudflare: not selected", self.cli("/provider", "model", "cloudflare")[1])
+            for model, code in (("@cf/vendor/model-b", 0), ("vendor/absent", 1), ("vendor/listed-only", 1)):
+                self.cloudflare_pages(([{"model_id": "@cf/vendor/model-b"},
+                                        {"model_id": "vendor/listed-only", "catalog_only": True}], None))
+                self.assertEqual(self.cli("/provider", "model", "cloudflare", model)[0], code)
+                self.assertEqual(store.get_model("cloudflare"), "@cf/vendor/model-b")
+            for status, failure, text in (
+                (403, None, "HTTP 403"),
+                (200, oauth.requests.exceptions.InvalidHeader("bad header 'Bearer cf-secret'"), "InvalidHeader"),
+                (200, None, "invalid model list"),
+            ):
+                self.http.reset_mock(side_effect=True)
+                self.http.side_effect = failure
+                self.http.return_value.ok, self.http.return_value.status_code = status == 200, status
+                self.http.return_value.json.side_effect = None
+                self.http.return_value.json.return_value = {"success": False, "result": None}
+                for args in (("models", "cloudflare"), ("model", "cloudflare", "vendor/model-a")):
+                    with self.subTest(text=text, args=args):
+                        code, out, err = self.cli("/provider", *args)
+                        self.assertEqual(code, 1)
+                        self.assertIn(text, out + err)
+                        self.assertNotIn("cf-secret", out + err)
 
     def test_consumer_models_need_a_session_and_report_http_status_only(self):
         code, out, err = self.cli("/provider", "models", "claude")
