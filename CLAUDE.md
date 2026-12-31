@@ -117,6 +117,10 @@ skills/, templates/          vendored doc corpus (primevue/mantine/laravel/larav
                              frontend/<preset>/{starter,topup,auth-profile}/),
                              frontend/<preset>/boost/ SPA discovery skill
 tests/test_graph_smoke.py    offline regression net (.venv/bin/python tests/test_graph_smoke.py)
+promptfooconfig.yaml         manual prompt-injection suite (promptfoo, 10 real coder calls per run, never automatic);
+                             tests/prompt_injection/: provider.py (build_code_prompt + LLMClient on
+                             tests/fixtures/prompt_injection/, prompt env pinned), checks.py (deterministic assertion);
+                             tests/test_prompt_injection.py is its offline test
 test_live_laravel.py         opt-in real-container proof (Docker + network)
 test_live_rust.py            the same for a Laravel for Rust backend
 ```
