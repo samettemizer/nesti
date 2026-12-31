@@ -477,6 +477,17 @@ class ProviderCLITest(unittest.TestCase):
                 self.assertEqual(len(oauth.list_cloudflare_models()), count)
                 self.assertEqual(self.http.call_count, len(pages))
 
+    def test_cloudflare_models_repeated_within_or_across_pages_are_listed_once(self):
+        first = self.cloudflare_models(0, 99)
+        first.insert(1, {"model_id": "vendor/model-0", "name": "Repeated"})
+        second = [{"model_id": "vendor/model-98", "name": "Repeated"}, *self.cloudflare_models(99, 1)]
+        with patch.dict(os.environ, self.CLOUDFLARE_ENV):
+            self.cloudflare_pages((first, None), (second, None))
+            rows = oauth.list_cloudflare_models()
+        self.assertEqual([(row["id"], row["name"]) for row in rows],
+                         [(f"vendor/model-{i}", f"Model {i}") for i in range(100)])
+        self.assertEqual(self.http.call_count, 2)
+
     def test_cloudflare_model_selection_is_validated_and_errors_hide_the_token(self):
         store = real_store()
         with patch.dict(os.environ, self.CLOUDFLARE_ENV), patch.object(oauth, "TokenStore", return_value=store):
