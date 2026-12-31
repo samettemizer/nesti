@@ -226,10 +226,14 @@ subscription bills, and an unpriced model is not proof of zero cost.*
 
 ## Consumer Subscriptions & Quota
 
-Supported providers: `openrouter`, `claude`, `antigravity`, `chatgpt`. Reorder or
+Supported providers: `openrouter`, `cloudflare`, `claude`, `antigravity`, `chatgpt`. Reorder or
 switch them off in the `nesti` menu (Provider priority). On test
 failures Nesti checks quota and sends low-capacity Telegram warnings when configured.
 List a provider's models with `nesti /provider models <name>`; pick one with `nesti /provider model <name> <id>`.
+
+`cloudflare` is [Cloudflare AI Gateway](https://developers.cloudflare.com/ai-gateway/): set the
+`CLOUDFLARE_*` block of `.env.example` (an API token with `Workers AI Read` and the account id).
+Cloudflare [logs prompts and replies by default](https://developers.cloudflare.com/ai-gateway/observability/logging/).
 
 <table>
   <tr>

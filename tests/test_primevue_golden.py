@@ -53,6 +53,7 @@ os.environ.update({
     "ANTHROPIC_API_ENABLED": "false",
     "DEEPSEEK_API_ENABLED": "false",
     "OPENROUTER_API_ENABLED": "false",
+    "CLOUDFLARE_API_ENABLED": "false",
     "LOCAL_LLM_ENABLED": "false",
     "HERMES3_LLM_ENABLED": "false",
 })

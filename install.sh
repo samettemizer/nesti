@@ -364,16 +364,25 @@ fi
 env_set NESTI_PROJECT_PATH "$NESTI_PROJECT_PATH"
 env_set NESTI_ISSUE_LABEL "$NESTI_ISSUE_LABEL"
 
-for api in OPENROUTER ANTHROPIC; do
-    case $api in OPENROUTER) name=openrouter ;; ANTHROPIC) name=anthropic ;; esac
+for api in OPENROUTER ANTHROPIC CLOUDFLARE; do
+    case $api in
+        OPENROUTER) name=openrouter secret="openrouter API key" ;;
+        ANTHROPIC) name=anthropic secret="anthropic API key" ;;
+        CLOUDFLARE) name=cloudflare secret="Cloudflare API token (Workers AI Read permission)" ;;
+    esac
     def=n
     [ "$(default_for "${api}_API_ENABLED")" = true ] && def=y
     if yes_no "Use the $name Platform API (billed per token)?" "$def"; then
-        ask_secret "${api}_API_KEY" "$name API key" required
+        ask_secret "${api}_API_KEY" "$secret" required
         env_set "${api}_API_KEY" "$REPLY_VALUE"
         if [ "$api" = OPENROUTER ]; then
             ask OPENROUTER_MODEL "OpenRouter model" valid_nonempty
             env_set OPENROUTER_MODEL "$REPLY_VALUE"
+        elif [ "$api" = CLOUDFLARE ]; then
+            ask CLOUDFLARE_ACCOUNT_ID "Cloudflare account ID" valid_nonempty
+            env_set CLOUDFLARE_ACCOUNT_ID "$REPLY_VALUE"
+            ask CLOUDFLARE_MODEL "Cloudflare model (author/model or @cf/author/model)" valid_nonempty
+            env_set CLOUDFLARE_MODEL "$REPLY_VALUE"
         fi
         env_set "${api}_API_ENABLED" true
         SELECTED="$SELECTED $name"
@@ -746,7 +755,7 @@ AUTHED=""
 for name in $SELECTED_CONSUMERS; do
     if authenticated "$name"; then AUTHED="${AUTHED:+$AUTHED, }$name"; fi
 done
-if [ -z "$AUTHED" ] && ! grep -qE '^(DEEPSEEK|ANTHROPIC|OPENROUTER)_API_ENABLED=true$' "$ENV_FILE"; then
+if [ -z "$AUTHED" ] && ! grep -qE '^(DEEPSEEK|ANTHROPIC|OPENROUTER|CLOUDFLARE)_API_ENABLED=true$' "$ENV_FILE"; then
     echo "Warning: no consumer subscription is logged in and no Platform API is enabled; Nesti cannot call an LLM." >&2
 fi
 

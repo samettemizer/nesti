@@ -126,6 +126,42 @@ for label, (files, expected) in backends.items():
     check(result.returncode == 0 and result.stdout == wanted + "\n" and not result.stderr,
           "%s → %s" % (label, expected[0] if expected else "asked"))
 
+print("\n[1c] Platform API prompts: install.sh's own .env helpers and API loop, without a terminal")
+helpers = INSTALLER[INSTALLER.index("# Prints the value of the first KEY="):INSTALLER.index('if [ ! -f "$ENV_FILE" ]')]
+api_loop = INSTALLER[INSTALLER.index("for api in "):INSTALLER.index("done\n# Kept:")] + "done\n"
+api_loop += INSTALLER[INSTALLER.index("# Kept: current"):INSTALLER.index('\nif [ "$INTERACTIVE" -eq 1 ]; then\n    cat <<')]
+clean_env = {key: value for key, value in GIT_ENV.items()
+             if not key.startswith(("OPENROUTER_", "ANTHROPIC_", "DEEPSEEK_", "CLOUDFLARE_", "NESTI_"))}
+
+
+def api_step(name, **variables):
+    """Run the API questions on a .env from before Cloudflare; → (CompletedProcess, changed .env lines)."""
+    folder = BASE / name
+    folder.mkdir()
+    example = (REPO / ".env.example").read_text()
+    before = "".join(line for line in example.splitlines(True) if not line.startswith("CLOUDFLARE_"))
+    (folder / ".env.example").write_text(example)
+    (folder / ".env").write_text(before)
+    script = ('set -Eeuo pipefail\nENV_FILE=.env INTERACTIVE=0 WINDOWS=0 PRIORITY_NOW="" SELECTED=""\nPYTHON=(%s)\n'
+              'die() { echo "$*" >&2; exit 1; }\n%s\n%s' % (shlex_quote(sys.executable), helpers, api_loop))
+    result = subprocess.run(["bash", "-c", script], cwd=folder, capture_output=True, text=True,
+                            env=dict(clean_env, **variables))
+    return result, sorted(set((folder / ".env").read_text().splitlines()) - set(before.splitlines()))
+
+
+result, changed = api_step("apis-none")
+check(result.returncode == 0 and changed == ["CLOUDFLARE_API_ENABLED=false"],
+      "no Platform API configured: an existing .env only gains CLOUDFLARE_API_ENABLED=false")
+cloudflare = {"CLOUDFLARE_API_ENABLED": "true", "CLOUDFLARE_API_KEY": "cf-token", "CLOUDFLARE_MODEL": "@cf/vendor/model-b"}
+result, changed = api_step("apis-cloudflare", CLOUDFLARE_ACCOUNT_ID="acct-1", **cloudflare)
+check(result.returncode == 0 and changed == [
+    "CLOUDFLARE_ACCOUNT_ID=acct-1", "CLOUDFLARE_API_ENABLED=true", "CLOUDFLARE_API_KEY=cf-token",
+    "CLOUDFLARE_MODEL=@cf/vendor/model-b", "NESTI_PROVIDER_PRIORITY=cloudflare"],
+    "cloudflare from the environment: key, account id, model, flag and priority are saved")
+result, _ = api_step("apis-no-account", **cloudflare)
+check(result.returncode == 1 and "invalid CLOUDFLARE_ACCOUNT_ID" in result.stderr,
+      "cloudflare enabled without an account id stops the installer")
+
 # ---------------------------------------------------------------------------
 print("\n[2] Initial commit and push to an empty remote")
 remote = bare_remote("empty")

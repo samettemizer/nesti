@@ -35,6 +35,7 @@ os.environ.setdefault("ANTHROPIC_API_KEY", "test-key")
 os.environ["ANTHROPIC_API_ENABLED"] = "true"
 os.environ["DEEPSEEK_API_ENABLED"] = "true"
 os.environ["OPENROUTER_API_ENABLED"] = "false"
+os.environ["CLOUDFLARE_API_ENABLED"] = "false"
 os.environ["LOCAL_LLM_ENABLED"] = "false"
 os.environ["HERMES3_LLM_ENABLED"] = "false"
 os.environ["REDIS_URL"] = "redis://127.0.0.1:1/0"   # unreachable → memory fallback
