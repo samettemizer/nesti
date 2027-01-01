@@ -785,8 +785,8 @@ def preflight_checks() -> None:
     platforms = {"NESTI_GITHUB_REPOSITORY": "acme/shop", "NESTI_GITHUB_TOKEN": "token", "NESTI_PROJECT_PATH": "/srv/shop",
                   "OPENROUTER_API_ENABLED": "false", "DEEPSEEK_API_ENABLED": "false", "ANTHROPIC_API_ENABLED": "false",
                   "CLOUDFLARE_API_ENABLED": "true", "CLOUDFLARE_API_KEY": "token", "CLOUDFLARE_ACCOUNT_ID": "acct-1",
-                  "GROQ_API_ENABLED": "true", "GROQ_API_KEY": "token"}
-    for name in ("CLOUDFLARE_API_KEY", "CLOUDFLARE_ACCOUNT_ID", "GROQ_API_KEY"):
+                  "GROQ_API_ENABLED": "true", "GROQ_API_KEY": "token", "ZAI_API_ENABLED": "true", "ZAI_API_KEY": "token"}
+    for name in ("CLOUDFLARE_API_KEY", "CLOUDFLARE_ACCOUNT_ID", "GROQ_API_KEY", "ZAI_API_KEY"):
         for value, expected in (("", (False, f"WARN  {name} – absent")),
                                 (f"your_{name.lower()}_here", (True, f"FAIL  {name} – enabled API still has a placeholder")),
                                 ("acct-1", (False, f"OK    {name} – configured"))):
