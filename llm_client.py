@@ -7,7 +7,7 @@ Provider roles
              │     else NESTI_PROVIDER_PRIORITY) over consumer subscriptions
              │     (Claude Pro/Max, ChatGPT, Antigravity; `nesti /provider
              │     login`) and Platform APIs (OpenRouter, DeepSeek, Anthropic,
-             │     Cloudflare AI Gateway) as peers.
+             │     Cloudflare AI Gateway, Groq) as peers.
   Local      │   → Ollama (Hermes-3 planner / Qwen3 coder), when enabled,
              │     after the whole priority list.
 
@@ -38,9 +38,9 @@ import requests
 
 from prompt_builder import CACHE_BREAK
 from scripts.oauth import (
-    CLOUDFLARE_API_BASE, OPENROUTER_API_BASE, PROVIDERS, AcpConnection, AcpError, TokenStore, agy_binary,
-    configured_model, ensure_agy_strict_permissions, model_setting, platform_enabled, platform_vars,
-    provider_priority,
+    CLOUDFLARE_API_BASE, GROQ_API_BASE, OPENROUTER_API_BASE, PROVIDERS, AcpConnection, AcpError, TokenStore,
+    agy_binary, configured_model, ensure_agy_strict_permissions, keyed_get, model_setting, platform_enabled,
+    platform_vars, provider_priority,
 )
 import stats
 from telegram_notifier import notify as telegram_notify
@@ -386,7 +386,7 @@ class QwenLLMClient(_OllamaBase):
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# OpenRouter, Cloudflare AI Gateway and DeepSeek APIs  (OpenAI-compatible)
+# OpenRouter, Cloudflare AI Gateway, Groq and DeepSeek APIs  (OpenAI-compatible)
 # ─────────────────────────────────────────────────────────────────────────────
 
 class _SelectedModelLLMClient(BaseLLMClient):
@@ -405,6 +405,14 @@ class _SelectedModelLLMClient(BaseLLMClient):
     @property
     def available(self) -> bool:
         return platform_enabled(self.provider_key) and bool(self.api_key)
+
+    def _output_limit(self, model: str) -> dict[str, int]:
+        """The request's output-limit parameter."""
+        return {"max_tokens": _DEFAULT_MAX_TOKENS}
+
+    def _answer(self, content: str) -> str:
+        """The part of a reply's message content that is the answer."""
+        return content
 
     def _call(
         self,
@@ -427,13 +435,14 @@ class _SelectedModelLLMClient(BaseLLMClient):
         payload_messages = messages if messages else [{"role": "user", "content": user_prompt}]
         if not any(message.get("role") == "system" for message in payload_messages):
             payload_messages = [{"role": "system", "content": system_prompt}] + payload_messages
+        limit = self._output_limit(model)
         logger.info("Requesting response from %s (%s) …", self.name, model)
 
         def send(history: list[dict]) -> tuple[str, bool]:
             response = _post_json(
                 self.name, self._url,
                 headers=self._headers,
-                json={"model": model, "messages": history, "max_tokens": _DEFAULT_MAX_TOKENS},
+                json={"model": model, "messages": history, **limit},
                 timeout=self.timeout,
             )
             response.raise_for_status()
@@ -444,8 +453,9 @@ class _SelectedModelLLMClient(BaseLLMClient):
             choice = data["choices"][0]
             if choice.get("finish_reason") in ("error", "content_filter"):
                 raise RuntimeError(f"{self.name} did not complete the response: {choice['finish_reason']}")
-            text = choice["message"]["content"]
-            if not isinstance(text, str) or not text.strip():
+            content = choice["message"]["content"]
+            text = self._answer(content) if isinstance(content, str) else ""
+            if not text.strip():
                 raise RuntimeError(f"{self.name} returned no text output.")
             return text, choice.get("finish_reason") == "length"
 
@@ -503,6 +513,37 @@ class CloudflareLLMClient(_SelectedModelLLMClient):
     @property
     def available(self) -> bool:
         return super().available and bool(self.account_id)
+
+
+class GroqLLMClient(_SelectedModelLLMClient):
+    """GroqCloud: output capped at the model's own limit, inline reasoning removed."""
+
+    name = "Groq"
+    provider_key = "groq"
+    _url = f"{GROQ_API_BASE}/chat/completions"
+    # A leading reasoning block, unclosed when the reply was cut off inside it. Only line breaks
+    # after it go: a continuation may start with an indented line.
+    _REASONING = re.compile(r"\A\s*<think>.*?(?:</think>[\r\n]*|\Z)", re.DOTALL)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._model_limits: dict[str, int] = {}
+
+    def _output_limit(self, model: str) -> dict[str, int]:
+        """min(DEFAULT_MAX_TOKENS, the model's own limit); an unknown limit is looked up again on the next call."""
+        if model not in self._model_limits:
+            try:
+                limit = keyed_get(self.name, f"{GROQ_API_BASE}/models/{model}", self.api_key).get("max_completion_tokens")
+                if type(limit) is not int or limit <= 0:
+                    raise RuntimeError("no max_completion_tokens in the reply")
+                self._model_limits[model] = limit
+            except RuntimeError as exc:
+                logger.warning("Groq output limit of %s unknown (%s) – requesting %d tokens.",
+                               model, exc, _DEFAULT_MAX_TOKENS)
+        return {"max_completion_tokens": min(_DEFAULT_MAX_TOKENS, self._model_limits.get(model, _DEFAULT_MAX_TOKENS))}
+
+    def _answer(self, content: str) -> str:
+        return self._REASONING.sub("", content)
 
 
 class DeepSeekLLMClient(BaseLLMClient):
@@ -1110,7 +1151,7 @@ _PROVIDER_CLIENTS: dict[str, type[BaseLLMClient]] = {
     "claude": ClaudeConsumerClient, "chatgpt": ChatGPTConsumerClient,
     "antigravity": AntigravityConsumerClient, "openrouter": OpenRouterLLMClient,
     "deepseek": DeepSeekLLMClient, "anthropic": AnthropicLLMClient,
-    "cloudflare": CloudflareLLMClient,
+    "cloudflare": CloudflareLLMClient, "groq": GroqLLMClient,
 }
 
 
