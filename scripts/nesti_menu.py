@@ -137,7 +137,7 @@ def _context(model: dict) -> str:
 
 def _model_title(model: dict) -> str:
     title = f"{model['id']} — {model['name']} | context {_context(model)}"
-    if model.get("input_price") is None:  # a subscription's, Cloudflare's or Groq's model: no known USD price
+    if model.get("input_price") is None:  # a subscription's, Cloudflare's, Groq's or Z.ai's model: no known USD price
         return title
     return f"{title} | in ${model['input_price']} / out ${model['output_price']} per 1M"
 

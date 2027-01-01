@@ -55,6 +55,7 @@ os.environ.update({
     "OPENROUTER_API_ENABLED": "false",
     "CLOUDFLARE_API_ENABLED": "false",
     "GROQ_API_ENABLED": "false",
+    "ZAI_API_ENABLED": "false",
     "LOCAL_LLM_ENABLED": "false",
     "HERMES3_LLM_ENABLED": "false",
 })

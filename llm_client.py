@@ -7,7 +7,7 @@ Provider roles
              │     else NESTI_PROVIDER_PRIORITY) over consumer subscriptions
              │     (Claude Pro/Max, ChatGPT, Antigravity; `nesti /provider
              │     login`) and Platform APIs (OpenRouter, DeepSeek, Anthropic,
-             │     Cloudflare AI Gateway, Groq) as peers.
+             │     Cloudflare AI Gateway, Groq, Z.ai) as peers.
   Local      │   → Ollama (Hermes-3 planner / Qwen3 coder), when enabled,
              │     after the whole priority list.
 
@@ -38,9 +38,9 @@ import requests
 
 from prompt_builder import CACHE_BREAK
 from scripts.oauth import (
-    CLOUDFLARE_API_BASE, GROQ_API_BASE, OPENROUTER_API_BASE, PROVIDERS, AcpConnection, AcpError, TokenStore,
-    agy_binary, configured_model, ensure_agy_strict_permissions, keyed_get, model_setting, platform_enabled,
-    platform_vars, provider_priority,
+    CLOUDFLARE_API_BASE, GROQ_API_BASE, OPENROUTER_API_BASE, PROVIDERS, ZAI_API_BASE, AcpConnection, AcpError,
+    TokenStore, agy_binary, configured_model, ensure_agy_strict_permissions, keyed_get, model_setting,
+    platform_enabled, platform_vars, provider_priority,
 )
 import stats
 from telegram_notifier import notify as telegram_notify
@@ -386,13 +386,15 @@ class QwenLLMClient(_OllamaBase):
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# OpenRouter, Cloudflare AI Gateway, Groq and DeepSeek APIs  (OpenAI-compatible)
+# OpenRouter, Cloudflare AI Gateway, Groq, Z.ai and DeepSeek APIs  (OpenAI-compatible)
 # ─────────────────────────────────────────────────────────────────────────────
 
 class _SelectedModelLLMClient(BaseLLMClient):
     """Paid chat-completions API with a live, shared planner/coder model selection."""
 
     _url: str
+    # finish_reason values of a reply that must not count as generated text.
+    _rejected_finish: tuple[str, ...] = ("error", "content_filter")
 
     def __init__(self) -> None:
         prefix = self.provider_key.upper()
@@ -451,7 +453,7 @@ class _SelectedModelLLMClient(BaseLLMClient):
             if data.get("error"):
                 raise RuntimeError(f"{self.name} API error: {data['error']}")
             choice = data["choices"][0]
-            if choice.get("finish_reason") in ("error", "content_filter"):
+            if choice.get("finish_reason") in self._rejected_finish:
                 raise RuntimeError(f"{self.name} did not complete the response: {choice['finish_reason']}")
             content = choice["message"]["content"]
             text = self._answer(content) if isinstance(content, str) else ""
@@ -544,6 +546,17 @@ class GroqLLMClient(_SelectedModelLLMClient):
 
     def _answer(self, content: str) -> str:
         return self._REASONING.sub("", content)
+
+
+class ZaiLLMClient(_SelectedModelLLMClient):
+    """Z.ai pay-per-token API; reasoning arrives in `reasoning_content`, which is never read."""
+
+    name = "Z.ai"
+    provider_key = "zai"
+    _url = f"{ZAI_API_BASE}/chat/completions"
+    _rejected_finish = (
+        *_SelectedModelLLMClient._rejected_finish, "sensitive", "network_error", "model_context_window_exceeded",
+    )
 
 
 class DeepSeekLLMClient(BaseLLMClient):
@@ -1151,7 +1164,7 @@ _PROVIDER_CLIENTS: dict[str, type[BaseLLMClient]] = {
     "claude": ClaudeConsumerClient, "chatgpt": ChatGPTConsumerClient,
     "antigravity": AntigravityConsumerClient, "openrouter": OpenRouterLLMClient,
     "deepseek": DeepSeekLLMClient, "anthropic": AnthropicLLMClient,
-    "cloudflare": CloudflareLLMClient, "groq": GroqLLMClient,
+    "cloudflare": CloudflareLLMClient, "groq": GroqLLMClient, "zai": ZaiLLMClient,
 }
 
 

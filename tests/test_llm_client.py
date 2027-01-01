@@ -265,8 +265,10 @@ class ProviderBoundaryTests(unittest.TestCase):
                 result = exc
         return client, result, captured
 
-    def test_openrouter_and_cloudflare_requests(self):
-        """The exact request of both clients; Cloudflare always names a gateway, OpenRouter never does."""
+    ZAI_ENV = {"ZAI_API_ENABLED": "true", "ZAI_API_KEY": "zai-secret", "ZAI_MODEL": "vendor/env-model", "ZAI_TIMEOUT": "7"}
+
+    def test_openrouter_cloudflare_and_zai_requests(self):
+        """The exact request of each client; only Cloudflare names a gateway, and always."""
         done = {"choices": [{"message": {"content": "answer"}, "finish_reason": "stop"}]}
         openrouter = {"OPENROUTER_API_ENABLED": "true", "OPENROUTER_API_KEY": "or-secret",
                       "OPENROUTER_MODEL": "vendor/env-model", "OPENROUTER_TIMEOUT": "7"}
@@ -276,6 +278,7 @@ class ProviderBoundaryTests(unittest.TestCase):
             (llm.CloudflareLLMClient, self.CLOUDFLARE_ENV, cloudflare_url, "cf-secret", "default"),
             (llm.CloudflareLLMClient, {**self.CLOUDFLARE_ENV, "CLOUDFLARE_GATEWAY_ID": "gateway-1"},
              cloudflare_url, "cf-secret", "gateway-1"),
+            (llm.ZaiLLMClient, self.ZAI_ENV, "https://api.z.ai/api/paas/v4/chat/completions", "zai-secret", None),
         ):
             for method in ("generate_plan", "generate_code"):
                 with self.subTest(provider=cls.name, gateway=gateway, method=method):
@@ -449,13 +452,45 @@ class ProviderBoundaryTests(unittest.TestCase):
                 self.assertIn(message, str(result))
                 self.assertEqual((posts, gets), ([], []))
 
-    def test_cloudflare_and_groq_end_the_cascade(self):
+    def test_zai_rejects_replies_it_did_not_complete(self):
+        def reply(finish, **message):
+            return {"choices": [{"message": message, "finish_reason": finish}]}
+
+        cut = reply("length", content="one\ntw", reasoning_content="private")
+        for finish in ("sensitive", "network_error", "model_context_window_exceeded", "content_filter"):
+            for replies in ([reply(finish, content="partial")], [cut, reply(finish, content="partial")]):
+                with self.subTest(finish=finish, requests=len(replies)):
+                    _, result, sent = self.selected_model_call(llm.ZaiLLMClient, self.ZAI_ENV, replies)
+                    self.assertIsInstance(result, RuntimeError)
+                    self.assertIn(f"Z.ai did not complete the response: {finish}", str(result))
+                    self.assertEqual(len(sent), len(replies))
+        _, result, sent = self.selected_model_call(
+            llm.ZaiLLMClient, self.ZAI_ENV, [cut, reply("stop", content="two\n", reasoning_content="private")])
+        self.assertEqual(result, "one\ntwo\n")
+        self.assertNotIn(b"private", sent[1][0].body)
+        for content in ("", None):
+            _, result, _ = self.selected_model_call(
+                llm.ZaiLLMClient, self.ZAI_ENV, [reply("length", content=content, reasoning_content="private")])
+            self.assertIsInstance(result, RuntimeError)
+            self.assertIn("Z.ai returned no text output", str(result))
+
+    def test_zai_refuses_without_configuration_or_model(self):
+        for change, message in (({"ZAI_API_ENABLED": "false"}, "ZAI_API_ENABLED must be true"),
+                                ({"ZAI_API_KEY": " "}, "ZAI_API_KEY set"),
+                                ({"ZAI_MODEL": ""}, "No Z.ai model selected")):
+            with self.subTest(change=change):
+                _, result, sent = self.selected_model_call(llm.ZaiLLMClient, {**self.ZAI_ENV, **change}, [])
+                self.assertIsInstance(result, RuntimeError)
+                self.assertIn(message, str(result))
+                self.assertEqual(sent, [])
+
+    def test_cloudflare_groq_and_zai_end_the_cascade(self):
         with patch.dict(os.environ, {"NESTI_PROVIDER_PRIORITY": "", "LOCAL_LLM_ENABLED": "false",
                                      "HERMES3_LLM_ENABLED": "false"}), \
                 patch.object(llm, "_token_store", return_value=_model_store()):
             chain = llm.LLMClient()
         self.assertEqual([p.provider_key for p in chain._planners], list(oauth.PRIORITY_PROVIDERS))
-        self.assertEqual([p.provider_key for p in chain._coders][-3:], ["anthropic", "cloudflare", "groq"])
+        self.assertEqual([p.provider_key for p in chain._coders][-4:], ["anthropic", "cloudflare", "groq", "zai"])
 
     def test_codex_cache_affinity_is_stable_across_calls(self):
         """One client sends one session-id, equal to prompt_cache_key, on every request."""

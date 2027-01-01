@@ -131,15 +131,15 @@ helpers = INSTALLER[INSTALLER.index("# Prints the value of the first KEY="):INST
 api_loop = INSTALLER[INSTALLER.index("for api in "):INSTALLER.index("done\n# Kept:")] + "done\n"
 api_loop += INSTALLER[INSTALLER.index("# Kept: current"):INSTALLER.index('\nif [ "$INTERACTIVE" -eq 1 ]; then\n    cat <<')]
 clean_env = {key: value for key, value in GIT_ENV.items()
-             if not key.startswith(("OPENROUTER_", "ANTHROPIC_", "DEEPSEEK_", "CLOUDFLARE_", "GROQ_", "NESTI_"))}
+             if not key.startswith(("OPENROUTER_", "ANTHROPIC_", "DEEPSEEK_", "CLOUDFLARE_", "GROQ_", "ZAI_", "NESTI_"))}
 
 
 def api_step(name, **variables):
-    """Run the API questions on a .env from before Cloudflare and Groq; → (CompletedProcess, changed .env lines)."""
+    """Run the API questions on a .env from before Cloudflare, Groq and Z.ai; → (CompletedProcess, changed .env lines)."""
     folder = BASE / name
     folder.mkdir()
     example = (REPO / ".env.example").read_text()
-    before = "".join(line for line in example.splitlines(True) if not line.startswith(("CLOUDFLARE_", "GROQ_")))
+    before = "".join(line for line in example.splitlines(True) if not line.startswith(("CLOUDFLARE_", "GROQ_", "ZAI_")))
     (folder / ".env.example").write_text(example)
     (folder / ".env").write_text(before)
     script = ('set -Eeuo pipefail\nENV_FILE=.env INTERACTIVE=0 WINDOWS=0 PRIORITY_NOW="" SELECTED=""\nPYTHON=(%s)\n'
@@ -150,13 +150,15 @@ def api_step(name, **variables):
 
 
 result, changed = api_step("apis-none")
-check(result.returncode == 0 and changed == ["CLOUDFLARE_API_ENABLED=false", "GROQ_API_ENABLED=false"],
-      "no Platform API configured: an existing .env only gains the two false enable flags")
+check(result.returncode == 0
+      and changed == ["CLOUDFLARE_API_ENABLED=false", "GROQ_API_ENABLED=false", "ZAI_API_ENABLED=false"],
+      "no Platform API configured: an existing .env only gains the three false enable flags")
 cloudflare = {"CLOUDFLARE_API_ENABLED": "true", "CLOUDFLARE_API_KEY": "cf-token", "CLOUDFLARE_MODEL": "@cf/vendor/model-b"}
 result, changed = api_step("apis-cloudflare", CLOUDFLARE_ACCOUNT_ID="acct-1", **cloudflare)
 check(result.returncode == 0 and changed == [
     "CLOUDFLARE_ACCOUNT_ID=acct-1", "CLOUDFLARE_API_ENABLED=true", "CLOUDFLARE_API_KEY=cf-token",
-    "CLOUDFLARE_MODEL=@cf/vendor/model-b", "GROQ_API_ENABLED=false", "NESTI_PROVIDER_PRIORITY=cloudflare"],
+    "CLOUDFLARE_MODEL=@cf/vendor/model-b", "GROQ_API_ENABLED=false", "NESTI_PROVIDER_PRIORITY=cloudflare",
+    "ZAI_API_ENABLED=false"],
     "cloudflare from the environment: key, account id, model, flag and priority are saved")
 result, _ = api_step("apis-no-account", **cloudflare)
 check(result.returncode == 1 and "invalid CLOUDFLARE_ACCOUNT_ID" in result.stderr,
@@ -165,9 +167,17 @@ groq = {"GROQ_API_ENABLED": "true", "GROQ_API_KEY": "gq-key"}
 result, changed = api_step("apis-groq", GROQ_MODEL="vendor/model-a", **groq)
 check(result.returncode == 0 and changed == [
     "CLOUDFLARE_API_ENABLED=false", "GROQ_API_ENABLED=true", "GROQ_API_KEY=gq-key", "GROQ_MODEL=vendor/model-a",
-    "NESTI_PROVIDER_PRIORITY=groq"], "groq from the environment: key, model, flag and priority are saved")
+    "NESTI_PROVIDER_PRIORITY=groq", "ZAI_API_ENABLED=false"],
+    "groq from the environment: key, model, flag and priority are saved")
 result, _ = api_step("apis-no-groq-model", **groq)
 check(result.returncode == 1 and "invalid GROQ_MODEL" in result.stderr, "groq enabled without a model stops the installer")
+zai = {"ZAI_API_ENABLED": "true", "ZAI_API_KEY": "zai-key"}
+result, changed = api_step("apis-zai", ZAI_MODEL="vendor/model-a", **zai)
+check(result.returncode == 0 and changed == [
+    "CLOUDFLARE_API_ENABLED=false", "GROQ_API_ENABLED=false", "NESTI_PROVIDER_PRIORITY=zai", "ZAI_API_ENABLED=true",
+    "ZAI_API_KEY=zai-key", "ZAI_MODEL=vendor/model-a"], "zai from the environment: key, model, flag and priority are saved")
+result, _ = api_step("apis-no-zai-model", **zai)
+check(result.returncode == 1 and "invalid ZAI_MODEL" in result.stderr, "zai enabled without a model stops the installer")
 
 # ---------------------------------------------------------------------------
 print("\n[2] Initial commit and push to an empty remote")
