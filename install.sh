@@ -364,13 +364,14 @@ fi
 env_set NESTI_PROJECT_PATH "$NESTI_PROJECT_PATH"
 env_set NESTI_ISSUE_LABEL "$NESTI_ISSUE_LABEL"
 
-for api in OPENROUTER ANTHROPIC CLOUDFLARE GROQ ZAI; do
+for api in OPENROUTER ANTHROPIC CLOUDFLARE GROQ ZAI OPENAI; do
     case $api in
         OPENROUTER) name=openrouter secret="openrouter API key" ;;
         ANTHROPIC) name=anthropic secret="anthropic API key" ;;
         CLOUDFLARE) name=cloudflare secret="Cloudflare API token (Workers AI Read permission)" ;;
         GROQ) name=groq secret="groq API key" ;;
         ZAI) name=zai secret="Z.ai Standard API key (not a Coding Plan key)" ;;
+        OPENAI) name=openai secret="OpenAI API key (not a ChatGPT subscription)" ;;
     esac
     def=n
     [ "$(default_for "${api}_API_ENABLED")" = true ] && def=y
@@ -391,6 +392,9 @@ for api in OPENROUTER ANTHROPIC CLOUDFLARE GROQ ZAI; do
         elif [ "$api" = ZAI ]; then
             ask ZAI_MODEL "Z.ai model" valid_nonempty
             env_set ZAI_MODEL "$REPLY_VALUE"
+        elif [ "$api" = OPENAI ]; then
+            ask OPENAI_MODEL "OpenAI model" valid_nonempty
+            env_set OPENAI_MODEL "$REPLY_VALUE"
         fi
         env_set "${api}_API_ENABLED" true
         SELECTED="$SELECTED $name"
@@ -763,7 +767,7 @@ AUTHED=""
 for name in $SELECTED_CONSUMERS; do
     if authenticated "$name"; then AUTHED="${AUTHED:+$AUTHED, }$name"; fi
 done
-if [ -z "$AUTHED" ] && ! grep -qE '^(DEEPSEEK|ANTHROPIC|OPENROUTER|CLOUDFLARE|GROQ|ZAI)_API_ENABLED=true$' "$ENV_FILE"; then
+if [ -z "$AUTHED" ] && ! grep -qE '^(DEEPSEEK|ANTHROPIC|OPENROUTER|CLOUDFLARE|GROQ|ZAI|OPENAI)_API_ENABLED=true$' "$ENV_FILE"; then
     echo "Warning: no consumer subscription is logged in and no Platform API is enabled; Nesti cannot call an LLM." >&2
 fi
 

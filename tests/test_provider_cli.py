@@ -44,7 +44,8 @@ class ProviderCLITest(unittest.TestCase):
         self.env = patch.dict(os.environ, {"OPENROUTER_API_KEY": "test-secret", "OPENROUTER_API_ENABLED": "false",
                                            "CLOUDFLARE_API_KEY": "", "CLOUDFLARE_ACCOUNT_ID": "",
                                            "GROQ_API_ENABLED": "false", "GROQ_API_KEY": "",
-                                           "ZAI_API_ENABLED": "false", "ZAI_API_KEY": ""})
+                                           "ZAI_API_ENABLED": "false", "ZAI_API_KEY": "",
+                                           "OPENAI_API_ENABLED": "false", "OPENAI_API_KEY": ""})
         self.env.start()
         self.addCleanup(self.env.stop)
         self.store = Mock(available=True)
@@ -190,12 +191,13 @@ class ProviderCLITest(unittest.TestCase):
         self.assertNotIn("model:", out)
         self.assertNotIn("disabled", out)
         rows = json.loads(self.cli("/provider", "--json")[1])
-        self.assertEqual(rows[-4:], [{"name": "openrouter", "kind": "platform", "authenticated": True},
+        self.assertEqual(rows[-5:], [{"name": "openrouter", "kind": "platform", "authenticated": True},
                                      {"name": "cloudflare", "kind": "platform", "authenticated": False},
                                      {"name": "groq", "kind": "platform", "authenticated": False},
-                                     {"name": "zai", "kind": "platform", "authenticated": False}])
-        self.assertEqual([row["name"] for row in rows[:-4]], ["claude", "chatgpt", "antigravity"])
-        self.assertTrue(all(row["kind"] == "consumer" for row in rows[:-4]))
+                                     {"name": "zai", "kind": "platform", "authenticated": False},
+                                     {"name": "openai", "kind": "platform", "authenticated": False}])
+        self.assertEqual([row["name"] for row in rows[:-5]], ["claude", "chatgpt", "antigravity"])
+        self.assertTrue(all(row["kind"] == "consumer" for row in rows[:-5]))
         self.assertNotIn("test-secret", json.dumps(rows))
         self.store.get_model.assert_not_called()
         with patch.dict(os.environ, {"OPENROUTER_API_KEY": " "}):
@@ -503,11 +505,11 @@ class ProviderCLITest(unittest.TestCase):
                 self.assertEqual(store.get_model("cloudflare"), "@cf/vendor/model-b")
 
     def test_keyed_model_list_errors_hide_the_key(self):
-        with patch.dict(os.environ, {**self.CLOUDFLARE_ENV, **self.GROQ_ENV, **self.ZAI_ENV}), \
+        with patch.dict(os.environ, {**self.CLOUDFLARE_ENV, **self.GROQ_ENV, **self.ZAI_ENV, **self.OPENAI_ENV}), \
                 patch.object(oauth, "TokenStore", return_value=real_store()):
             for status, failure, payload, text in (
                 (403, None, {}, "HTTP 403"),
-                (200, oauth.requests.exceptions.InvalidHeader("bad 'cf-secret' 'gq-secret' 'zai-secret'"), {},
+                (200, oauth.requests.exceptions.InvalidHeader("bad 'cf-secret' 'gq-secret' 'zai-secret' 'oa-secret'"), {},
                  "InvalidHeader"),
                 (200, None, {"code": 500, "msg": "404 NOT_FOUND"}, "invalid model list"),
                 (200, None, {"success": False, "result": None}, "invalid model list"),
@@ -516,7 +518,7 @@ class ProviderCLITest(unittest.TestCase):
                 self.http.side_effect = failure
                 self.http.return_value.ok, self.http.return_value.status_code = status == 200, status
                 self.http.return_value.json.return_value = payload
-                for name in ("cloudflare", "groq", "zai"):
+                for name in ("cloudflare", "groq", "zai", "openai"):
                     for args in (("models", name), ("model", name, "vendor/model-a")):
                         with self.subTest(text=text, args=args):
                             code, out, err = self.cli("/provider", *args)
@@ -629,6 +631,55 @@ class ProviderCLITest(unittest.TestCase):
             for model, code in (("vendor/model-a", 0), ("vendor/absent", 1)):
                 self.assertEqual(self.cli("/provider", "model", "zai", model)[0], code)
                 self.assertEqual(store.get_model("zai"), "vendor/model-a")
+
+    OPENAI_ENV = {"OPENAI_API_ENABLED": "true", "OPENAI_API_KEY": "oa-secret", "OPENAI_MODEL": ""}
+
+    def test_openai_needs_its_key_to_be_usable(self):
+        store = real_store()
+        with patch.dict(os.environ, {**self.ZAI_ENV, **self.OPENAI_ENV, "NESTI_PROVIDER_PRIORITY": "",
+                                     "ANTHROPIC_API_ENABLED": "false", "DEEPSEEK_API_KEY": ""}), \
+                patch.object(oauth, "TokenStore", return_value=store):
+            def priority():
+                return [row["name"] for row in json.loads(self.cli("/provider", "priority", "--json")[1])]
+
+            self.assertEqual(priority(), ["zai", "openai"])
+            self.assertIn("  - openai (Authenticated)\n", self.cli("/provider")[1])
+            self.assertEqual(self.cli("/provider", "priority", "openai")[0], 0)
+            self.assertEqual(priority(), ["openai", "zai"])
+            self.assertEqual(self.cli("/provider", "deactivate", "openai")[0], 0)
+            self.assertEqual(store.get_inactive(), {"openai"})
+            self.assertEqual(self.cli("/provider", "activate", "openai")[0], 0)
+            self.assertEqual(store.get_inactive(), set())
+            with patch.dict(os.environ, {"OPENAI_API_KEY": " "}):
+                self.assertEqual(priority(), ["zai"])
+                self.assertIn("  - openai\n", self.cli("/provider")[1])
+                for args in (("models", "openai"), ("model", "openai", "vendor/model-a")):
+                    code, out, err = self.cli("/provider", *args)
+                    self.assertEqual((code, (out + err).count("\n")), (1, 1))
+                    self.assertIn("set OPENAI_API_KEY in .env", out + err)
+        self.http.assert_not_called()
+
+    def test_openai_models_are_listed_as_returned(self):
+        store = real_store()
+        self.http.return_value.ok = True
+        self.http.return_value.json.return_value = {"object": "list", "data": [
+            {"id": "vendor/model-a", "object": "model", "created": 1, "owned_by": "vendor", "shutdown_date": None},
+            {"id": "vendor/image", "object": "model", "created": 1, "owned_by": "vendor", "shutdown_date": "2030-01-01"}]}
+        with patch.dict(os.environ, self.OPENAI_ENV), patch.object(oauth, "TokenStore", return_value=store):
+            code, out, err = self.cli("/provider", "models", "openai", "--json")
+            self.assertEqual(code, 0, err)
+            self.assertEqual(json.loads(out), [
+                {"id": name, "name": name, "context": None, "input_price": None, "output_price": None, "free": False}
+                for name in ("vendor/model-a", "vendor/image")])
+            self.http.assert_called_once_with("https://api.openai.com/v1/models", params=None, timeout=30,
+                                              headers={"Authorization": "Bearer oa-secret"})
+            code, out, _ = self.cli("/provider", "openai", "models", "MODEL-A")
+            self.assertEqual(code, 0)
+            self.assertIn("Billed to the OpenAI account; prices unknown.", out)
+            self.assertNotIn("vendor/image", out)
+            for model, code in (("vendor/model-a", 0), ("vendor/absent", 1)):
+                self.assertEqual(self.cli("/provider", "model", "openai", model)[0], code)
+                self.assertEqual(store.get_model("openai"), "vendor/model-a")
 
     def test_consumer_models_need_a_session_and_report_http_status_only(self):
         code, out, err = self.cli("/provider", "models", "claude")
