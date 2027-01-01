@@ -231,15 +231,7 @@ switch them off in the `nesti` menu (Provider priority). On test
 failures Nesti checks quota and sends low-capacity Telegram warnings when configured.
 List a provider's models with `nesti /provider models <name>`; pick one with `nesti /provider model <name> <id>`.
 
-`cloudflare` is [Cloudflare AI Gateway](https://developers.cloudflare.com/ai-gateway/): set the
-`CLOUDFLARE_*` block of `.env.example` (an API token with `Workers AI Read` and the account id).
-Cloudflare [logs prompts and replies by default](https://developers.cloudflare.com/ai-gateway/observability/logging/).
-
-`groq` is [GroqCloud](https://console.groq.com/docs): set the `GROQ_*` block of `.env.example`.
-The free plan's tokens-per-minute limit is too low for Nesti's prompts; use the Developer plan.
-
-`zai` is the pay-per-token API of [Z.ai](https://docs.z.ai): set the `ZAI_*` block of `.env.example`.
-Use a Standard API Key, not a Coding Plan key: that plan may only be used in Z.ai's listed tools.
+API keys and provider notes: [`.env.example`](.env.example).
 
 <table>
   <tr>
