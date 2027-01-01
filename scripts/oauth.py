@@ -1,7 +1,7 @@
 """
 scripts/oauth.py - Nesti provider CLI ("nesti /provider", "nesti /usage").
 
-Model management (openrouter, cloudflare, claude, chatgpt, antigravity):
+Model management (openrouter, cloudflare, groq, claude, chatgpt, antigravity):
     nesti /provider models <name> [search] [--json]
     nesti /provider <name> models [search] [--json]
     nesti /provider model <name> [model-id|--reset|--json]
@@ -9,17 +9,19 @@ Model management (openrouter, cloudflare, claude, chatgpt, antigravity):
 OpenRouter lists its public catalog: text-input/text-output model IDs, context
 sizes and indicative USD prices per million tokens. Cloudflare AI Gateway lists
 the account's text-generation models (CLOUDFLARE_API_KEY, CLOUDFLARE_ACCOUNT_ID)
-without prices: its price fields are undocumented. A consumer subscription
-lists the models its stored session can use, fetched live with that session
-(renewed and saved first); they carry no per-token price. Listing never makes
-an inference call. A selection is shared by planning and coding, persists
-without a TTL at nesti:provider:model:<name>, and overrides the provider's
-.env model (OPENROUTER_MODEL, CLOUDFLARE_MODEL, NESTI_CLAUDE_CONSUMER_MODEL →
-ANTHROPIC_MODEL, NESTI_CHATGPT_MODEL, NESTI_ANTIGRAVITY_MODEL). A running
-orchestrator reads it on each call; --reset restores the environment setting. No
-implicit OpenRouter or Cloudflare model is selected and no API enable flag is
-changed. If Redis cannot be read, inference fails closed rather than using a
-different model. /usage also reads OpenRouter's API-key USD budget.
+without prices: its price fields are undocumented. Groq (GROQ_API_KEY) lists its
+active models with a context large enough for Nesti; it reports no prices. A
+consumer subscription lists the models its stored session can use, fetched live
+with that session (renewed and saved first); they carry no per-token price.
+Listing never makes an inference call. A selection is shared by planning and
+coding, persists without a TTL at nesti:provider:model:<name>, and overrides the provider's
+.env model (OPENROUTER_MODEL, CLOUDFLARE_MODEL, GROQ_MODEL,
+NESTI_CLAUDE_CONSUMER_MODEL → ANTHROPIC_MODEL, NESTI_CHATGPT_MODEL,
+NESTI_ANTIGRAVITY_MODEL). A running orchestrator reads it on each call; --reset
+restores the environment setting. No implicit OpenRouter, Cloudflare or Groq
+model is selected and no API enable flag is changed. If Redis cannot be read,
+inference fails closed rather than using a different model. /usage also reads
+OpenRouter's API-key USD budget.
 Provider/model --json output is a credential-free host-menu transport.
 
 Provider status as of 2026-09-20 (see RISK_NOTICES below for citations):
@@ -73,25 +75,31 @@ _MODEL_PREFIX = "nesti:provider:model:"
 _PRIORITY_KEY = "nesti:provider:priority"
 _INACTIVE_KEY = "nesti:provider:inactive"
 # Every provider that takes part in the priority; unlisted ones follow in this order.
-PRIORITY_PROVIDERS = ("claude", "chatgpt", "antigravity", "openrouter", "deepseek", "anthropic", "cloudflare")
-PLATFORM_PROVIDERS = ("openrouter", "deepseek", "anthropic", "cloudflare")
-_API_ENABLED_DEFAULTS = {"openrouter": "false", "deepseek": "true", "anthropic": "false", "cloudflare": "false"}
+PRIORITY_PROVIDERS = ("claude", "chatgpt", "antigravity", "openrouter", "deepseek", "anthropic", "cloudflare", "groq")
+PLATFORM_PROVIDERS = ("openrouter", "deepseek", "anthropic", "cloudflare", "groq")
+_API_ENABLED_DEFAULTS = {
+    "openrouter": "false", "deepseek": "true", "anthropic": "false", "cloudflare": "false", "groq": "false",
+}
 # Environment model settings per provider, first non-empty wins; a `nesti /provider model` selection overrides them.
 MODEL_ENV_VARS = {
     "openrouter": ("OPENROUTER_MODEL",),
     "cloudflare": ("CLOUDFLARE_MODEL",),
+    "groq": ("GROQ_MODEL",),
     "claude": ("NESTI_CLAUDE_CONSUMER_MODEL", "ANTHROPIC_MODEL"),
     "chatgpt": ("NESTI_CHATGPT_MODEL",),
     "antigravity": ("NESTI_ANTIGRAVITY_MODEL",),
 }
-# Used when no selection and no environment setting exist; absent = empty (openrouter, cloudflare: none,
+# Used when no selection and no environment setting exist; absent = empty (openrouter, cloudflare, groq: none,
 # antigravity: agy's own).
 _MODEL_DEFAULTS = {"claude": "claude-sonnet-4-6", "chatgpt": "gpt-6.1-sol"}
-# Consumer and Cloudflare model lists: at most this many seconds per request / agy session.
+# Consumer, Cloudflare and Groq model lists: at most this many seconds per request / agy session.
 _MODEL_LIST_TIMEOUT = 30
 OPENROUTER_API_BASE = "https://openrouter.ai/api/v1"
 CLOUDFLARE_API_BASE = "https://api.cloudflare.com/client/v4/accounts"
 _CLOUDFLARE_PAGE_SIZE = 100  # the API's maximum
+GROQ_API_BASE = "https://api.groq.com/openai/v1"
+# Smaller contexts cannot hold a Nesti prompt; this also leaves out Groq's speech and guard models.
+_GROQ_MIN_CONTEXT = 8192
 # The official Antigravity CLI: installed into the nesti_antigravity_data volume
 # (mounted at /root/.gemini), next to its Google credential and settings.
 AGY_INSTALL_DIR = os.path.join(os.path.expanduser("~"), ".gemini", "bin")
@@ -202,8 +210,8 @@ def _unpriced_model_rows(
     """Listing rows for models without a known USD price; malformed entries and repeated ids are skipped.
 
     Rows keep the OpenRouter keys; prices are None and ``free`` False because a
-    subscription bills its quota and Cloudflare's price fields are undocumented. An id that is not
-    plain printable text is skipped: it could not be shown or selected safely.
+    subscription bills its quota, Cloudflare's price fields are undocumented and Groq reports none. An id
+    that is not plain printable text is skipped: it could not be shown or selected safely.
     """
     if not isinstance(models, list):
         raise RuntimeError(f"{source} returned an invalid model list.")
@@ -961,28 +969,41 @@ def list_provider_models(provider_name: str, search: str = "") -> list[dict]:
     ]
 
 
+def _platform_settings(name: str, source: str) -> list[str]:
+    """The values of platform_vars(*name*); RuntimeError naming the unset ones."""
+    values = [os.environ.get(var, "").strip() for var in platform_vars(name)]
+    missing = [var for var, value in zip(platform_vars(name), values) if not value]
+    if missing:
+        raise RuntimeError(f"{source} is not configured; set {' and '.join(missing)} in .env.")
+    return values
+
+
+def keyed_get(source: str, url: str, token: str, params: dict | None = None) -> dict:
+    """JSON object of a Bearer GET for model metadata; RuntimeError without the token on any failure."""
+    try:
+        response = requests.get(
+            url, headers={"Authorization": f"Bearer {token}"}, timeout=_MODEL_LIST_TIMEOUT, params=params,
+        )
+        if not response.ok:
+            raise RuntimeError(f"{source} model list request failed (HTTP {response.status_code}).")
+        payload = response.json()
+    except (requests.RequestException, ValueError) as exc:
+        # The type only: an invalid-header error quotes the token.
+        raise RuntimeError(f"{source} model list request failed ({type(exc).__name__}).") from None
+    return payload if isinstance(payload, dict) else {}
+
+
 def list_cloudflare_models(search: str = "") -> list[dict]:
     """The Cloudflare account's text-generation models (listing rows), fetched live; case-insensitive id/name *search*."""
-    missing = [var for var in platform_vars("cloudflare") if not os.environ.get(var, "").strip()]
-    if missing:
-        raise RuntimeError(f"Cloudflare AI Gateway is not configured; set {' and '.join(missing)} in .env.")
-    url = f"{CLOUDFLARE_API_BASE}/{os.environ['CLOUDFLARE_ACCOUNT_ID'].strip()}/ai/models"
-    headers = {"Authorization": f"Bearer {os.environ['CLOUDFLARE_API_KEY'].strip()}"}
+    token, account_id = _platform_settings("cloudflare", "Cloudflare AI Gateway")
     models: list = []
     previous, page = None, 1
     while True:
-        try:
-            response = requests.get(
-                url, headers=headers, timeout=_MODEL_LIST_TIMEOUT,
-                params={"modality": "text-generation", "per_page": _CLOUDFLARE_PAGE_SIZE, "page": page},
-            )
-            if not response.ok:
-                raise RuntimeError(f"Cloudflare model list request failed (HTTP {response.status_code}).")
-            payload = response.json()
-        except (requests.RequestException, ValueError) as exc:
-            # The type only: an invalid-header error quotes the token.
-            raise RuntimeError(f"Cloudflare model list request failed ({type(exc).__name__}).") from None
-        result = payload.get("result") if isinstance(payload, dict) else None
+        payload = keyed_get(
+            "Cloudflare", f"{CLOUDFLARE_API_BASE}/{account_id}/ai/models", token,
+            {"modality": "text-generation", "per_page": _CLOUDFLARE_PAGE_SIZE, "page": page},
+        )
+        result = payload.get("result")
         if not isinstance(result, list):
             raise RuntimeError("Cloudflare returned an invalid model list.")
         if result == previous:  # the server ignores `page`
@@ -998,6 +1019,29 @@ def list_cloudflare_models(search: str = "") -> list[dict]:
         "model_id", "name", "context_length", "Cloudflare",
     )
     return _matching_rows(rows, search)
+
+
+def list_groq_models(search: str = "") -> list[dict]:
+    """Groq's active models that can hold a Nesti prompt (listing rows), fetched live; case-insensitive id *search*.
+
+    The API has no modality field: models below _GROQ_MIN_CONTEXT are left out, an unknown context stays.
+    """
+    (key,) = _platform_settings("groq", "Groq")
+    models = keyed_get("Groq", f"{GROQ_API_BASE}/models", key).get("data")
+    if not isinstance(models, list):
+        raise RuntimeError("Groq returned an invalid model list.")
+    rows = _unpriced_model_rows(  # no display name in the API: the id stands in
+        [m for m in models if isinstance(m, dict) and m.get("active") is not False],
+        "id", "id", "context_window", "Groq",
+    )
+    return _matching_rows([r for r in rows if r["context"] is None or r["context"] >= _GROQ_MIN_CONTEXT], search)
+
+
+# Platform APIs whose model list needs their .env settings: display name and lister.
+_KEYED_CATALOGS: dict[str, tuple[str, Callable[[str], list[dict]]]] = {
+    "cloudflare": ("Cloudflare", list_cloudflare_models),
+    "groq": ("Groq", list_groq_models),
+}
 
 
 def _matching_rows(rows: list[dict], search: str) -> list[dict]:
@@ -1229,12 +1273,12 @@ def print_help() -> None:
     print("  /provider login <name>                 Log in to a consumer provider")
     print("  /provider logout <name>                Log out of a consumer provider")
     print("  /provider models <name> [search]       List models: OpenRouter catalog with USD prices per 1M tokens,")
-    print("                                         the Cloudflare account's text-generation models (no prices),")
+    print("                                         the Cloudflare account's text-generation models or Groq's (no prices),")
     print("                                         or what a signed-in claude/chatgpt/antigravity session can use")
     print("  /provider <name> models [search]       Alias for models-first; both accept --json")
     print("  /provider model <name> [--json]        Show the effective planner/coder model")
-    print("  /provider model <name> <model-id>      Persist a model selection (openrouter, cloudflare, claude, chatgpt,")
-    print("                                         antigravity)")
+    print("  /provider model <name> <model-id>      Persist a model selection (openrouter, cloudflare, groq, claude,")
+    print("                                         chatgpt, antigravity)")
     print("  /provider model <name> --reset         Restore the environment model setting")
     print("  /provider priority [--json]            Show the order of authenticated consumers and enabled Platform APIs")
     print("  /provider priority <a,b,...>           Put these providers first, in this order (next issue)")
@@ -1286,11 +1330,11 @@ def _model_metadata(model: dict) -> dict:
 
 
 def _model_rows(store: TokenStore | None, provider_name: str, search: str = "") -> list[dict]:
-    """Listing rows: a consumer's live session list (needs *store*), Cloudflare's, else the OpenRouter catalog."""
+    """Listing rows: a consumer's live session list (needs *store*), a keyed catalog, else the OpenRouter catalog."""
     if provider_name in PROVIDERS and store is not None:
         return list_consumer_models(store, provider_name, search)
-    if provider_name == "cloudflare":
-        return list_cloudflare_models(search)
+    if provider_name in _KEYED_CATALOGS:
+        return _KEYED_CATALOGS[provider_name][1](search)
     return [_model_metadata(model) for model in list_provider_models(provider_name, search)]
 
 
@@ -1305,12 +1349,13 @@ def _cmd_provider_models(
         print("No matching text models.")
         return
     width = max(len(model["id"]) for model in models)
-    if provider_name in PROVIDERS or provider_name == "cloudflare":
+    if provider_name in PROVIDERS or provider_name in _KEYED_CATALOGS:
         print(f"{'Model ID':<{width}}  {'Context':>10}  Name")
         for model in models:
             context = f"{model['context']:,}" if model["context"] is not None else "unknown"
             print(f"{model['id']:<{width}}  {context:>10}  {model['name']}".rstrip())
-        print("Billed to the Cloudflare account; prices unknown." if provider_name == "cloudflare"
+        print(f"Billed to the {_KEYED_CATALOGS[provider_name][0]} account; prices unknown."
+              if provider_name in _KEYED_CATALOGS
               else f"Billed to the {provider_name} subscription quota; no per-token USD price.")
         return
     print(f"{'Model ID':<{width}}  {'Context':>10}  {'Input $/1M':>12}  {'Output $/1M':>12}")
@@ -1657,8 +1702,8 @@ def main() -> None:
 
     if cmd == "/provider" and len(args) >= 2 and args[1] == "models":
         args = ["models", args[0], *args[2:]]
-    # The public OpenRouter catalog needs neither Redis nor a configured API key, Cloudflare's list only its .env
-    # settings; a subscription's list needs its session.
+    # The public OpenRouter catalog needs neither Redis nor a configured API key, Cloudflare's and Groq's lists only
+    # their .env settings; a subscription's list needs its session.
     if cmd == "/provider" and args and args[0] == "models":
         json_output = "--json" in args
         if json_output:

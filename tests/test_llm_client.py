@@ -285,9 +285,10 @@ class ProviderBoundaryTests(unittest.TestCase):
                     self.assertEqual((request.method, request.url, timeout), ("POST", url, 7))
                     self.assertEqual(request.headers["Authorization"], f"Bearer {token}")
                     self.assertEqual(request.headers.get("cf-aig-gateway-id"), gateway)
-                    self.assertEqual(json.loads(request.body), {
-                        "model": "vendor/env-model", "max_tokens": llm._DEFAULT_MAX_TOKENS,
-                        "messages": [{"role": "system", "content": _SYSTEM}, {"role": "user", "content": "prompt"}]})
+                    self.assertEqual(request.body, json.dumps({
+                        "model": "vendor/env-model",
+                        "messages": [{"role": "system", "content": _SYSTEM}, {"role": "user", "content": "prompt"}],
+                        "max_tokens": llm._DEFAULT_MAX_TOKENS}).encode())
                     self.assertEqual(client.label, f"{cls.name} (platform API, model vendor/env-model)")
 
     def test_cloudflare_refuses_without_configuration_or_model(self):
@@ -328,13 +329,133 @@ class ProviderBoundaryTests(unittest.TestCase):
                 self.assertIsInstance(result, RuntimeError)
                 self.assertIn(message, str(result))
 
-    def test_cloudflare_is_the_last_platform_api_of_the_cascade(self):
+    GROQ_ENV = {"GROQ_API_ENABLED": "true", "GROQ_API_KEY": "gq-secret", "GROQ_MODEL": "vendor/env-model",
+                "GROQ_TIMEOUT": "7"}
+
+    def groq_calls(self, replies, lookups, models=("",), method="generate_code", env=None):
+        """One GroqLLMClient called once per entry of *models* (a saved selection, "" = GROQ_MODEL).
+
+        *replies* answer the POSTs and *lookups* the model GETs: a payload, (status, payload) or an exception.
+        → (client, results or errors, sent POSTs, GET URLs, log text)."""
+        posts, gets, replies, lookups = [], [], iter(replies), iter(lookups)
+        store = _model_store()
+
+        def send(adapter, request, **kwargs):
+            if request.method == "POST":
+                posts.append((request, kwargs["timeout"]))
+                return _response(request, next(replies))
+            gets.append(request)
+            answer = next(lookups)
+            if isinstance(answer, Exception):
+                raise answer
+            status, payload = answer if isinstance(answer, tuple) else (200, answer)
+            return _response(request, payload, status)
+
+        results = []
+        with patch.dict(os.environ, env or self.GROQ_ENV), patch.object(llm, "_token_store", return_value=store), \
+                patch("requests.adapters.HTTPAdapter.send", autospec=True, side_effect=send), \
+                self.assertLogs(level="INFO") as logs:
+            llm.logger.info("start")
+            client = llm.GroqLLMClient()
+            for model in models:
+                if model:
+                    store.save_model("groq", model)
+                try:
+                    results.append(getattr(client, method)(_SYSTEM, "prompt"))
+                except RuntimeError as exc:
+                    results.append(exc)
+        for request in gets:
+            self.assertEqual(request.headers["Authorization"], "Bearer gq-secret")
+        text = "\n".join(logs.output)
+        self.assertNotIn("gq-secret", text + "".join(map(str, results)))
+        return client, results, posts, [request.url for request in gets], text
+
+    @staticmethod
+    def groq_reply(content, finish="stop"):
+        return {"choices": [{"message": {"content": content, "reasoning": "private"}, "finish_reason": finish}]}
+
+    def test_groq_request(self):
+        for method in ("generate_plan", "generate_code"):
+            with self.subTest(method=method):
+                client, results, posts, gets, _ = self.groq_calls(
+                    [self.groq_reply("answer")], [{"id": "vendor/env-model", "max_completion_tokens": 10**6}], method=method)
+                self.assertEqual(results, ["answer"])
+                ((request, timeout),) = posts
+                self.assertEqual((request.url, timeout), ("https://api.groq.com/openai/v1/chat/completions", 7))
+                self.assertEqual(request.headers["Authorization"], "Bearer gq-secret")
+                self.assertEqual(json.loads(request.body), {
+                    "model": "vendor/env-model", "max_completion_tokens": llm._DEFAULT_MAX_TOKENS,
+                    "messages": [{"role": "system", "content": _SYSTEM}, {"role": "user", "content": "prompt"}]})
+                self.assertEqual(gets, ["https://api.groq.com/openai/v1/models/vendor/env-model"])
+                self.assertEqual(client.label, "Groq (platform API, model vendor/env-model)")
+
+    def test_groq_output_limit_is_the_models_own_and_looked_up_until_known(self):
+        default = llm._DEFAULT_MAX_TOKENS
+        for label, lookups, models, limits in (
+            ("cached per model", [{"max_completion_tokens": 100}, {"max_completion_tokens": 200}],
+             ("vendor/model-a", "vendor/model-a", "vendor/model-b", "vendor/model-a"), [100, 100, 200, 100]),
+            ("HTTP error, then known", [(404, {}), {"max_completion_tokens": 100}], ("", "", ""), [default, 100, 100]),
+            ("transport error", [requests.ConnectionError("gq-secret")], ("",), [default]),
+            ("no usable value", [{}, {"max_completion_tokens": None}, {"max_completion_tokens": True},
+                                 {"max_completion_tokens": 0}, []], ("",) * 5, [default] * 5),
+        ):
+            with self.subTest(label):
+                _, results, posts, gets, log = self.groq_calls([self.groq_reply("answer")] * len(models), lookups, models)
+                self.assertEqual(results, ["answer"] * len(models))
+                self.assertEqual([json.loads(request.body)["max_completion_tokens"] for request, _ in posts], limits)
+                self.assertEqual(len(gets), len(lookups))
+                self.assertEqual(log.count("output limit of"), limits.count(default))
+
+    def test_groq_leading_reasoning_never_reaches_the_caller(self):
+        for content, expected in (
+            ("<think>a\n</think>\n\n  indented\n", "  indented\n"),
+            ("\n<think></think>answer </think>", "answer </think>"),
+            ("code `<think>x</think>`\n", "code `<think>x</think>`\n"),
+            ("<think>a</think>\n<think>kept</think>", "<think>kept</think>"),
+            ("<think>never closed\nanswer?", None),
+            ("<think>a</think>\n\n", None),
+            (None, None),
+        ):
+            for finish in ("stop", "length"):
+                if finish == "length" and expected is not None:
+                    continue
+                with self.subTest(content=content, finish=finish):
+                    _, (result,), posts, _, _ = self.groq_calls([self.groq_reply(content, finish)], [{}])
+                    self.assertEqual(len(posts), 1)
+                    if expected is None:
+                        self.assertIsInstance(result, RuntimeError)
+                        self.assertIn("Groq returned no text output", str(result))
+                    else:
+                        self.assertEqual(result, expected)
+
+    def test_groq_continues_a_cut_off_reply_without_its_reasoning(self):
+        _, results, posts, gets, _ = self.groq_calls([
+            self.groq_reply("<think>first</think>\n\none {\n  tw", "length"),
+            self.groq_reply("<think>second</think>\n  two\n}\n"),
+        ], [{"max_completion_tokens": 100}])
+        self.assertEqual(results, ["one {\n  two\n}\n"])
+        bodies = [json.loads(request.body) for request, _ in posts]
+        self.assertEqual(bodies[1]["messages"][-2], {"role": "assistant", "content": "one {\n"})
+        self.assertEqual([body["max_completion_tokens"] for body in bodies], [100, 100])
+        self.assertEqual(len(gets), 1)
+
+    def test_groq_refuses_without_configuration_or_model(self):
+        for change, message in (({"GROQ_API_ENABLED": "false"}, "GROQ_API_ENABLED must be true"),
+                                ({"GROQ_API_KEY": " "}, "GROQ_API_KEY set"),
+                                ({"GROQ_MODEL": ""}, "No Groq model selected")):
+            with self.subTest(change=change):
+                _, (result,), posts, gets, _ = self.groq_calls([], [], env={**self.GROQ_ENV, **change})
+                self.assertIsInstance(result, RuntimeError)
+                self.assertIn(message, str(result))
+                self.assertEqual((posts, gets), ([], []))
+
+    def test_cloudflare_and_groq_end_the_cascade(self):
         with patch.dict(os.environ, {"NESTI_PROVIDER_PRIORITY": "", "LOCAL_LLM_ENABLED": "false",
                                      "HERMES3_LLM_ENABLED": "false"}), \
                 patch.object(llm, "_token_store", return_value=_model_store()):
             chain = llm.LLMClient()
         self.assertEqual([p.provider_key for p in chain._planners], list(oauth.PRIORITY_PROVIDERS))
-        self.assertEqual([p.provider_key for p in chain._coders][-2:], ["anthropic", "cloudflare"])
+        self.assertEqual([p.provider_key for p in chain._coders][-3:], ["anthropic", "cloudflare", "groq"])
 
     def test_codex_cache_affinity_is_stable_across_calls(self):
         """One client sends one session-id, equal to prompt_cache_key, on every request."""

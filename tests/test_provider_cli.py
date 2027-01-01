@@ -42,7 +42,8 @@ def real_store():
 class ProviderCLITest(unittest.TestCase):
     def setUp(self):
         self.env = patch.dict(os.environ, {"OPENROUTER_API_KEY": "test-secret", "OPENROUTER_API_ENABLED": "false",
-                                           "CLOUDFLARE_API_KEY": "", "CLOUDFLARE_ACCOUNT_ID": ""})
+                                           "CLOUDFLARE_API_KEY": "", "CLOUDFLARE_ACCOUNT_ID": "",
+                                           "GROQ_API_ENABLED": "false", "GROQ_API_KEY": ""})
         self.env.start()
         self.addCleanup(self.env.stop)
         self.store = Mock(available=True)
@@ -188,10 +189,11 @@ class ProviderCLITest(unittest.TestCase):
         self.assertNotIn("model:", out)
         self.assertNotIn("disabled", out)
         rows = json.loads(self.cli("/provider", "--json")[1])
-        self.assertEqual(rows[-2:], [{"name": "openrouter", "kind": "platform", "authenticated": True},
-                                     {"name": "cloudflare", "kind": "platform", "authenticated": False}])
-        self.assertEqual([row["name"] for row in rows[:-2]], ["claude", "chatgpt", "antigravity"])
-        self.assertTrue(all(row["kind"] == "consumer" for row in rows[:-2]))
+        self.assertEqual(rows[-3:], [{"name": "openrouter", "kind": "platform", "authenticated": True},
+                                     {"name": "cloudflare", "kind": "platform", "authenticated": False},
+                                     {"name": "groq", "kind": "platform", "authenticated": False}])
+        self.assertEqual([row["name"] for row in rows[:-3]], ["claude", "chatgpt", "antigravity"])
+        self.assertTrue(all(row["kind"] == "consumer" for row in rows[:-3]))
         self.assertNotIn("test-secret", json.dumps(rows))
         self.store.get_model.assert_not_called()
         with patch.dict(os.environ, {"OPENROUTER_API_KEY": " "}):
@@ -488,7 +490,7 @@ class ProviderCLITest(unittest.TestCase):
                          [(f"vendor/model-{i}", f"Model {i}") for i in range(100)])
         self.assertEqual(self.http.call_count, 2)
 
-    def test_cloudflare_model_selection_is_validated_and_errors_hide_the_token(self):
+    def test_cloudflare_model_selection_is_validated(self):
         store = real_store()
         with patch.dict(os.environ, self.CLOUDFLARE_ENV), patch.object(oauth, "TokenStore", return_value=store):
             self.assertIn("cloudflare: not selected", self.cli("/provider", "model", "cloudflare")[1])
@@ -497,22 +499,85 @@ class ProviderCLITest(unittest.TestCase):
                                         {"model_id": "vendor/listed-only", "catalog_only": True}], None))
                 self.assertEqual(self.cli("/provider", "model", "cloudflare", model)[0], code)
                 self.assertEqual(store.get_model("cloudflare"), "@cf/vendor/model-b")
-            for status, failure, text in (
-                (403, None, "HTTP 403"),
-                (200, oauth.requests.exceptions.InvalidHeader("bad header 'Bearer cf-secret'"), "InvalidHeader"),
-                (200, None, "invalid model list"),
+
+    def test_keyed_model_list_errors_hide_the_key(self):
+        with patch.dict(os.environ, {**self.CLOUDFLARE_ENV, **self.GROQ_ENV}), \
+                patch.object(oauth, "TokenStore", return_value=real_store()):
+            for status, failure, payload, text in (
+                (403, None, {}, "HTTP 403"),
+                (200, oauth.requests.exceptions.InvalidHeader("bad 'Bearer cf-secret' 'Bearer gq-secret'"), {},
+                 "InvalidHeader"),
+                (200, None, {"success": False, "result": None}, "invalid model list"),
+                (200, None, [], "invalid model list"),
             ):
-                self.http.reset_mock(side_effect=True)
                 self.http.side_effect = failure
                 self.http.return_value.ok, self.http.return_value.status_code = status == 200, status
-                self.http.return_value.json.side_effect = None
-                self.http.return_value.json.return_value = {"success": False, "result": None}
-                for args in (("models", "cloudflare"), ("model", "cloudflare", "vendor/model-a")):
-                    with self.subTest(text=text, args=args):
-                        code, out, err = self.cli("/provider", *args)
-                        self.assertEqual(code, 1)
-                        self.assertIn(text, out + err)
-                        self.assertNotIn("cf-secret", out + err)
+                self.http.return_value.json.return_value = payload
+                for name in ("cloudflare", "groq"):
+                    for args in (("models", name), ("model", name, "vendor/model-a")):
+                        with self.subTest(text=text, args=args):
+                            code, out, err = self.cli("/provider", *args)
+                            self.assertEqual(code, 1)
+                            self.assertIn(text, out + err)
+                            self.assertNotIn("-secret", out + err)
+
+    GROQ_ENV = {"GROQ_API_ENABLED": "true", "GROQ_API_KEY": "gq-secret", "GROQ_MODEL": ""}
+
+    def test_groq_needs_its_key_to_be_usable(self):
+        store = real_store()
+        with patch.dict(os.environ, {**self.CLOUDFLARE_ENV, **self.GROQ_ENV, "NESTI_PROVIDER_PRIORITY": "",
+                                     "ANTHROPIC_API_ENABLED": "false", "DEEPSEEK_API_KEY": ""}), \
+                patch.object(oauth, "TokenStore", return_value=store):
+            def priority():
+                return [row["name"] for row in json.loads(self.cli("/provider", "priority", "--json")[1])]
+
+            self.assertEqual(priority(), ["cloudflare", "groq"])
+            self.assertIn("  - groq (Authenticated)\n", self.cli("/provider")[1])
+            self.assertEqual(self.cli("/provider", "priority", "groq")[0], 0)
+            self.assertEqual(priority(), ["groq", "cloudflare"])
+            self.assertEqual(self.cli("/provider", "deactivate", "groq")[0], 0)
+            self.assertEqual(store.get_inactive(), {"groq"})
+            self.assertEqual(self.cli("/provider", "activate", "groq")[0], 0)
+            self.assertEqual(store.get_inactive(), set())
+            with patch.dict(os.environ, {"GROQ_API_KEY": " "}):
+                self.assertEqual(priority(), ["cloudflare"])
+                self.assertIn("  - groq\n", self.cli("/provider")[1])
+                for args in (("models", "groq"), ("model", "groq", "vendor/model-a")):
+                    code, out, err = self.cli("/provider", *args)
+                    self.assertEqual((code, (out + err).count("\n")), (1, 1))
+                    self.assertIn("set GROQ_API_KEY in .env", out + err)
+        self.http.assert_not_called()
+
+    def test_groq_models_are_active_and_large_enough(self):
+        store = real_store()
+        self.http.return_value.ok = True
+        self.http.return_value.json.return_value = {"object": "list", "data": [
+            {"id": "vendor/model-a", "active": True, "context_window": 131072},
+            {"id": "vendor/inactive", "active": False, "context_window": 131072},
+            {"id": "vendor/small", "active": True, "context_window": 8191}, None,
+            {"id": "vendor/minimum", "active": True, "context_window": 8192},
+            {"id": "vendor/unknown", "active": True, "context_window": None},
+        ]}
+        with patch.dict(os.environ, self.GROQ_ENV):
+            with patch.object(oauth, "TokenStore", side_effect=AssertionError("the list needs no Redis")):
+                code, out, err = self.cli("/provider", "models", "groq", "--json")
+                self.assertEqual(code, 0, err)
+                rows = json.loads(out)
+                self.assertEqual(rows[0], {"id": "vendor/model-a", "name": "vendor/model-a", "context": 131072,
+                                           "input_price": None, "output_price": None, "free": False})
+                self.assertEqual([(row["id"], row["context"]) for row in rows[1:]],
+                                 [("vendor/minimum", 8192), ("vendor/unknown", None)])
+                self.http.assert_called_once_with("https://api.groq.com/openai/v1/models", params=None, timeout=30,
+                                                  headers={"Authorization": "Bearer gq-secret"})
+                code, out, _ = self.cli("/provider", "groq", "models", "MODEL-A")
+            self.assertEqual(code, 0)
+            self.assertIn("131,072  vendor/model-a\n", out)
+            self.assertIn("Billed to the Groq account; prices unknown.", out)
+            self.assertNotIn("vendor/minimum", out)
+            with patch.object(oauth, "TokenStore", return_value=store):
+                for model, code in (("vendor/model-a", 0), ("vendor/small", 1), ("vendor/inactive", 1)):
+                    self.assertEqual(self.cli("/provider", "model", "groq", model)[0], code)
+                    self.assertEqual(store.get_model("groq"), "vendor/model-a")
 
     def test_consumer_models_need_a_session_and_report_http_status_only(self):
         code, out, err = self.cli("/provider", "models", "claude")
