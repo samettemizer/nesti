@@ -7,7 +7,7 @@ Provider roles
              │     else NESTI_PROVIDER_PRIORITY) over consumer subscriptions
              │     (Claude Pro/Max, ChatGPT, Antigravity; `nesti /provider
              │     login`) and Platform APIs (OpenRouter, DeepSeek, Anthropic,
-             │     Cloudflare AI Gateway, Groq, Z.ai) as peers.
+             │     Cloudflare AI Gateway, Groq, Z.ai, OpenAI) as peers.
   Local      │   → Ollama (Hermes-3 planner / Qwen3 coder), when enabled,
              │     after the whole priority list.
 
@@ -38,9 +38,9 @@ import requests
 
 from prompt_builder import CACHE_BREAK
 from scripts.oauth import (
-    CLOUDFLARE_API_BASE, GROQ_API_BASE, OPENROUTER_API_BASE, PROVIDERS, ZAI_API_BASE, AcpConnection, AcpError,
-    TokenStore, agy_binary, configured_model, ensure_agy_strict_permissions, keyed_get, model_setting,
-    platform_enabled, platform_vars, provider_priority,
+    CLOUDFLARE_API_BASE, GROQ_API_BASE, OPENAI_API_BASE, OPENROUTER_API_BASE, PROVIDERS, ZAI_API_BASE,
+    AcpConnection, AcpError, TokenStore, agy_binary, configured_model, ensure_agy_strict_permissions, keyed_get,
+    model_setting, platform_enabled, platform_vars, provider_priority,
 )
 import stats
 from telegram_notifier import notify as telegram_notify
@@ -111,6 +111,16 @@ def _anthropic_text(provider: str, data: dict) -> str:
             f"blocks={[b.get('type') for b in blocks]})"
         )
     return text
+
+
+def _responses_text(response: dict) -> str:
+    """Join the output text of a Responses API object; reasoning items carry no answer."""
+    chunks: list[str] = []
+    for item in response.get("output") or []:
+        for part in item.get("content") or []:
+            if part.get("type") in ("output_text", "text") and part.get("text"):
+                chunks.append(part["text"])
+    return "".join(chunks)
 
 
 def _continued(
@@ -386,11 +396,11 @@ class QwenLLMClient(_OllamaBase):
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# OpenRouter, Cloudflare AI Gateway, Groq, Z.ai and DeepSeek APIs  (OpenAI-compatible)
+# OpenRouter, Cloudflare AI Gateway, Groq, Z.ai, DeepSeek (chat completions) and OpenAI (Responses) APIs
 # ─────────────────────────────────────────────────────────────────────────────
 
 class _SelectedModelLLMClient(BaseLLMClient):
-    """Paid chat-completions API with a live, shared planner/coder model selection."""
+    """Paid API with a live, shared planner/coder model selection; speaks chat completions unless overridden."""
 
     _url: str
     # finish_reason values of a reply that must not count as generated text.
@@ -415,6 +425,18 @@ class _SelectedModelLLMClient(BaseLLMClient):
     def _answer(self, content: str) -> str:
         """The part of a reply's message content that is the answer."""
         return content
+
+    def _payload(self, model: str, history: list[dict], limit: dict[str, int]) -> dict:
+        """The request body for one conversation."""
+        return {"model": model, "messages": history, **limit}
+
+    def _reply(self, data: dict) -> tuple[str, bool]:
+        """``(text, cut off at the output limit)`` of a response; RuntimeError when it must not count as an answer."""
+        choice = data["choices"][0]
+        if choice.get("finish_reason") in self._rejected_finish:
+            raise RuntimeError(f"{self.name} did not complete the response: {choice['finish_reason']}")
+        content = choice["message"]["content"]
+        return self._answer(content) if isinstance(content, str) else "", choice.get("finish_reason") == "length"
 
     def _call(
         self,
@@ -444,7 +466,7 @@ class _SelectedModelLLMClient(BaseLLMClient):
             response = _post_json(
                 self.name, self._url,
                 headers=self._headers,
-                json={"model": model, "messages": history, **limit},
+                json=self._payload(model, history, limit),
                 timeout=self.timeout,
             )
             response.raise_for_status()
@@ -452,14 +474,10 @@ class _SelectedModelLLMClient(BaseLLMClient):
             _log_usage(self.name, data.get("usage"))
             if data.get("error"):
                 raise RuntimeError(f"{self.name} API error: {data['error']}")
-            choice = data["choices"][0]
-            if choice.get("finish_reason") in self._rejected_finish:
-                raise RuntimeError(f"{self.name} did not complete the response: {choice['finish_reason']}")
-            content = choice["message"]["content"]
-            text = self._answer(content) if isinstance(content, str) else ""
+            text, truncated = self._reply(data)
             if not text.strip():
                 raise RuntimeError(f"{self.name} returned no text output.")
-            return text, choice.get("finish_reason") == "length"
+            return text, truncated
 
         try:
             text = _continued(self.name, send, payload_messages)
@@ -557,6 +575,33 @@ class ZaiLLMClient(_SelectedModelLLMClient):
     _rejected_finish = (
         *_SelectedModelLLMClient._rejected_finish, "sensitive", "network_error", "model_context_window_exceeded",
     )
+
+
+class OpenAILLMClient(_SelectedModelLLMClient):
+    """OpenAI API (Responses), billed per token; separate from the ChatGPT subscription."""
+
+    name = "OpenAI"
+    provider_key = "openai"
+    _url = f"{OPENAI_API_BASE}/responses"
+
+    def _output_limit(self, model: str) -> dict[str, int]:
+        return {"max_output_tokens": _DEFAULT_MAX_TOKENS}
+
+    def _payload(self, model: str, history: list[dict], limit: dict[str, int]) -> dict:
+        # store defaults to true: OpenAI would keep the response for at least 30 days.
+        return {"model": model, "input": history, **limit, "store": False}
+
+    def _reply(self, data: dict) -> tuple[str, bool]:
+        status = data.get("status")
+        reason = (data.get("incomplete_details") or {}).get("reason")
+        truncated = status == "incomplete" and reason == "max_output_tokens"
+        if status != "completed" and not truncated:
+            raise RuntimeError(f"{self.name} did not complete the response: {reason or status}")
+        output = data.get("output") or []
+        if any(part.get("type") == "refusal" for item in output for part in item.get("content") or []):
+            raise RuntimeError(f"{self.name} refused the request.")
+        # Commentary is the model's intermediate text, not part of the answer.
+        return _responses_text({"output": [item for item in output if item.get("phase") != "commentary"]}), truncated
 
 
 class DeepSeekLLMClient(BaseLLMClient):
@@ -1038,7 +1083,7 @@ class ChatGPTConsumerClient(_ConsumerLLMBase):
                 deltas.append(event.get("delta") or "")
             elif event_type == "response.completed":
                 response = event.get("response") or {}
-                completed = cls._text_from_response(response)
+                completed = _responses_text(response)
                 usage = response.get("usage")
             elif event_type in ("response.failed", "error"):
                 detail = event.get("error") or (event.get("response") or {}).get("error")
@@ -1051,15 +1096,6 @@ class ChatGPTConsumerClient(_ConsumerLLMBase):
         if not text.strip():
             raise RuntimeError("ChatGPT Codex stream carried no output text.")
         return text
-
-    @staticmethod
-    def _text_from_response(response: dict) -> str:
-        chunks: list[str] = []
-        for item in response.get("output") or []:
-            for part in item.get("content") or []:
-                if part.get("type") in ("output_text", "text") and part.get("text"):
-                    chunks.append(part["text"])
-        return "".join(chunks)
 
 
 class AntigravityConsumerClient(_ConsumerLLMBase):
@@ -1164,7 +1200,7 @@ _PROVIDER_CLIENTS: dict[str, type[BaseLLMClient]] = {
     "claude": ClaudeConsumerClient, "chatgpt": ChatGPTConsumerClient,
     "antigravity": AntigravityConsumerClient, "openrouter": OpenRouterLLMClient,
     "deepseek": DeepSeekLLMClient, "anthropic": AnthropicLLMClient,
-    "cloudflare": CloudflareLLMClient, "groq": GroqLLMClient, "zai": ZaiLLMClient,
+    "cloudflare": CloudflareLLMClient, "groq": GroqLLMClient, "zai": ZaiLLMClient, "openai": OpenAILLMClient,
 }
 
 

@@ -89,10 +89,10 @@ def _tokens(usage: dict) -> list[int]:
         cached = n("cachedContentTokenCount")
         return [max(n("promptTokenCount") - cached, 0), cached, 0,
                 n("candidatesTokenCount") + n("thoughtsTokenCount")]
-    if "prompt_tokens" in usage:  # OpenAI chat (Platform APIs except Anthropic, Ollama): prompt includes cached
+    if "prompt_tokens" in usage:  # chat completions (Platform APIs except Anthropic and OpenAI, Ollama): prompt includes cached
         cached = n("cached_tokens", usage.get("prompt_tokens_details")) or n("prompt_cache_hit_tokens")
         return [max(n("prompt_tokens") - cached, 0), cached, 0, n("completion_tokens")]
-    if "input_tokens_details" in usage:  # Responses API (ChatGPT): input includes cached
+    if "input_tokens_details" in usage:  # Responses API (ChatGPT, OpenAI): input includes cached
         cached = n("cached_tokens", usage.get("input_tokens_details"))
         return [max(n("input_tokens") - cached, 0), cached, 0, n("output_tokens")]
     # Anthropic: input_tokens already excludes cache reads and writes

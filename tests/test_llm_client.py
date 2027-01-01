@@ -248,7 +248,7 @@ class ProviderBoundaryTests(unittest.TestCase):
         "CLOUDFLARE_GATEWAY_ID": "", "CLOUDFLARE_MODEL": "vendor/env-model", "CLOUDFLARE_TIMEOUT": "7",
     }
 
-    def selected_model_call(self, cls, env, replies, store=None, method="generate_code"):
+    def selected_model_call(self, cls, env, replies, store=None, method="generate_code", messages=None):
         """Call *cls* under *env* with canned chat-completions *replies*; → (client, result or error, sent requests)."""
         captured, answers = [], iter(replies)
 
@@ -260,7 +260,7 @@ class ProviderBoundaryTests(unittest.TestCase):
                 patch("requests.adapters.HTTPAdapter.send", autospec=True, side_effect=send):
             client = cls()
             try:
-                result = getattr(client, method)(_SYSTEM, "prompt")
+                result = getattr(client, method)(_SYSTEM, "prompt", messages)
             except RuntimeError as exc:
                 result = exc
         return client, result, captured
@@ -484,13 +484,98 @@ class ProviderBoundaryTests(unittest.TestCase):
                 self.assertIn(message, str(result))
                 self.assertEqual(sent, [])
 
-    def test_cloudflare_groq_and_zai_end_the_cascade(self):
+    OPENAI_ENV = {"OPENAI_API_ENABLED": "true", "OPENAI_API_KEY": "oa-secret", "OPENAI_MODEL": "vendor/env-model",
+                  "OPENAI_TIMEOUT": "7"}
+
+    @staticmethod
+    def openai_reply(*parts, status="completed", reason=None, **fields):
+        """A Responses object: a reasoning item, then one message whose *parts* are texts or content parts."""
+        return {"status": status, "error": None, "incomplete_details": reason and {"reason": reason}, "output": [
+            {"type": "reasoning", "summary": [], "content": [{"type": "reasoning_text", "text": "private"}]},
+            {"type": "message", "role": "assistant", "content": [
+                {"type": "output_text", "text": part} if isinstance(part, str) else part for part in parts]},
+        ], **fields}
+
+    def test_openai_request(self):
+        system, user = {"role": "system", "content": _SYSTEM}, {"role": "user", "content": "prompt"}
+        history = [{"role": "user", "content": "one"}, {"role": "assistant", "content": "two"}, user]
+        for method in ("generate_plan", "generate_code"):
+            for messages, expected in ((None, [system, user]), (history, [system, *history])):
+                with self.subTest(method=method, history=bool(messages)):
+                    client, result, sent = self.selected_model_call(
+                        llm.OpenAILLMClient, self.OPENAI_ENV, [self.openai_reply("ans", "wer")], method=method,
+                        messages=messages)
+                    self.assertEqual(result, "answer")
+                    ((request, timeout),) = sent
+                    self.assertEqual((request.method, request.url, timeout),
+                                     ("POST", "https://api.openai.com/v1/responses", 7))
+                    self.assertEqual(request.headers["Authorization"], "Bearer oa-secret")
+                    self.assertEqual(request.body, json.dumps({
+                        "model": "vendor/env-model", "input": expected, "max_output_tokens": llm._DEFAULT_MAX_TOKENS,
+                        "store": False}).encode())
+                    self.assertEqual(client.label, "OpenAI (platform API, model vendor/env-model)")
+
+    def test_openai_continues_only_a_reply_cut_off_at_the_output_limit(self):
+        cut = self.openai_reply("one\ntw", status="incomplete", reason="max_output_tokens")
+        _, result, sent = self.selected_model_call(
+            llm.OpenAILLMClient, self.OPENAI_ENV, [cut, self.openai_reply("two\n")])
+        self.assertEqual(result, "one\ntwo\n")
+        self.assertEqual(json.loads(sent[1][0].body)["input"][-2:], [
+            {"role": "assistant", "content": "one\n"}, {"role": "user", "content": llm._CONTINUE_PROMPT}])
+        refusal = {"type": "refusal", "refusal": "no"}
+        commentary_refusal = self.openai_reply("x")
+        commentary_refusal["output"].insert(1, {"type": "message", "phase": "commentary", "content": [refusal]})
+        for reply, message in (
+            (self.openai_reply("x", status="failed"), "did not complete the response: failed"),
+            (self.openai_reply("x", status="cancelled"), "did not complete the response: cancelled"),
+            (self.openai_reply("x", status="in_progress"), "did not complete the response: in_progress"),
+            (self.openai_reply("x", status="queued"), "did not complete the response: queued"),
+            (self.openai_reply("x", status=None), "did not complete the response: None"),
+            (self.openai_reply("x", status="incomplete", reason="content_filter"), "response: content_filter"),
+            (self.openai_reply("x", status="incomplete", reason="max_messages"), "response: max_messages"),
+            (self.openai_reply("x", status="incomplete"), "did not complete the response: incomplete"),
+            (self.openai_reply("x", error={"code": "server_error"}), "OpenAI API error"),
+            (self.openai_reply(refusal), "refused"),
+            (self.openai_reply("x", refusal), "refused"),
+            (commentary_refusal, "refused"),
+            (self.openai_reply(" "), "no text output"),
+            (self.openai_reply(status="incomplete", reason="max_output_tokens"), "no text output"),
+        ):
+            for replies in ([reply], [cut, reply]):
+                with self.subTest(message=message, requests=len(replies)):
+                    _, result, sent = self.selected_model_call(llm.OpenAILLMClient, self.OPENAI_ENV, replies)
+                    self.assertIsInstance(result, RuntimeError)
+                    self.assertIn(message, str(result))
+                    self.assertEqual(len(sent), len(replies))
+
+    def test_openai_leaves_commentary_out_and_records_cached_tokens(self):
+        reply = self.openai_reply("answer", usage={
+            "input_tokens": 10, "input_tokens_details": {"cached_tokens": 4}, "output_tokens": 5, "total_tokens": 15})
+        reply["output"].insert(1, {"type": "message", "phase": "commentary",
+                                   "content": [{"type": "output_text", "text": "Let me look."}]})
+        with patch.object(llm.stats, "_emit") as emit, llm.stats.llm_request("code", object()):
+            _, result, _ = self.selected_model_call(llm.OpenAILLMClient, self.OPENAI_ENV, [reply])
+        self.assertEqual(result, "answer")
+        self.assertEqual(emit.call_args.args[0]["tok"], [6, 4, 0, 5])
+
+    def test_openai_refuses_without_configuration_or_model(self):
+        for change, message in (({"OPENAI_API_ENABLED": "false"}, "OPENAI_API_ENABLED must be true"),
+                                ({"OPENAI_API_KEY": " "}, "OPENAI_API_KEY set"),
+                                ({"OPENAI_MODEL": ""}, "No OpenAI model selected")):
+            with self.subTest(change=change):
+                _, result, sent = self.selected_model_call(llm.OpenAILLMClient, {**self.OPENAI_ENV, **change}, [])
+                self.assertIsInstance(result, RuntimeError)
+                self.assertIn(message, str(result))
+                self.assertEqual(sent, [])
+
+    def test_keyed_platform_apis_end_the_cascade(self):
         with patch.dict(os.environ, {"NESTI_PROVIDER_PRIORITY": "", "LOCAL_LLM_ENABLED": "false",
                                      "HERMES3_LLM_ENABLED": "false"}), \
                 patch.object(llm, "_token_store", return_value=_model_store()):
             chain = llm.LLMClient()
         self.assertEqual([p.provider_key for p in chain._planners], list(oauth.PRIORITY_PROVIDERS))
-        self.assertEqual([p.provider_key for p in chain._coders][-4:], ["anthropic", "cloudflare", "groq", "zai"])
+        self.assertEqual([p.provider_key for p in chain._coders][-5:],
+                         ["anthropic", "cloudflare", "groq", "zai", "openai"])
 
     def test_codex_cache_affinity_is_stable_across_calls(self):
         """One client sends one session-id, equal to prompt_cache_key, on every request."""
